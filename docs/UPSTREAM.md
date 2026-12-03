@@ -32,6 +32,7 @@ A running ledger of every change Ole makes to Yogurt-owned files: anything outsi
 | OpenAI transcription (chunked and streaming) behind the Transcribe seam | #85, #89 | `main/asr/index.ts` |
 | Ole tabs, quick-note bar and docked Ask on the note page; after a call no Ole tabs, and Ole's sources under the Summary (#170); the Ask column beside the tab panels on a wide note, and the width measurement it needs | #108, #122, #148, #170 | `renderer/src/screens/Note.tsx` |
 | Ask button hands over to Ole's docked Ask during a call (one line) | #122 | `renderer/src/components/Chat.tsx` |
+| End-to-end specs read Ole's name through `brand()` / `PRODUCT_NAME` and step past Ole's first-run OpenAI and MCP screens (`e2e/oleSetup.ts`); a Playwright global setup downloads the Electron binary once before the workers race to (`e2e/globalSetup.ts`) | #183 | `e2e/launch.spec.ts`, `e2e/osWords.spec.ts`, `e2e/platform.spec.ts`, `e2e/calendarLink.spec.ts`, `e2e/platformPolish.spec.ts`, `e2e/speedCheck.spec.ts`, `e2e/recordEverywhere.spec.ts`, `playwright.config.ts` |
 | Ole panel on Home | #35 | `renderer/src/screens/Home.tsx` |
 | Ole settings section | #10 and later | `renderer/src/screens/Settings.tsx` |
 | Onboarding steps for the OpenAI key and MCP servers | #18 | `renderer/src/screens/Onboarding.tsx` |
