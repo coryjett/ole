@@ -14,7 +14,15 @@ import type { LocalEntry, OleTool } from '../../src/main/ole/core/types'
 
 const DAY = 24 * 60 * 60_000
 let dirs: string[] = []
-afterEach(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); dirs = [] })
+// every database a test opens, closed before its folder is removed (Windows refuses to delete an open file)
+let opened: { close(): void }[] = []
+const openDb = (o: Parameters<typeof createContextDb>[0]) => { const d = createContextDb(o); opened.push(d); return d }
+afterEach(() => {
+  for (const d of opened) try { d.close() } catch { /* already closed */ }
+  opened = []
+  for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  dirs = []
+})
 const tempFile = () => { const d = mkdtempSync(join(tmpdir(), 'ole-ctx-')); dirs.push(d); return join(d, 'ole-context.db') }
 
 const entry = (tool: string, account = 'A1', at = 0): LocalEntry => ({ name: `src__${tool}`, server: 'Source', serverId: 'src', tool, args: { org_id: account }, result: `${tool} for ${account}`, at })
@@ -23,7 +31,7 @@ const tool = (name: string, extra: Partial<OleTool> = {}): OleTool => ({ name: `
 describe('prefetched records per account (#198)', () => {
   it('are reused by the next call with that account, and only stale ones are fetched again', async () => {
     let now = 1_000_000
-    const db = createContextDb({ file: ':memory:', persist: () => true })
+    const db = openDb({ file: ':memory:', persist: () => true })
     const accounts = createAccountStore({ db, now: () => now })
     accounts.save('Acme Corp', [entry('list_people', 'A1', now), entry('get_project_status', 'A1', now - FRESH_MS - 1)], null)
     now += 60_000
@@ -47,7 +55,7 @@ describe('prefetched records per account (#198)', () => {
 
   it('an account unused for the retention window loses its records; a recently used one keeps them', () => {
     let now = 0
-    const db = createContextDb({ file: ':memory:', persist: () => true })
+    const db = openDb({ file: ':memory:', persist: () => true })
     const accounts = createAccountStore({ db, now: () => now })
     accounts.save('Old Co', [entry('list_people', 'O1')], null)
     now = 80 * DAY
@@ -64,7 +72,7 @@ describe('prefetched records per account (#198)', () => {
   it('nothing is written while the keystore is unavailable, and one line says so', () => {
     const file = tempFile()
     const log = vi.fn()
-    const db = createContextDb({ file, persist: () => false, log })
+    const db = openDb({ file, persist: () => false, log })
     const accounts = createAccountStore({ db, now: () => 0 })
     accounts.save('Acme', [entry('list_people')], null)
     expect(accounts.load('Acme')).toEqual([])
@@ -76,9 +84,9 @@ describe('prefetched records per account (#198)', () => {
 
   it('records are written to the file when the keystore is available', () => {
     const file = tempFile()
-    const accounts = createAccountStore({ db: createContextDb({ file, persist: () => true }), now: () => 0 })
+    const accounts = createAccountStore({ db: openDb({ file, persist: () => true }), now: () => 0 })
     accounts.save('Acme', [entry('list_people')], 'm1')
-    const again = createAccountStore({ db: createContextDb({ file, persist: () => true }), now: () => 1 })
+    const again = createAccountStore({ db: openDb({ file, persist: () => true }), now: () => 1 })
     expect(again.load('Acme').map(e => e.result)).toEqual(['list_people for A1'])
   })
 })
@@ -102,7 +110,7 @@ describe('the shared knowledge cache (#198)', () => {
   })
 
   it('reused across accounts: a docs lookup on one call answers the same lookup on another account\'s call', async () => {
-    const db = createContextDb({ file: ':memory:', persist: () => true })
+    const db = openDb({ file: ':memory:', persist: () => true })
     const knowledge = createKnowledgeCache({ db, now: () => 0, maxBytes: () => 1e9 })
     const call = vi.fn(async () => 'SSO is in the enterprise plan')
     let account = 'Acme'
@@ -122,7 +130,7 @@ describe('the shared knowledge cache (#198)', () => {
 
   it('fresh by kind: issues a day, docs a week, release notes until a newer release is seen', () => {
     let now = 0
-    const k = createKnowledgeCache({ db: createContextDb({ file: ':memory:', persist: () => true }), now: () => now, maxBytes: () => 1e9 })
+    const k = createKnowledgeCache({ db: openDb({ file: ':memory:', persist: () => true }), now: () => now, maxBytes: () => 1e9 })
     k.put({ name: 'gh__search_issues', server: 'GH', tool: 'search_issues', args: { q: '429' }, result: 'fixed in 2.3', kind: 'issue' })
     k.put({ name: 'd__search_docs', server: 'D', tool: 'search_docs', args: { q: 'sso' }, result: 'SSO docs', kind: 'docs' })
     k.put({ name: 'd__list_release_notes', server: 'D', tool: 'list_release_notes', args: { v: 'a' }, result: 'Release 2.3.0 notes', kind: 'release' })
@@ -142,7 +150,7 @@ describe('the shared knowledge cache (#198)', () => {
 
   it('bounded by size: the least recently used go first', () => {
     let now = 0
-    const k = createKnowledgeCache({ db: createContextDb({ file: ':memory:', persist: () => true }), now: () => now, maxBytes: () => 2500 })
+    const k = createKnowledgeCache({ db: openDb({ file: ':memory:', persist: () => true }), now: () => now, maxBytes: () => 2500 })
     const put = (q: string) => { now++; k.put({ name: 'd__search_docs', server: 'D', tool: 'search_docs', args: { q }, result: 'x'.repeat(1000), kind: 'docs' }) }
     put('a'); put('b')
     now++; expect(k.get('d__search_docs', { q: 'a' })).toBeDefined()
@@ -154,7 +162,7 @@ describe('the shared knowledge cache (#198)', () => {
   })
 
   it('the search index finds a product mention in the most used docs, with no network', () => {
-    const db = createContextDb({ file: ':memory:', persist: () => true })
+    const db = openDb({ file: ':memory:', persist: () => true })
     const k = createKnowledgeCache({ db, now: () => 0, maxBytes: () => 1e9 })
     k.put({ name: 'd__get_doc', server: 'Docs', tool: 'get_doc', args: { id: 'okta' }, result: 'Okta setup: add the OIDC app, then map groups.', kind: 'docs' })
     k.put({ name: 'd__get_doc', server: 'Docs', tool: 'get_doc', args: { id: 'rate' }, result: 'Rate limiting returns 429 when the quota is spent.', kind: 'docs' })
@@ -169,7 +177,7 @@ describe('the shared knowledge cache (#198)', () => {
 
   it('in memory only while the keystore is unavailable', () => {
     const file = tempFile()
-    const k = createKnowledgeCache({ db: createContextDb({ file, persist: () => false, log: () => {} }), now: () => 0, maxBytes: () => 1e9 })
+    const k = createKnowledgeCache({ db: openDb({ file, persist: () => false, log: () => {} }), now: () => 0, maxBytes: () => 1e9 })
     k.put({ name: 'd__search_docs', server: 'D', tool: 'search_docs', args: { q: 'sso' }, result: 'SSO docs', kind: 'docs' })
     expect(k.get('d__search_docs', { q: 'sso' })).toBe('SSO docs')
     expect(existsSync(file)).toBe(false)
