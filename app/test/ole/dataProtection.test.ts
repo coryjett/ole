@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { openStore, type Store } from '../../src/main/store'
 import { fileKind, openDb, plainSnapshot, LockedDatabaseError } from '../../src/main/sqlite'
+import { createContextDb } from '../../src/main/ole/core/contextDb'
+import { createAccountStore } from '../../src/main/ole/core/accountStore'
 import { backupOf, clearEncrypting, dataEncrypted, encryptDatabase, KEY_FILE, openSiblingDatabase, openDataStore, verifyCopy, type Keystore, type OpenOptions } from '../../src/main/ole/yogurt/dataProtection'
 
 const LINE = 'Quarterly zanzibar forecast is confidential'
@@ -362,5 +364,28 @@ describe('Ole\'s other databases (#198\'s ole-context.db)', () => {
     expect(r.ok && r.encrypted).toBe(false)
     expect(openSiblingDatabase(join(dir, 'ole-context.db'))).toBeNull()
     expect(existsSync(join(dir, 'ole-context.db'))).toBe(false)
+  })
+
+  it('back Ole\'s context store: encrypted on disk while the run is, in memory only while it is not', () => {
+    const file = join(dir, 'ole-context.db')
+    const { r } = open()
+    expect(r.ok && r.encrypted).toBe(true)
+    const ctx = createContextDb({ file, open: openSiblingDatabase, memory: () => openDb(':memory:'), log: () => {} })
+    createAccountStore({ db: ctx, now: () => 0 }).save('Acme', [{ name: 'src__get', server: 'S', serverId: 's', tool: 'get', args: {}, result: 'prefetched quokka revenue', at: 0 }], null)
+    expect(ctx.get().persistent).toBe(true)
+    ctx.close()
+    if (r.ok) r.store.close()
+    expect(fileKind(file)).toBe('encrypted')
+    expect(readFileSync(file).includes('quokka')).toBe(false)
+
+    rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true })
+    const plainRun = open({ keystore: keystore(false) })
+    expect(plainRun.r.ok && plainRun.r.encrypted).toBe(false)
+    const mem = createContextDb({ file, open: openSiblingDatabase, memory: () => openDb(':memory:'), log: () => {} })
+    createAccountStore({ db: mem, now: () => 0 }).save('Acme', [{ name: 'src__get', server: 'S', serverId: 's', tool: 'get', args: {}, result: 'x', at: 0 }], null)
+    expect(mem.get().persistent).toBe(false)
+    mem.close()
+    if (plainRun.r.ok) plainRun.r.store.close()
+    expect(existsSync(file)).toBe(false)
   })
 })

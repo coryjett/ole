@@ -2,7 +2,7 @@
 // seen reuses its records and refreshes only those past their freshness window; an account not used for the retention
 // window (90 days unless `olePrefetchRetentionDays` says otherwise) loses its records, at app start and once a day,
 // inside one transaction. Briefings, notes and transcripts are never here and never purged by it. Nothing is written
-// while the OS keystore is unavailable: the call's records then live in memory for the call only.
+// while this run is not encrypted (#201): the call's records then live in memory for the call only.
 import type { LocalEntry } from './types'
 import { recordKindOf } from './prefetch'
 import { exactKey } from './callKey'
@@ -85,7 +85,7 @@ export function createAccountStore(o: { db: ContextDb; now: () => number; freshM
       })
     },
     purge(days) {
-      // with or without the keystore: records written before it went away still age out
+      // whenever the file opens: records written in an earlier run still age out
       const d = o.db.existing()
       if (!d) return 0
       const before = o.now() - Math.max(RETENTION_MIN_DAYS, days) * DAY_MS

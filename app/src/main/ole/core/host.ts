@@ -103,7 +103,7 @@ export type OleHost = {
   log: { warn(message: string, error?: unknown): void }
   /**
    * Ole's own database for prefetched records and the knowledge cache (#198, contextDb.ts); absent: nothing is kept
-   * beyond the call. The host decides whether it may write to disk (the OS keystore is available).
+   * beyond the call. The host's opener decides whether it may write to disk (only while the run is encrypted, #201).
    */
   contextDb?: ContextDb
 }

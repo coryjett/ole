@@ -1,11 +1,13 @@
 // Ole's context database (#198): prefetched records per account (reuse, stale-only refresh, 90-day purge), the shared
-// knowledge cache (allowlist, per-kind freshness, LRU by size) and its search index; nothing written without the
-// keystore. In-memory and temp-file SQLite only, no network.
+// knowledge cache (allowlist, per-kind freshness, LRU by size) and its search index; encrypted on disk (#201), nothing
+// written when the opener says no (an unencrypted run). In-memory and temp-file SQLite only, no network.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createContextDb } from '../../src/main/ole/core/contextDb'
+import { fileKind, openDb as openSqlite } from '../../src/main/sqlite'
 import { createAccountStore, FRESH_MS, retentionDaysOf } from '../../src/main/ole/core/accountStore'
 import { createKnowledgeCache, createKnowledgeIndex, knowledgeKindOf, knowledgeServers, KNOWLEDGE_FRESH_MS } from '../../src/main/ole/core/knowledge'
 import { buildLocalStore } from '../../src/main/ole/core/prefetch'
@@ -16,13 +18,14 @@ const DAY = 24 * 60 * 60_000
 let dirs: string[] = []
 // every database a test opens, closed before its folder is removed (Windows refuses to delete an open file)
 let opened: { close(): void }[] = []
-const openDb = (o: Parameters<typeof createContextDb>[0]) => { const d = createContextDb(o); opened.push(d); return d }
+const openDb = (o: Omit<Parameters<typeof createContextDb>[0], 'memory'>) => { const d = createContextDb({ memory: () => openSqlite(':memory:'), ...o }); opened.push(d); return d }
 afterEach(() => {
   for (const d of opened) try { d.close() } catch { /* already closed */ }
   opened = []
   for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   dirs = []
 })
+const plainOpener = (f: string) => openSqlite(f)
 const tempFile = () => { const d = mkdtempSync(join(tmpdir(), 'ole-ctx-')); dirs.push(d); return join(d, 'ole-context.db') }
 
 const entry = (tool: string, account = 'A1', at = 0): LocalEntry => ({ name: `src__${tool}`, server: 'Source', serverId: 'src', tool, args: { org_id: account }, result: `${tool} for ${account}`, at })
@@ -31,7 +34,7 @@ const tool = (name: string, extra: Partial<OleTool> = {}): OleTool => ({ name: `
 describe('prefetched records per account (#198)', () => {
   it('are reused by the next call with that account, and only stale ones are fetched again', async () => {
     let now = 1_000_000
-    const db = openDb({ file: ':memory:', persist: () => true })
+    const db = openDb({ file: ':memory:', open: plainOpener })
     const accounts = createAccountStore({ db, now: () => now })
     accounts.save('Acme Corp', [entry('list_people', 'A1', now), entry('get_project_status', 'A1', now - FRESH_MS - 1)], null)
     now += 60_000
@@ -55,7 +58,7 @@ describe('prefetched records per account (#198)', () => {
 
   it('an account unused for the retention window loses its records; a recently used one keeps them', () => {
     let now = 0
-    const db = openDb({ file: ':memory:', persist: () => true })
+    const db = openDb({ file: ':memory:', open: plainOpener })
     const accounts = createAccountStore({ db, now: () => now })
     accounts.save('Old Co', [entry('list_people', 'O1')], null)
     now = 80 * DAY
@@ -69,10 +72,10 @@ describe('prefetched records per account (#198)', () => {
     expect(retentionDaysOf({ olePrefetchRetentionDays: 30 })).toBe(30)
   })
 
-  it('nothing is written while the keystore is unavailable, and one line says so', () => {
+  it('nothing is written when the opener says no (an unencrypted run), and one line says so', () => {
     const file = tempFile()
     const log = vi.fn()
-    const db = openDb({ file, persist: () => false, log })
+    const db = openDb({ file, open: () => null, log })
     const accounts = createAccountStore({ db, now: () => 0 })
     accounts.save('Acme', [entry('list_people')], null)
     expect(accounts.load('Acme')).toEqual([])
@@ -82,11 +85,11 @@ describe('prefetched records per account (#198)', () => {
     expect(accounts.purge(90)).toBe(0)
   })
 
-  it('records are written to the file when the keystore is available', () => {
+  it('records are written to the file when the opener gives one', () => {
     const file = tempFile()
-    const accounts = createAccountStore({ db: openDb({ file, persist: () => true }), now: () => 0 })
+    const accounts = createAccountStore({ db: openDb({ file, open: plainOpener }), now: () => 0 })
     accounts.save('Acme', [entry('list_people')], 'm1')
-    const again = createAccountStore({ db: openDb({ file, persist: () => true }), now: () => 1 })
+    const again = createAccountStore({ db: openDb({ file, open: plainOpener }), now: () => 1 })
     expect(again.load('Acme').map(e => e.result)).toEqual(['list_people for A1'])
   })
 })
@@ -110,7 +113,7 @@ describe('the shared knowledge cache (#198)', () => {
   })
 
   it('reused across accounts: a docs lookup on one call answers the same lookup on another account\'s call', async () => {
-    const db = openDb({ file: ':memory:', persist: () => true })
+    const db = openDb({ file: ':memory:', open: plainOpener })
     const knowledge = createKnowledgeCache({ db, now: () => 0, maxBytes: () => 1e9 })
     const call = vi.fn(async () => 'SSO is in the enterprise plan')
     let account = 'Acme'
@@ -130,7 +133,7 @@ describe('the shared knowledge cache (#198)', () => {
 
   it('fresh by kind: issues a day, docs a week, release notes until a newer release is seen', () => {
     let now = 0
-    const k = createKnowledgeCache({ db: openDb({ file: ':memory:', persist: () => true }), now: () => now, maxBytes: () => 1e9 })
+    const k = createKnowledgeCache({ db: openDb({ file: ':memory:', open: plainOpener }), now: () => now, maxBytes: () => 1e9 })
     k.put({ name: 'gh__search_issues', server: 'GH', tool: 'search_issues', args: { q: '429' }, result: 'fixed in 2.3', kind: 'issue' })
     k.put({ name: 'd__search_docs', server: 'D', tool: 'search_docs', args: { q: 'sso' }, result: 'SSO docs', kind: 'docs' })
     k.put({ name: 'd__list_release_notes', server: 'D', tool: 'list_release_notes', args: { v: 'a' }, result: 'Release 2.3.0 notes', kind: 'release' })
@@ -150,7 +153,7 @@ describe('the shared knowledge cache (#198)', () => {
 
   it('bounded by size: the least recently used go first', () => {
     let now = 0
-    const k = createKnowledgeCache({ db: openDb({ file: ':memory:', persist: () => true }), now: () => now, maxBytes: () => 2500 })
+    const k = createKnowledgeCache({ db: openDb({ file: ':memory:', open: plainOpener }), now: () => now, maxBytes: () => 2500 })
     const put = (q: string) => { now++; k.put({ name: 'd__search_docs', server: 'D', tool: 'search_docs', args: { q }, result: 'x'.repeat(1000), kind: 'docs' }) }
     put('a'); put('b')
     now++; expect(k.get('d__search_docs', { q: 'a' })).toBeDefined()
@@ -162,7 +165,7 @@ describe('the shared knowledge cache (#198)', () => {
   })
 
   it('the search index finds a product mention in the most used docs, with no network', () => {
-    const db = openDb({ file: ':memory:', persist: () => true })
+    const db = openDb({ file: ':memory:', open: plainOpener })
     const k = createKnowledgeCache({ db, now: () => 0, maxBytes: () => 1e9 })
     k.put({ name: 'd__get_doc', server: 'Docs', tool: 'get_doc', args: { id: 'okta' }, result: 'Okta setup: add the OIDC app, then map groups.', kind: 'docs' })
     k.put({ name: 'd__get_doc', server: 'Docs', tool: 'get_doc', args: { id: 'rate' }, result: 'Rate limiting returns 429 when the quota is spent.', kind: 'docs' })
@@ -175,11 +178,53 @@ describe('the shared knowledge cache (#198)', () => {
 
   })
 
-  it('in memory only while the keystore is unavailable', () => {
+  it('in memory only when the opener says no (an unencrypted run)', () => {
     const file = tempFile()
-    const k = createKnowledgeCache({ db: openDb({ file, persist: () => false, log: () => {} }), now: () => 0, maxBytes: () => 1e9 })
+    const k = createKnowledgeCache({ db: openDb({ file, open: () => null, log: () => {} }), now: () => 0, maxBytes: () => 1e9 })
     k.put({ name: 'd__search_docs', server: 'D', tool: 'search_docs', args: { q: 'sso' }, result: 'SSO docs', kind: 'docs' })
     expect(k.get('d__search_docs', { q: 'sso' })).toBe('SSO docs')
     expect(existsSync(file)).toBe(false)
+  })
+})
+
+describe('ole-context.db encrypted at rest (#201)', () => {
+  const PREFETCHED = 'quokka renewal at 42 seats'
+  const DOC = 'Okta setup: add the OIDC app, then map groups.'
+
+  it('holds no plaintext of a prefetched value or a cached doc, and its search index still works', () => {
+    const file = tempFile(), key = randomBytes(32)
+    const encrypted = (f: string) => openSqlite(f, { key })
+    const db = openDb({ file, open: encrypted })
+    createAccountStore({ db, now: () => 0 }).save('Acme', [{ ...entry('get_project_status'), result: PREFETCHED }], 'm1')
+    const k = createKnowledgeCache({ db, now: () => 0, maxBytes: () => 1e9 })
+    k.put({ name: 'd__get_doc', server: 'Docs', tool: 'get_doc', args: { id: 'okta' }, result: DOC, kind: 'docs' })
+    createKnowledgeIndex({ db }).rebuild(k.mostUsed(500))
+    db.close()
+    expect(fileKind(file)).toBe('encrypted')
+    for (const f of [file, `${file}-wal`]) {
+      if (!existsSync(f)) continue
+      const bytes = readFileSync(f)
+      expect(bytes.includes('quokka')).toBe(false)
+      expect(bytes.includes('Okta')).toBe(false)
+    }
+    // opened again with the key: the record and the search both come back
+    const again = openDb({ file, open: encrypted })
+    expect(createAccountStore({ db: again, now: () => 1 }).load('Acme').map(e => e.result)).toEqual([PREFETCHED])
+    expect(createKnowledgeIndex({ db: again }).search('how do we set up Okta?')[0]).toMatchObject({ tool: 'get_doc', args: { id: 'okta' } })
+  })
+
+  it('a file the key does not open is never overwritten: this run keeps everything in memory', () => {
+    const file = tempFile()
+    const first = openDb({ file, open: (f) => openSqlite(f, { key: randomBytes(32) }) })
+    createAccountStore({ db: first, now: () => 0 }).save('Acme', [entry('list_people')], null)
+    first.close()
+    const log = vi.fn()
+    const other = openDb({ file, open: (f) => openSqlite(f, { key: randomBytes(32) }), log })
+    const accounts = createAccountStore({ db: other, now: () => 0 })
+    expect(accounts.load('Acme')).toEqual([])
+    accounts.save('Acme', [entry('list_people')], null)
+    expect(accounts.load('Acme')).toEqual([])
+    expect(other.get().persistent).toBe(false)
+    expect(log).toHaveBeenCalled()
   })
 })

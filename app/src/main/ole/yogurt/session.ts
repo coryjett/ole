@@ -1,6 +1,6 @@
 // Ole on Yogurt: the live call companion (core/session.ts) wired to Yogurt. Builds the OleHost from Yogurt's settings
 // file, keychain, notifications and meeting store (passed in by index.ts), and maps the session's handlers to IPC.
-import { ipcMain, safeStorage } from 'electron'
+import { ipcMain } from 'electron'
 import type { OleAnswer, OleBullet, OleCallMemory, OleLiveState } from '../core/types'
 import type { OleHost } from '../core/host'
 import type { Upcoming } from '../core/calendarMatch'
@@ -12,6 +12,8 @@ import { dirname, join } from 'node:path'
 import { genericTitle } from '../../titles'
 import { fileSecrets, fileSettings } from './settingsFile'
 import { createContextDb } from '../core/contextDb'
+import { openSiblingDatabase } from './dataProtection'
+import { openDb } from '../../sqlite'
 
 export { testServer, TEST_TIMEOUT_MS } from '../core/serverTest'
 
@@ -56,19 +58,6 @@ type Deps = {
   contextFile?: string | null
 }
 
-/**
- * Whether Ole may keep fetched data on disk (#198): only while the OS keystore really protects secrets. On Linux
- * without a secret service safeStorage falls back to a fixed key ('basic_text'), which protects nothing; then nothing
- * is written. Encryption of the data itself is #201.
- */
-export function keystoreAvailable(): boolean {
-  try {
-    if (!safeStorage.isEncryptionAvailable()) return false
-    const backend = (safeStorage as { getSelectedStorageBackend?: () => string }).getSelectedStorageBackend?.()
-    return backend !== 'basic_text' && backend !== 'unknown'
-  } catch { return false }
-}
-
 export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
   const host: OleHost = {
     settings: fileSettings(d.file),
@@ -94,8 +83,9 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
     },
     // an error's kind, never its message (#201): messages can carry what was said or a server's values
     log: { warn: (message, error) => { if (error === undefined) console.warn(message); else console.warn(message, errorForLog(error)) } },
-    // prefetched records and the knowledge cache (#198): Ole's own file beside yogurt.db, written only while the keystore works
-    contextDb: d.contextFile === null ? undefined : createContextDb({ file: d.contextFile ?? join(dirname(d.file), 'ole-context.db'), persist: keystoreAvailable }),
+    // prefetched records and the knowledge cache (#198): Ole's own file beside yogurt.db, encrypted with its key (#201);
+    // openSiblingDatabase is null when this run isn't encrypted, and then nothing is written
+    contextDb: d.contextFile === null ? undefined : createContextDb({ file: d.contextFile ?? join(dirname(d.file), 'ole-context.db'), open: openSiblingDatabase, memory: () => openDb(':memory:') }),
   }
   const { handlers: h, ...session } = createOleSession(host, { checkEveryMs: d.checkEveryMs, summaryEveryMs: d.summaryEveryMs, autoEveryMs: d.autoEveryMs })
 

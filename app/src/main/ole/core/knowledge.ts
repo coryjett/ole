@@ -1,7 +1,7 @@
 // Ole: what Ole looks up that is not about a customer (#198): product docs, release notes, GitHub issues, internal
 // runbooks and FAQs, and the answers lookups gave from them. One cache shared by every call and account, in
-// ole-context.db (contextDb.ts; plain columns, encryption at rest is #201, nothing written while the OS keystore is
-// unavailable). Fresh by kind: docs 7 days, release notes 7 days or until a newer release is seen, issues 1 day; an
+// ole-context.db (contextDb.ts; encrypted like yogurt.db (#201), nothing written while this run is not
+// encrypted). Fresh by kind: docs 7 days, release notes 7 days or until a newer release is seen, issues 1 day; an
 // answer follows its source. Bounded by size (200 MB unless `oleKnowledgeCacheMb` says otherwise), the least recently
 // used going first, never by age alone.
 //

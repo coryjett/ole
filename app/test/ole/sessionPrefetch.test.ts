@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OleHost, OleSettings } from '../../src/main/ole/core/host'
 import type { OleCallMemory, OleLiveState, SecretName } from '../../src/main/ole/core/types'
 import { createContextDb } from '../../src/main/ole/core/contextDb'
+import { openDb } from '../../src/main/sqlite'
 import { deeperQuestion } from '../../src/renderer/src/ole/oleTabs'
 
 const served: string[] = []
@@ -65,7 +66,7 @@ function fakeHost() {
     genericTitle: () => false,
     clock: { now: () => now, after: () => {}, every: () => {} },
     log: { warn: () => {} },
-    contextDb: createContextDb({ file: ':memory:', persist: () => true }),
+    contextDb: createContextDb({ file: ':memory:', open: (f) => openDb(f), memory: () => openDb(':memory:') }),
   }
   return { host, calls, sent, advance: (ms: number) => { now += ms } }
 }
