@@ -1,4 +1,4 @@
-// The live call's side panel (#184): Right now, then Main topics, then open questions, then the transcript; never
+// The live call's side panel (#184): Right now, then Main topics, then open questions, and no transcript (#198); never
 // "Earlier"; no topics section (and no error) when there are none; nothing for another meeting's call. The Live tab
 // groups earlier bullets by topic; commitments live on their own tab.
 import { describe, expect, it } from 'vitest'
@@ -6,7 +6,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { OleBullet, OleCommitment, OleTopic } from '../../src/main/ole/core/types'
 import type { OleLiveState } from '../../src/shared/types'
-import { OleCallInsights, OleMainTopics, OleTranscriptView } from '../../src/renderer/src/ole/OleCallPanel'
+import { OleCallInsights, OleMainTopics } from '../../src/renderer/src/ole/OleCallPanel'
 import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
 import { OleCallSources, OleLiveTab, OleTabLabel } from '../../src/renderer/src/ole/OleNoteTabs'
 import { OleCommitmentsView, openCommitments } from '../../src/renderer/src/ole/OleCallLists'
@@ -21,10 +21,6 @@ const live = (o: Partial<OleLiveState> = {}): OleLiveState => ({
   meetingId: MID, preparing: false, error: null, blocked: null, unavailable: [], answers: [], bullets: [], openQuestions: [], commitments: [], prepared: null, ...o,
 })
 const count = (html: string, needle: string) => html.split(needle).length - 1
-const transcript = [
-  { track: 'them' as const, speaker: 'Dana', text: 'Can we see the registry first?', startMs: 1_000 },
-  { track: 'me' as const, speaker: null, text: 'Yes, governance after.', startMs: 2_000 },
-]
 const six: OleCommitment[] = Array.from({ length: 6 }, (_, i) => ({ who: i % 2 ? 'Me' : 'Dana', what: `Commitment ${i}` }))
 
 describe('the side panel during a call (#184)', () => {
@@ -34,11 +30,11 @@ describe('the side panel during a call (#184)', () => {
     openQuestions: ['Who owns the pilot?'],
     commitments: six,
   })
-  it('2 Right now cards, then 4 topics, then the open questions, then the transcript, and no Earlier', () => {
-    const html = renderToStaticMarkup(createElement(OleCallInsights, { state, meetingId: MID, transcript }))
+  it('2 Right now cards, then 4 topics, then the open questions, no transcript and no Earlier (#198)', () => {
+    const html = renderToStaticMarkup(createElement(OleCallInsights, { state, meetingId: MID }))
     expect(count(html, 'class="ole-now-card"')).toBe(2)
     expect(count(html, 'data-testid="ole-main-topic"')).toBe(4)
-    const order = ['data-testid="ole-now"', 'data-testid="ole-main-topics"', 'data-testid="ole-open-questions"', 'data-testid="ole-panel-transcript"']
+    const order = ['data-testid="ole-now"', 'data-testid="ole-main-topics"', 'data-testid="ole-open-questions"']
     const at = order.map(n => html.indexOf(n))
     expect(at.every(i => i >= 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
@@ -48,13 +44,13 @@ describe('the side panel during a call (#184)', () => {
     // topics newest last, each with the time it first came up
     expect(html.indexOf('Topic 1')).toBeLessThan(html.indexOf('Topic 4'))
     expect(html).toContain('04:00')
-    expect(html).toContain('Can we see the registry first?')
+    expect(html).not.toContain('data-testid="ole-panel-transcript"')
     // the commitments are on their own tab
     expect(html).not.toContain('Commitment 0')
     expect(html).not.toContain('data-testid="ole-commitments"')
   })
   it('the narrow bottom dock puts Right now and Main topics first, without the lists or the transcript', () => {
-    const html = renderToStaticMarkup(createElement(OleCallInsights, { state, meetingId: MID, compact: true, transcript }))
+    const html = renderToStaticMarkup(createElement(OleCallInsights, { state, meetingId: MID, compact: true }))
     expect(html).toContain('data-testid="ole-dock-insights"')
     expect(count(html, 'class="ole-now-card"')).toBe(2)
     expect(count(html, 'data-testid="ole-main-topic"')).toBe(4)
@@ -78,15 +74,6 @@ describe('the side panel during a call (#184)', () => {
   })
   it("another meeting's call: nothing", () => {
     expect(renderToStaticMarkup(createElement(OleCallInsights, { state: live({ meetingId: 'other', bullets: [act(1)] }), meetingId: MID }))).toBe('')
-  })
-  it('the transcript collapses to a single "Transcript" header line', () => {
-    const open = renderToStaticMarkup(createElement(OleTranscriptView, { lines: transcript, collapsed: false, onToggle: () => {} }))
-    expect(open).toContain('Dana</span> Can we see the registry first?')
-    expect(open).toContain('You</span> Yes, governance after.')
-    const shut = renderToStaticMarkup(createElement(OleTranscriptView, { lines: transcript, collapsed: true, onToggle: () => {} }))
-    expect(shut).toContain('>Transcript<')
-    expect(shut).toContain('aria-expanded="false"')
-    expect(shut).not.toContain('registry')
   })
 })
 
