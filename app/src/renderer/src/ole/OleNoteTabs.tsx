@@ -16,6 +16,7 @@ import { OleCallLists, OleCommitmentsView, openCommitments } from './OleCallList
 import { OlePanelHeader } from './OlePanel'
 import { OleMainTopics } from './OleCallPanel'
 import { OleCallSourcesView, OleExportReplay, OleSavedBulletsView } from './OleSavedBullets'
+import { OleCallTimingView } from './OleCallTiming'
 import { deeperQuestion, oleTabName, oleTabs, unseenCount, type OleTab } from './oleTabs'
 
 type Saved = { meetingId: string; bullets: OleBullet[]; answers: OleAnswer[]; call: OleCallMemory | null; briefing: string }
@@ -157,5 +158,7 @@ export function OleCallSources({ meetingId, ole }: { meetingId: string; ole: Ole
   return <>
     {topics.length > 0 && <div data-testid="ole-final-topics" className="settings-group" style={{ padding: 12, margin: '24px 0 0' }}><OleMainTopics topics={topics} /></div>}
     <OleCallSourcesView meetingId={meetingId} bullets={saved.bullets} answers={saved.answers} exportable={exportable} />
+    {/* how fast Ole was on this call (#198), folded away */}
+    <OleCallTimingView timing={saved.call?.timing} />
   </>
 }

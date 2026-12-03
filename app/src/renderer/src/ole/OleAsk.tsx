@@ -53,6 +53,8 @@ function AnswerItem({ a, onUndo }: { a: OleAnswer; onUndo?: (a: OleAnswer, x: Ol
     <span className="block text-[11px] leading-[16px] text-[#B8B8C0]">{a.actions ? 'You' : 'Q'}: {a.question}</span>
     {a.actions?.map(x => <ActionLine key={x.id} a={x} onUndo={onUndo ? () => onUndo(a, x) : undefined} />)}
     {a.pending ? <span className="opacity-70">Looking…</span> : a.text && <span>{a.text}</span>}
+    {/* answered from local data while a source was slow (#198); answered again when it returns */}
+    {a.slow && !a.pending && <span data-testid="ole-answer-slow" className="block text-[11px] leading-[16px] text-[#B8B8C0]">Source was slow: updating when it answers</span>}
     {a.source && <span className="block text-[11px] leading-[16px] text-[#B8B8C0]">
       <SourceName b={{ source: a.source, url: a.url }} /></span>}
   </li>

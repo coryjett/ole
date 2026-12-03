@@ -171,7 +171,7 @@ describe('the one lookup entry point (#198)', () => {
     const call = vi.fn(async () => 'server')
     const rec = createLatencyRecorder()
     const live = createLiveLookup({ call, tools: () => [docs, people], store: () => store, account: () => 'Example', after: () => {} })
-    const finder = createFinder({ live, tools: () => [docs, people], store: () => store, records: () => ['Example Org'], recorder: () => rec })
+    const finder = createFinder({ live, tools: () => [docs, people], store: () => store, names: () => ['Example Org'], recorder: () => rec })
     const f = await finder.find({ kind: 'question', query: 'Okta group mapping for SSO' })
     expect(f.hits).toEqual([expect.objectContaining({ from: 'local', tool: 'get_project_status' })])
     expect(call).not.toHaveBeenCalled()
@@ -183,20 +183,41 @@ describe('the one lookup entry point (#198)', () => {
   it('then docs (never with a name), then the servers allowed to get names; a person never goes to docs', async () => {
     const call = vi.fn(async (name: string, args: string) => `${name} ${args}`)
     const live = createLiveLookup({ call, tools: () => [docs, people], store: () => null, account: () => null, after: () => {} })
-    const finder = createFinder({ live, tools: () => [docs, people], store: () => null, records: () => ['Example Org'] })
-    const f = await finder.find({ kind: 'product', query: 'Does Example Org get SAML in Gateway?' })
+    const put = vi.fn()
+    const knowledge = { get: () => undefined, put, mostUsed: () => [] }
+    const finder = createFinder({ live, tools: () => [docs, people], store: () => null, names: () => ['Example Org', 'Dana Whitfield'], knowledgeServers: () => new Set(['docs']), knowledge: () => knowledge })
+    const f = await finder.find({ kind: 'product', query: 'Does Example Org get SAML in Gateway 2.3?' })
     expect(f.hits[0]).toMatchObject({ from: 'docs' })
-    expect(call.mock.calls[0][1]).not.toMatch(/Example/)
-    expect(docsQuery('Does Example Org get SAML?', ['Example Org'])).toBe('Does get SAML')
+    expect(call.mock.calls[0][1]).toBe('{"query":"get SAML 2.3"}')
+    // the docs answer is shared: it came from a knowledge server's docs tool
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ kind: 'answer', source: 'docs' }))
     const p = await finder.find({ kind: 'person', query: 'Dana Whitfield' })
     expect(p.hits.map(h => h.from)).toEqual(['server'])
     expect(call.mock.calls.at(-1)![0]).toBe('src__search_people')
   })
 
+  it('a docs query never carries a name: a sentence-initial attendee, a capitalized run, the matched record', () => {
+    const q = docsQuery('Dana asked whether Example Org can use SAML with Gateway 2.3 and OpenShift', ['Dana Whitfield', 'Example Org'])
+    expect(q).toBe('asked whether use SAML 2.3 OpenShift')
+    expect(docsQuery('Sam Ortiz', [])).toBe('')
+    expect(docsQuery('how does sso work for dana', ['Dana Whitfield'])).toBe('sso work')
+  })
+
+  it('docs on a server not marked as knowledge are never asked, and nothing is shared', async () => {
+    const call = vi.fn(async () => 'docs page')
+    const put = vi.fn()
+    const live = createLiveLookup({ call, tools: () => [docs], store: () => null, account: () => null, after: () => {} })
+    const finder = createFinder({ live, tools: () => [docs], store: () => null, names: () => [], knowledgeServers: () => new Set(), knowledge: () => ({ get: () => undefined, put, mostUsed: () => [] }) })
+    const f = await finder.find({ kind: 'product', query: 'saml setup' })
+    expect(f.hits).toEqual([])
+    expect(call).not.toHaveBeenCalled()
+    expect(put).not.toHaveBeenCalled()
+  })
+
   it('a per-minute cap drops lookups past it, and says so in the numbers', async () => {
     const rec = createLatencyRecorder()
     const live = createLiveLookup({ call: async () => '', tools: () => [], store: () => null, account: () => null })
-    const finder = createFinder({ live, tools: () => [], store: () => null, records: () => [], recorder: () => rec, maxPerMinute: 2, now: () => 0 })
+    const finder = createFinder({ live, tools: () => [], store: () => null, names: () => [], recorder: () => rec, maxPerMinute: 2, now: () => 0 })
     for (const q of ['a1', 'b2', 'c3']) await finder.find({ kind: 'question', query: q })
     expect(rec.timing()!.lookups).toEqual({ made: 2, cacheHits: 0, empty: 2, dropped: 1 })
   })

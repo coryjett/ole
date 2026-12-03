@@ -249,8 +249,11 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   const accounts = host.contextDb ? createAccountStore({ db: host.contextDb, now: () => host.clock.now(), freshMs: () => freshMsOf(host.settings.get()) }) : null
   const knowledge = host.contextDb ? createKnowledgeCache({ db: host.contextDb, now: () => host.clock.now(), maxBytes: () => knowledgeMbOf(host.settings.get()) * 1024 * 1024 }) : null
   const docsIndex = host.contextDb ? createKnowledgeIndex({ db: host.contextDb }) : null
-  /** the call's record, for the account's caches; null on a call with no matched record */
-  const accountOf = (): string | null => hasMatchedRecord(prepared) ? (prepared?.records?.[0] || prepared?.focus || prepared?.meetingTitle || null) : null
+  /**
+   * the call's account: strictly the record Prepare matched (#109's allowlist), never a title or focus that only looks
+   * alike. null without one: then nothing is kept per account and the call's data stays in memory
+   */
+  const accountOf = (): string | null => hasMatchedRecord(prepared) ? (prepared?.records?.[0]?.trim() || null) : null
 
   /** the Mac's own model for Prepare (#5), handed over once Yogurt's notes queue exists */
   let local: LocalRun | null = null
@@ -375,7 +378,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   })
   /** the one lookup entry point by kind (#198, finder.ts): Go deeper today, proactive lookups later */
   const finder = createFinder({
-    live, tools: () => liveTools(), store: () => hasMatchedRecord(prepared) ? prepared?.local : null, records: () => prepared?.records ?? [],
+    live, tools: () => liveTools(), store: () => hasMatchedRecord(prepared) ? prepared?.local : null,
+    names: () => [...(prepared?.records ?? []), ...speakers, ...(prepared?.focus ? [prepared.focus] : []), ...(prepared?.meetingTitle ? [prepared.meetingTitle] : [])],
+    knowledgeServers: () => knowledgeServers(serversOf(host.settings.get())),
     now: () => host.clock.now(), recorder: () => latency, index: () => docsIndex, knowledge: () => knowledge,
   })
 
@@ -385,18 +390,18 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
    * once. Kept for the account afterwards (when the host may write), so the next call reuses it.
    */
   async function prefetchFor(seq: number, seed: LocalEntry[], serverPrompts: WarmupPrompt[]): Promise<void> {
+    // no matched record id: the store is built for this call, in memory only, and never kept per account
     const account = accountOf()
-    if (!account) return
     let kept: StoredEntry[] = []
-    try { kept = accounts?.load(account) ?? [] } catch (e) { host.log.warn('reading the kept records failed', e) }
+    if (account) try { kept = accounts?.load(account) ?? [] } catch (e) { host.log.warn('reading the kept records failed', e) }
     const offered = liveTools()
     const narrowed = narrowForPrepare(offered, serverPrompts)
     const preferred = new Set(narrowed.rest.length ? narrowed.first.map(t => t.name) : [])
     const store = await buildLocalStore({ tools: offered, call: (n, a, opts) => call(n, a, opts), seed, now: () => host.clock.now(), records: prepared?.records ?? [], kept, preferred })
     // kept for the account even when a newer briefing replaced this one meanwhile: the records are still its own
-    try { accounts?.save(account, store.entries, meetingId) } catch (e) { host.log.warn('keeping the prefetched records failed', e) }
+    if (account) try { accounts?.save(account, store.entries, meetingId) } catch (e) { host.log.warn('keeping the prefetched records failed', e) }
     console.info(`ole prefetch: ${store.entries.length} records, ${store.prefetch.kept} of ${store.prefetch.calls} requests in ${(store.prefetch.ms / 1000).toFixed(1)}s, ${kept.filter(k => k.fresh).length} reused`)
-    if (seq !== prepareSeq || !prepared || accountOf() !== account) return
+    if (seq !== prepareSeq || !prepared || !hasMatchedRecord(prepared) || accountOf() !== account) return
     prepared = { ...prepared, local: store }
     latency?.prefetch(store.prefetch)
     send()

@@ -12,8 +12,8 @@ import { isLiveTool } from './tools'
 import { mayGetNames } from './enrich'
 import { searchArgs } from './subject'
 import { mentions } from './anonymize'
-import { nameTerms, overlap } from './bullets'
-import type { KnowledgeCache, KnowledgeIndex } from './knowledge'
+import { overlap } from './bullets'
+import { knowledgeKindOf, type KnowledgeCache, type KnowledgeIndex } from './knowledge'
 
 export type LookupKind = 'product' | 'competitor' | 'ticket' | 'person' | 'question'
 export const LOOKUP_KINDS: readonly LookupKind[] = ['product', 'competitor', 'ticket', 'person', 'question']
@@ -42,17 +42,28 @@ export function lookupKindOf(text: string): LookupKind {
 
 const clean = (q: string) => q.replace(/\s+/g, ' ').trim().slice(0, QUERY_MAX)
 
+/** words that carry nothing for a search */
+const FILLER = new Set(('a an the and or but of to in on at by for with from into is are was were be been do does did has have had will would can could '
+  + 'should may might it its this that these those there their they them he she his her we our you your i me my us what which who whom whose when '
+  + 'where why how if about as so not no yes any some all more most very just also than then go deeper detail behind').split(' '))
+
 /**
- * The query with names taken out, for a public docs search (the rule every prompt states: never an organization's
- * or person's name in a search of public documentation): capitalized name runs (#86's nameTerms) and the call's
- * record names go. '' when nothing is left.
+ * The query cut down to product and feature terms, for a docs search (the rule every prompt states: never an
+ * organization's or person's name in a search of documentation): every capitalized word goes, at the start of a
+ * sentence too (a name or not), and so does every word of a name Ole knows for this call (`names`: the matched record,
+ * the people heard, the focus). What stays: lower-case words, and terms that look like a product or feature
+ * (CamelCase, ALLCAPS, anything with a digit or a version). '' when nothing is left.
  */
-export function docsQuery(query: string, records: readonly string[]): string {
-  let q = query
-  for (const n of [...nameTerms(query), ...records].filter(Boolean).sort((a, b) => b.length - a.length)) {
-    if (mentions(q, n) > 0) q = q.replace(new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ' ')
-  }
-  return clean(q.replace(/[^\p{L}\p{N}.#+\- ]/gu, ' '))
+export function docsQuery(query: string, names: readonly string[]): string {
+  const known = new Set(names.flatMap(n => n.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []))
+  const kept = query.split(/\s+/).map(raw => raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+#]+$/gu, '').replace(/['’]s$/, '')).filter(tok => {
+    if (!tok || known.has(tok.toLowerCase()) || FILLER.has(tok.toLowerCase())) return false
+    const product = /\d/.test(tok) || /^[A-Z0-9]{2,}s?$/.test(tok) || /^[a-z]+[A-Z][A-Za-z0-9]*$|^[A-Z][a-z0-9]*[A-Z][A-Za-z0-9]*$/.test(tok)
+    if (product) return true
+    // a capitalized word may be a name: never sent
+    return !/^\p{Lu}/u.test(tok)
+  })
+  return clean(kept.join(' '))
 }
 
 export type Finder = {
@@ -65,8 +76,10 @@ export function createFinder(o: {
   live: LiveLookup
   tools: () => readonly OleTool[]
   store: () => LocalStore | null | undefined
-  /** the call's matched record names: never sent to a docs search */
-  records: () => readonly string[]
+  /** names Ole knows for this call (the matched record, the people heard, the focus): never sent to a docs search */
+  names: () => readonly string[]
+  /** the servers the person marked as knowledge: the docs tier asks and shares only their tools (knowledge.ts) */
+  knowledgeServers?: () => ReadonlySet<string>
   now?: () => number
   recorder?: () => LatencyRecorder | null
   maxPerMinute?: number
@@ -121,7 +134,7 @@ export function createFinder(o: {
           hits = (o.index?.()?.search(q, HITS_MAX) ?? []).map(h => ({ from: 'index' as const, name: h.name, argsJson: JSON.stringify(h.args), server: h.server, tool: h.tool, result: h.text }))
         } catch { hits = [] }
       }
-      const answerKey = { name: `finder__${kind}`, args: { query: docsQuery(q, o.records()) } }
+      const answerKey = { name: `finder__${kind}`, args: { query: docsQuery(q, o.names()) } }
       if (!hits.length && shared && answerKey.args.query) {
         let before: string | undefined
         try { before = o.knowledge?.()?.get(answerKey.name, answerKey.args) } catch { before = undefined }
@@ -129,7 +142,10 @@ export function createFinder(o: {
       }
       // 3. docs and product notes, never with a name in the query; never for a person or a competitor
       if (!hits.length && shared) {
-        const docs = live.filter(t => DOCS.test(`${t.tool} ${t.description}`) && !mayGetNames(t))
+        // only knowledge tools (an allowed server, never one that may get names or holds customer data): what they
+        // answer may be shared by every call, and nothing else ever is
+        const marked = o.knowledgeServers?.() ?? new Set<string>()
+        const docs = live.filter(t => SEARCH.test(t.tool) && knowledgeKindOf(t, marked) !== null && !mayGetNames(t))
         const dq = answerKey.args.query
         if (docs.length && dq) {
           hits = await ask('docs', docs, dq, signal)

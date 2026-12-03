@@ -61,6 +61,9 @@ export function OleBullets({ bullets, prepared, maxHeight = 320, now = Date.now(
     {onPin && onRate && <BulletControls b={b} onPin={onPin} onRate={onRate} onNote={onNote ? () => onNote(b) : undefined}
       onDeeper={onDeeper ? () => onDeeper(b) : undefined} />}
     {b.note && <span data-testid="ole-bullet-your-note" className="block text-[12px] leading-[17px]">📝 {b.note}</span>}
+    {/* a lookup it waited on timed out (#198): its detail fills in when the source answers */}
+    {b.detail ? <span data-testid="ole-bullet-detail" className="block text-[12px] leading-[17px]">{b.detail}</span>
+      : b.slow && <span data-testid="ole-bullet-slow" className="block text-[11px] leading-[16px] text-[#B8B8C0]">Source was slow: detail follows when it answers</span>}
     {b.heard && <span data-testid="ole-bullet-heard" className="block text-[11px] leading-[16px] text-[#B8B8C0]">Heard: “{b.heard}”</span>}
     {b.quote
       ? <span data-testid="ole-bullet-source" className="block text-[11px] leading-[16px] text-[#B8B8C0]">From <SourceName b={b} />: “{b.quote}”</span>

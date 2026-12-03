@@ -37,7 +37,7 @@ const openaiChat = vi.fn(async (req: { messages: Array<{ role: string; content: 
     prepareTurn++
     if (req.messages.at(-1)!.role === 'user' && !req.messages.some(m => m.role === 'tool')) return { role: 'assistant', content: null, tool_calls: [{ id: 'p1', type: 'function', function: { name: 'src__search_orgs', arguments: '{"query":"Example Org"}' } }] }
     if (!req.messages.some(m => m.role === 'tool' && m.content?.includes('400 people'))) return { role: 'assistant', content: null, tool_calls: [{ id: 'p2', type: 'function', function: { name: 'src__get_org_profile', arguments: '{"org_id":"O1"}' } }] }
-    return { role: 'assistant', content: '## Before you join\n- Renewal in March (org profile)' }
+    return { role: 'assistant', content: '## Before you join\n- Example Org renews in March (org profile)' }
   }
   if (sys.includes('surfacing short context bullets')) {
     bulletsPrompts.push(user)
@@ -115,5 +115,23 @@ describe('the call\'s local store in the session (#198)', () => {
     // Prepare asks its own lookups again; the prefetch has nothing left to fetch
     await new Promise(r => setTimeout(r, 50))
     expect(served).toEqual(['search_orgs', 'get_org_profile'])
+  })
+
+  it('a briefing with no matched record id keeps nothing per account: the next briefing fetches again', async () => {
+    const { createOleSession } = await import('../../src/main/ole/core/session')
+    const f = fakeHost()
+    // the briefing names no organization the tools returned, so no record is matched by name
+    const was = RESULTS.search_orgs
+    RESULTS.search_orgs = JSON.stringify([{ id: 'O1' }])
+    try {
+      const s = createOleSession(f.host, { checkEveryMs: 0, autoEveryMs: 0, housekeepingEveryMs: 0 })
+      await s.handlers.prepare({ meetingTitle: 'Example Org sync' })
+      await vi.waitFor(() => expect(served).toContain('list_people'))
+      await new Promise(r => setTimeout(r, 10))
+      served.length = 0
+      await s.handlers.prepare({ meetingTitle: 'Example Org sync' })
+      await new Promise(r => setTimeout(r, 50))
+      expect(served).toEqual(['search_orgs', 'get_org_profile', 'list_people'])
+    } finally { RESULTS.search_orgs = was }
   })
 })
