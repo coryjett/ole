@@ -325,16 +325,9 @@ export function nearDuplicate(text: string, earlier: string[], threshold = NEAR_
   })
 }
 
-/** same tool, same arguments: key order, case and spacing in string values do not matter */
-function canonical(v: unknown): unknown {
-  if (typeof v === 'string') return normalise(v)
-  if (Array.isArray(v)) return v.map(canonical)
-  if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical((v as Record<string, unknown>)[k])]))
-  return v
-}
-export function callKey(name: string, args: unknown): string {
-  return `${name} ${JSON.stringify(canonical(args))}`
-}
+// moved to ./callKey (#198) so the local store can use it without importing the engine
+import { callKey } from './callKey'
+export { callKey }
 
 /** the shortest gap between turns when the other side asks something or names something new (#79) */
 export const FAST_MIN_MS = 10_000

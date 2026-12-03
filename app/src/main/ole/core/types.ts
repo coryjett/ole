@@ -45,12 +45,17 @@ export type McpServerConfig = { id: string; name: string; url: string; enabled: 
 /** act: the model marked it as changing what the user says next (#172); absent is background, as on bullets saved before */
 export type OleBullet = { id: string; text: string; source: string; at: number; heard?: string; quote?: string; url?: string; pinned?: boolean; rating?: 'up' | 'down'; act?: true
   /** the person's note on it during the call (#174) */
-  note?: string };
+  note?: string
+  /** a lookup it waited on timed out (#198): shown with "source was slow" until the detail below arrives */
+  slow?: true
+  /** one line of detail from that slow lookup, filled in when it answered (#198) */
+  detail?: string };
 
 /** a question asked during the call and Ole's answer (#53); pending while it is being answered */
 /** ok: true only for a real answer, false for "couldn't find it" or a failure; absent on answers saved before it existed */
 /** actions: what a chat message did besides answering (#185), each with Undo; absent on answers saved before it */
-export type OleAnswer = { id: string; question: string; text: string; source?: string; url?: string; at: number; pending?: boolean; ok?: boolean; actions?: OleChatAction[] };
+/** slow: a lookup it needed timed out (#198), so it was answered from local data; it is answered again once the lookup returns */
+export type OleAnswer = { id: string; question: string; text: string; source?: string; url?: string; at: number; pending?: boolean; ok?: boolean; actions?: OleChatAction[]; slow?: true };
 
 /**
  * One thing a chat message did (#185): a note for My notes, a fix to Ole's record of the call, or a direction.
@@ -79,7 +84,34 @@ export type OleTopic = { id: string; title: string; at: number; bulletIds: strin
 /** directions: what the person told Ole during the call (#176), added when the call ends */
 /** corrections: the person's fixes to Ole's record (#185), added when the call ends */
 /** topics: the call's main topics as they stood when it ended (#184); absent when there were none */
-export type OleCallMemory = { summary: string; openQuestions: string[]; commitments: OleCommitment[]; directions?: string[]; corrections?: OleCorrection[]; topics?: OleTopic[] };
+/** timing: how fast Ole was on this call (#198), saved when it ends; absent on calls from before it, or with nothing measured */
+export type OleCallMemory = { summary: string; openQuestions: string[]; commitments: OleCommitment[]; directions?: string[]; corrections?: OleCorrection[]; topics?: OleTopic[]; timing?: OleCallTiming };
+
+/** a latency distribution (#198): how many samples, the median, the 95th percentile and the slowest, in ms */
+export type OleLatencyStat = { count: number; p50Ms: number; p95Ms: number; maxMs: number };
+
+/**
+ * one MCP tool's lookups during a call (#198). calls: requests that reached the server and finished (their latency is
+ * p50/p95); timeouts: requests still running when the live timeout fired (the card went on without them); errors:
+ * failed requests; cacheHits: answered from the call's or the account's cache; storeHits: answered from the records
+ * prefetched with the briefing, with no request at all
+ */
+export type OleMcpTiming = { server: string; tool: string; calls: number; p50Ms: number; p95Ms: number; timeouts: number; errors: number; cacheHits: number; storeHits: number };
+
+/**
+ * How fast Ole was on a call (#198). cards: from the moment a Right now card is about (the transcript line's time)
+ * to the card on screen; bullets: the same for every bullet; fromArrival: from the line reaching Ole instead, so the
+ * transcription's own delay can be told apart; summary and topics: from the oldest line an update covered to the
+ * update; mcp: per server and tool; prefetch: the records fetched with the briefing (requests, records kept, ms).
+ */
+export type OleCallTiming = {
+  cards?: OleLatencyStat & { within: number; fromArrival?: OleLatencyStat }
+  bullets?: OleLatencyStat
+  summary?: OleLatencyStat
+  topics?: OleLatencyStat
+  mcp?: OleMcpTiming[]
+  prefetch?: { calls: number; kept: number; ms: number }
+};
 
 /** a tool offered to the model: name is the OpenAI function name (`<serverId>__<tool>`, [A-Za-z0-9_-], max 64) */
 /** openWorld: the server's openWorldHint, when it gave one (#86: names only go to tools marked closed-world, or record lookups) */
@@ -99,7 +131,15 @@ export type PreparedContext = {
   orgsTruncated?: boolean;
   /** which of them is the meeting's own matched record (#109): the only organization a source may name */
   records?: string[];
+  /** the matched record's data fetched with the briefing (#198), read before any MCP server during the call */
+  local?: LocalStore;
 };
+
+/** one record fetched with the briefing (#198): the tool (OpenAI name, server, MCP name), its arguments and result */
+export type LocalEntry = { name: string; server: string; tool: string; args: Record<string, unknown>; result: string; at: number };
+
+/** the call's local store (#198): what Prepare's own lookups and the prefetch after it returned, and how the prefetch went */
+export type LocalStore = { builtAt: number; entries: LocalEntry[]; prefetch: { calls: number; kept: number; ms: number } };
 
 /** what the host's UI sees of the live call companion (never a key) */
 export type OleLiveState = {
