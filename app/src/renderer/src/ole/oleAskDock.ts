@@ -14,7 +14,29 @@ const docks = new Map<string, (about?: ChatAbout) => void>()
  */
 export function registerOleAskDock(meetingId: string, focus: (about?: ChatAbout) => void): () => void {
   docks.set(meetingId, focus)
-  return () => { if (docks.get(meetingId) === focus) docks.delete(meetingId) }
+  // tests and the small windows may have no preload, or an older one without the shortcut's calls
+  const api: Partial<ChatShortcutApi> | undefined = typeof window === 'undefined' ? undefined : window.yogurt?.ole
+  const offShortcut = api?.onChatFocus && api.takeChatFocus ? followChatShortcut(meetingId, api as ChatShortcutApi) : () => {}
+  return () => { offShortcut(); if (docks.get(meetingId) === focus) docks.delete(meetingId) }
+}
+
+/** the two calls the chat shortcut needs from the preload (#178) */
+export type ChatShortcutApi = { onChatFocus(cb: (meetingId: string) => void): () => void; takeChatFocus(meetingId: string): Promise<boolean> }
+
+/**
+ * The chat shortcut (#178): main brings the recording call's note forward and sends `ole:chat:focus`. The chat of that
+ * call claims the press (takeChatFocus, true once per press) when the event comes, and once when it registers, since
+ * a note page that was not showing yet comes on screen after the event. A claimed press focuses the box exactly as
+ * ⌘J does (oleAskTakesOver: a collapsed column opens). Returns the function that stops following.
+ */
+export function followChatShortcut(meetingId: string, api: ChatShortcutApi): () => void {
+  let on = true
+  const claim = () => {
+    void api.takeChatFocus(meetingId).then(press => { if (press && on) oleAskTakesOver(meetingId) }, () => {})
+  }
+  const off = api.onChatFocus(id => { if (id === meetingId) claim() })
+  claim()
+  return () => { on = false; off() }
 }
 
 /**

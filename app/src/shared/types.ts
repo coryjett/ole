@@ -505,6 +505,10 @@ export type OleApi = import('../renderer/src/ole/OleSettings').OleSettingsApi & 
   chat(text: string, requestId?: string, meetingId?: string, about?: string): Promise<import('../main/ole/core/types').OleChatResult>
   /** Undo on one action of a chat message (#185) */
   undoChat(entryId: string, actionId: string, meetingId?: string): Promise<OleLiveState>
+  /** the chat shortcut (#178): main asks the chat of this call to focus its box; the chat then claims it with takeChatFocus */
+  onChatFocus(cb: (meetingId: string) => void): () => void
+  /** whether a shortcut press is waiting for this call's chat; true once per press */
+  takeChatFocus(meetingId: string): Promise<boolean>
   /** a meeting's summary, open questions and commitments from the call (#82); null when Ole kept none */
   call(meetingId: string): Promise<import('../main/ole/core/types').OleCallMemory | null>
   /** a meeting's questions and answers; [] when none */
