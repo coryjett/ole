@@ -77,3 +77,16 @@ export function quickNoteTarget(text: string): { steer: string } | { note: strin
   if (t.startsWith('>')) { const d = t.slice(1).trim(); return d ? { steer: d } : null }
   return t ? { note: t } : null
 }
+
+/** what Ask stays under: the session cuts a question at this many characters */
+export const DEEPER_QUESTION_MAX = 500
+
+/**
+ * "Go deeper" on a bullet (#177): the question sent to Ask, asking for the detail behind the bullet. Its source, when
+ * it has one, tells Ole where to look first.
+ */
+export function deeperQuestion(b: { text: string; source?: string | null }): string {
+  const text = b.text.replace(/\s+/g, ' ').trim().slice(0, 300)
+  const where = b.source?.trim() ? ` It came from ${b.source.trim().slice(0, 120)}.` : ''
+  return `Go deeper on: ${text}.${where} What is the detail behind it: the ticket, the docs, and how it was resolved?`.slice(0, DEEPER_QUESTION_MAX)
+}

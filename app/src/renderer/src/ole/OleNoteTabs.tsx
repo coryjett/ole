@@ -15,7 +15,8 @@ import { OleCallLists, OleCommitmentsView, openCommitments } from './OleCallList
 import { OlePanelHeader } from './OlePanel'
 import { OleMainTopics } from './OleCallPanel'
 import { OleCallSourcesView, OleExportReplay, OleSavedBulletsView } from './OleSavedBullets'
-import { oleTabName, oleTabs, quickNoteKey, quickNoteTarget, unseenCount, type OleTab } from './oleTabs'
+import { deeperQuestion, oleTabName, oleTabs, quickNoteKey, quickNoteTarget, unseenCount, type OleTab } from './oleTabs'
+import { newAskRequestId, oleAskTakesOver } from './oleAskDock'
 
 type Saved = { meetingId: string; bullets: OleBullet[]; answers: OleAnswer[]; call: OleCallMemory | null; briefing: string }
 /** openCommitments: the open ones of this note's call, live or saved, for the Commitments tab's label (#184) */
@@ -84,6 +85,12 @@ export function OleTabLabel({ tab, unseen = 0, count }: { tab: OleTab; unseen?: 
   </>
 }
 
+/** Go deeper (#177): ask Ole for the detail behind a bullet; the answer lands in Ask, which is opened and focused */
+export function goDeeper(b: OleBullet, meetingId: string | null): void {
+  try { void window.yogurt.ole.ask(deeperQuestion(b), newAskRequestId(), meetingId ?? undefined).catch(() => {}) } catch { /* Ask shows nothing new */ }
+  if (meetingId) oleAskTakesOver(meetingId)
+}
+
 /**
  * Live: Prepare and its warnings, the strip, the bullets, the call's lists, every answer from Ask (#122); the page
  * scrolls, nothing is capped. answersInColumn: the Ask column is on screen and lists them, so they aren't twice (#148).
@@ -98,6 +105,7 @@ export function OleLiveTab({ state, answersInColumn = false, addNote }: { state:
     <OleBullets bullets={state.bullets} prepared={state.prepared} maxHeight="none" header={false} spotlight topics={state.topics}
       onPin={(id, on) => void window.yogurt.ole.pinBullet(id, on)} onRate={(id, r) => void window.yogurt.ole.rateBullet(id, r)}
       onNote={(b, text) => { void window.yogurt.ole.noteBullet(b.id, text, state.meetingId ?? undefined); addNote?.(`${text} (re: ${b.text})`) }}
+      onDeeper={b => goDeeper(b, state.meetingId)}
     />
     {/* what the person told Ole this call (#176), so it's clear what Ole is following */}
     {(state.directions?.length ?? 0) > 0 && <div data-testid="ole-directions" className="text-[12px] leading-[17px]" style={{ color: 'var(--muted)' }}>
