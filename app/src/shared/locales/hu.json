@@ -575,6 +575,7 @@
   "Once this model is ready, we'll remove the old one.": "Ha ez a modell kész, eltávolítjuk a régit.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "Részletesebb, pontosabb jegyzetek. Lecseréli a jelenlegi modellt, így nem marad meg mindkettő.",
   "about {minutes} min left": "még kb. {minutes} perc",
+  "{minutes} min left": "még {minutes} perc",
   "AI upgrade skipped": "AI-frissítés kihagyva",
   "Suggested": "Javasolt",
   "Dismiss suggestion": "Javaslat elvetése",

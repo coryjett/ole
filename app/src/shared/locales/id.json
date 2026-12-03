@@ -545,6 +545,7 @@
   "Once this model is ready, we'll remove the old one.": "Setelah model ini siap, model lama akan dihapus.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "Catatan lebih rinci dan akurat. Mengganti model saat ini, jadi tidak perlu menyimpan keduanya.",
   "about {minutes} min left": "sekitar {minutes} mnt lagi",
+  "{minutes} min left": "{minutes} mnt lagi",
   "AI upgrade skipped": "Upgrade AI dilewati",
   "Suggested": "Disarankan",
   "Dismiss suggestion": "Abaikan saran",

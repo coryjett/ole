@@ -545,6 +545,7 @@
   "Once this model is ready, we'll remove the old one.": "เมื่อโมเดลนี้พร้อม เราจะลบโมเดลเก่าออก",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "โน้ตละเอียดและแม่นยำขึ้น แทนที่โมเดลปัจจุบัน จึงไม่ต้องเก็บทั้งสองโมเดล",
   "about {minutes} min left": "เหลือประมาณ {minutes} นาที",
+  "{minutes} min left": "เหลือ {minutes} นาที",
   "AI upgrade skipped": "ข้ามการอัปเกรด AI แล้ว",
   "Suggested": "แนะนำ",
   "Dismiss suggestion": "ปิดคำแนะนำ",

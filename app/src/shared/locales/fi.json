@@ -587,6 +587,7 @@
   "Once this model is ready, we'll remove the old one.": "Poistamme vanhan mallin, kun tämä on valmis.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "Tarkemmat ja kattavammat muistiinpanot. Korvaa nykyisen mallin, joten molemmat eivät jää talteen.",
   "about {minutes} min left": "noin {minutes} min jäljellä",
+  "{minutes} min left": "{minutes} min jäljellä",
   "AI upgrade skipped": "Tekoälypäivitys ohitettu",
   "Suggested": "Ehdotettu",
   "Dismiss suggestion": "Hylkää ehdotus",

@@ -587,6 +587,7 @@
   "Once this model is ready, we'll remove the old one.": "Όταν ετοιμαστεί αυτό το μοντέλο, θα αφαιρέσουμε το παλιό.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "Πιο αναλυτικές, ακριβείς σημειώσεις. Αντικαθιστά το τρέχον μοντέλο, ώστε να μη μένουν και τα δύο.",
   "about {minutes} min left": "απομένουν περίπου {minutes} λεπ.",
+  "{minutes} min left": "απομένουν {minutes} λεπ.",
   "AI upgrade skipped": "Η αναβάθμιση AI παραλείφθηκε",
   "Suggested": "Προτεινόμενο",
   "Dismiss suggestion": "Απόρριψη πρότασης",

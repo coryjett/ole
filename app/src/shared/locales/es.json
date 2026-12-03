@@ -597,6 +597,7 @@
   "Once this model is ready, we'll remove the old one.": "Cuando este modelo esté listo, eliminaremos el anterior.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "Notas más detalladas y precisas. Sustituye al modelo actual para que no conserves ambos.",
   "about {minutes} min left": "quedan unos {minutes} min",
+  "{minutes} min left": "quedan {minutes} min",
   "AI upgrade skipped": "Mejora de IA omitida",
   "Suggested": "Sugerida",
   "Dismiss suggestion": "Descartar sugerencia",

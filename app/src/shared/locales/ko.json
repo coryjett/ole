@@ -545,6 +545,7 @@
   "Once this model is ready, we'll remove the old one.": "이 모델이 준비되면 이전 모델을 삭제해요.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "더 자세하고 정확한 노트. 현재 모델을 교체하므로 두 모델을 모두 보관하지 않아요.",
   "about {minutes} min left": "약 {minutes}분 남음",
+  "{minutes} min left": "{minutes}분 남음",
   "AI upgrade skipped": "AI 업그레이드 건너뜀",
   "Suggested": "추천",
   "Dismiss suggestion": "추천 닫기",

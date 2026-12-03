@@ -637,6 +637,7 @@
   "Once this model is ready, we'll remove the old one.": "سنزيل النموذج القديم حين يصبح هذا النموذج جاهزًا.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "ملاحظات أدق وأكثر تفصيلًا. يحل محل النموذج الحالي، فلا تحتفظ بكليهما.",
   "about {minutes} min left": "متبقٍ نحو {minutes} د",
+  "{minutes} min left": "متبقٍ {minutes} د",
   "AI upgrade skipped": "تم تخطي ترقية الذكاء الاصطناعي",
   "Suggested": "مقترح",
   "Dismiss suggestion": "تجاهل الاقتراح",

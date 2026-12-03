@@ -575,6 +575,7 @@
   "Once this model is ready, we'll remove the old one.": "এই মডেল প্রস্তুত হলে পুরোনোটি সরিয়ে দেব।",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "আরও বিস্তারিত, নির্ভুল নোট। বর্তমান মডেলের বদলে এটি থাকবে, দুটো রাখতে হবে না।",
   "about {minutes} min left": "প্রায় {minutes} মিনিট বাকি",
+  "{minutes} min left": "{minutes} মিনিট বাকি",
   "AI upgrade skipped": "AI আপগ্রেড বাদ দেওয়া হয়েছে",
   "Suggested": "প্রস্তাবিত",
   "Dismiss suggestion": "প্রস্তাব বাতিল করুন",
