@@ -545,6 +545,7 @@
   "Once this model is ready, we'll remove the old one.": "Khi mô hình này sẵn sàng, chúng tôi sẽ xóa mô hình cũ.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "Ghi chú chi tiết, chính xác hơn. Thay thế mô hình hiện tại nên không cần giữ cả hai.",
   "about {minutes} min left": "còn khoảng {minutes} phút",
+  "{minutes} min left": "còn {minutes} phút",
   "AI upgrade skipped": "Đã bỏ qua nâng cấp AI",
   "Suggested": "Được đề xuất",
   "Dismiss suggestion": "Bỏ qua đề xuất",

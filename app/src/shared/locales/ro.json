@@ -600,6 +600,7 @@
   "Once this model is ready, we'll remove the old one.": "Când acest model este gata, îl vom elimina pe cel vechi.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "Notițe mai detaliate și precise. Înlocuiește modelul actual, ca să nu le păstrați pe amândouă.",
   "about {minutes} min left": "mai sunt aproximativ {minutes} min",
+  "{minutes} min left": "mai sunt {minutes} min",
   "AI upgrade skipped": "Actualizare AI omisă",
   "Suggested": "Sugerat",
   "Dismiss suggestion": "Respinge sugestia",

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pastOleSetup } from './oleSetup'
 
 // @everywhere: Windows and Linux connect their calendar with a private calendar address (iCal), in Settings and in the
 // first run, with one form. A made-up feed is served on this computer; YOGURT_FAKE_PLATFORM shows Windows' screens.
@@ -66,6 +67,8 @@ test('@everywhere on win32: the first run asks for a calendar link with the same
   try {
     const page = await app.firstWindow()
     await page.getByTestId('intro-next').click()
+    // Ole asks for an OpenAI key and an MCP server next (#18, #29); a test run has neither
+    await pastOleSetup(page)
     const step = page.locator('[data-testid="onboarding-step"][data-step="calendar"]')
     await expect(step).toBeVisible({ timeout: 15_000 })
     await expect(step.getByTestId('calendar-link-form')).toBeVisible()

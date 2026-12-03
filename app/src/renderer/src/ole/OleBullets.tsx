@@ -25,25 +25,28 @@ export function SourceName({ b }: { b: Pick<OleBullet, 'source' | 'url'> }) {
 }
 
 /** pin (#54) and thumbs (#55): small text buttons that say when they are on */
-function BulletControls({ b, onPin, onRate, onNote }: { b: OleBullet; onPin: (id: string, on: boolean) => void; onRate: (id: string, r: 'up' | 'down' | null) => void
+function BulletControls({ b, onPin, onRate, onNote, onDeeper }: { b: OleBullet; onPin: (id: string, on: boolean) => void; onRate: (id: string, r: 'up' | 'down' | null) => void
   /** 📝 (#174): the chat, prefilled with this bullet (#185) */
-  onNote?: () => void }) {
+  onNote?: () => void
+  /** ask Ole for the detail behind it (#177) */
+  onDeeper?: () => void }) {
   const btn = (on: boolean) => `text-[12px] leading-none ${on ? 'opacity-100' : 'opacity-50 hover:opacity-90'}`
   return <span className="ml-2 inline-flex gap-2 align-middle">
     <button data-testid="ole-bullet-pin" aria-pressed={!!b.pinned} title={b.pinned ? 'Unpin' : 'Pin: keep it in the notes and summary'} className={btn(!!b.pinned)} onClick={() => onPin(b.id, !b.pinned)}>📌</button>
     <button data-testid="ole-bullet-up" aria-pressed={b.rating === 'up'} title="Useful" className={btn(b.rating === 'up')} onClick={() => onRate(b.id, b.rating === 'up' ? null : 'up')}>👍</button>
     <button data-testid="ole-bullet-down" aria-pressed={b.rating === 'down'} title="Not useful: nothing more on this topic this call, and fewer like it later" className={btn(b.rating === 'down')} onClick={() => onRate(b.id, b.rating === 'down' ? null : 'down')}>👎</button>
     {onNote && <button data-testid="ole-bullet-note" title="Note on this: opens the chat about it" aria-label="Note on this bullet" className={btn(!!b.note)} onClick={onNote}>📝</button>}
+    {onDeeper && <button data-testid="ole-bullet-deeper" title="Go deeper: ask Ole for the detail behind this (the ticket, the docs, how it was resolved)" aria-label="Go deeper" className={btn(false)} onClick={onDeeper}>🔎</button>}
   </span>
 }
 
-export function OleBullets({ bullets, prepared, maxHeight = 320, now = Date.now(), onPin, onRate, onNote, header: showHeader = true, spotlight = false, earlier: showEarlier = true, topics, openTopics }: { bullets: OleBullet[]; prepared: OlePrepared | null;
+export function OleBullets({ bullets, prepared, maxHeight = 320, now = Date.now(), onPin, onRate, onNote, onDeeper, header: showHeader = true, spotlight = false, earlier: showEarlier = true, topics, openTopics }: { bullets: OleBullet[]; prepared: OlePrepared | null;
   /** spotlight only: false shows Right now alone (the call's side panel, #184) */
   earlier?: boolean
   /** spotlight only: the call's main topics; with any, the earlier bullets are grouped under them instead of one Earlier list (#184) */
   topics?: OleTopic[]
   /** topic ids open at first (tests); every topic starts collapsed otherwise */
-  openTopics?: string[]; /** live call only: 📝 on a bullet (#174), which focuses the chat about it (#185) */ onNote?: (b: OleBullet) => void; /** the Live tab (#172): act bullets as Right now cards, the rest folded under Earlier */ spotlight?: boolean; /** the "Prepared for" line; the Live tab says who the briefing is for instead (#138, #140) */ header?: boolean; /** 'none': no cap, the page around it scrolls (the note's Live tab, #108) */
+  openTopics?: string[]; /** live call only: 📝 on a bullet (#174), which focuses the chat about it (#185) */ onNote?: (b: OleBullet) => void; /** live call only: Go deeper on a bullet (#177) */ onDeeper?: (b: OleBullet) => void; /** the Live tab (#172): act bullets as Right now cards, the rest folded under Earlier */ spotlight?: boolean; /** the "Prepared for" line; the Live tab says who the briefing is for instead (#138, #140) */ header?: boolean; /** 'none': no cap, the page around it scrolls (the note's Live tab, #108) */
   maxHeight?: number | 'none'; now?: number
   /** live call only: pin (#54) and rate (#55); a saved meeting shows the marks without buttons */
   onPin?: (id: string, on: boolean) => void; onRate?: (id: string, r: 'up' | 'down' | null) => void }) {
@@ -55,7 +58,8 @@ export function OleBullets({ bullets, prepared, maxHeight = 320, now = Date.now(
   const item = (b: OleBullet, o: { className?: string; quiet?: boolean } = {}) => <li key={b.id} data-testid="ole-bullet" data-new={now - b.at < NEW_MS || undefined} className={o.className ?? 'widget-preview-bubble text-[13px] leading-[18px]'} dir="auto"
     style={{ ...(now - b.at < NEW_MS && !o.className ? { boxShadow: 'inset 3px 0 0 #6cc463' } : {}), ...(o.quiet ? { opacity: 0.7 } : {}) }}>
     <span>{b.pinned && !onPin && <span data-testid="ole-bullet-pinned" title="Pinned">📌 </span>}{b.text}</span>
-    {onPin && onRate && <BulletControls b={b} onPin={onPin} onRate={onRate} onNote={onNote ? () => onNote(b) : undefined} />}
+    {onPin && onRate && <BulletControls b={b} onPin={onPin} onRate={onRate} onNote={onNote ? () => onNote(b) : undefined}
+      onDeeper={onDeeper ? () => onDeeper(b) : undefined} />}
     {b.note && <span data-testid="ole-bullet-your-note" className="block text-[12px] leading-[17px]">📝 {b.note}</span>}
     {b.heard && <span data-testid="ole-bullet-heard" className="block text-[11px] leading-[16px] text-[#B8B8C0]">Heard: “{b.heard}”</span>}
     {b.quote

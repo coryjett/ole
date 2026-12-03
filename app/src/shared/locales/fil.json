@@ -584,6 +584,7 @@
   "Once this model is ready, we'll remove the old one.": "Aalisin namin ang lumang modelo kapag handa na ito.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "Mas detalyado at tumpak na tala. Papalitan ang kasalukuyang modelo para hindi pareho ang nakaimbak.",
   "about {minutes} min left": "mga {minutes} min na lang",
+  "{minutes} min left": "{minutes} min na lang",
   "AI upgrade skipped": "Nilaktawan ang AI upgrade",
   "Suggested": "Iminungkahi",
   "Dismiss suggestion": "Balewalain ang mungkahi",

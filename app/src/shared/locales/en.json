@@ -107,6 +107,7 @@
   "Once this model is ready, we'll remove the old one.": "Once this model is ready, we'll remove the old one.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "More detailed, accurate notes. Replaces the current model, so you don't keep both.",
   "about {minutes} min left": "about {minutes} min left",
+  "{minutes} min left": "{minutes} min left",
   "AI upgrade skipped": "AI upgrade skipped",
   "Suggested": "Suggested",
   "Dismiss suggestion": "Dismiss suggestion",

@@ -545,6 +545,7 @@
   "Once this model is ready, we'll remove the old one.": "このモデルの準備ができたら、古いモデルを削除します。",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "より詳しく正確なノート。現在のモデルを置き換えるため、両方を保持する必要はありません。",
   "about {minutes} min left": "残り約{minutes}分",
+  "{minutes} min left": "残り{minutes}分",
   "AI upgrade skipped": "AIアップグレードをスキップ",
   "Suggested": "おすすめ",
   "Dismiss suggestion": "提案を非表示",
