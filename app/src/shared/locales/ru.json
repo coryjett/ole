@@ -610,6 +610,7 @@
   "Once this model is ready, we'll remove the old one.": "Когда эта модель будет готова, мы удалим старую.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "Более подробные и точные заметки. Заменяет текущую модель, чтобы не хранить обе.",
   "about {minutes} min left": "осталось около {minutes} мин",
+  "{minutes} min left": "осталось {minutes} мин",
   "AI upgrade skipped": "Обновление ИИ пропущено",
   "Suggested": "Предложено",
   "Dismiss suggestion": "Отклонить предложение",

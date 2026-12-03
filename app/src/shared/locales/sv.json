@@ -587,6 +587,7 @@
   "Once this model is ready, we'll remove the old one.": "Vi tar bort den gamla modellen när den här är klar.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "Mer detaljerade, korrekta anteckningar. Ersätter den nuvarande modellen, så att du inte behåller båda.",
   "about {minutes} min left": "ungefär {minutes} min kvar",
+  "{minutes} min left": "{minutes} min kvar",
   "AI upgrade skipped": "AI-uppgradering överhoppad",
   "Suggested": "Föreslagen",
   "Dismiss suggestion": "Avvisa förslag",

@@ -545,6 +545,7 @@
   "Once this model is ready, we'll remove the old one.": "此模型准备好后，我们会移除旧模型。",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "笔记更详细、更准确。替换当前模型，无需同时保留两个。",
   "about {minutes} min left": "还需约 {minutes} 分钟",
+  "{minutes} min left": "还剩 {minutes} 分钟",
   "AI upgrade skipped": "已跳过 AI 升级",
   "Suggested": "建议",
   "Dismiss suggestion": "忽略建议",

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { activeMeeting, onMeetingChange } from './meeting'
 import { execFile } from 'node:child_process'
-import { hasTrayHost, nextTrayEvent, trayItems, trayLook, type TrayItem } from './trayMenu'
+import { currentTrayEvent, hasTrayHost, meetingTitle, nextTrayEvent, trayAgenda, trayItems, trayLook, type TrayItem } from './trayMenu'
 import { onLanguage, t } from '../shared/i18n'
 import { onRecordingEvent, recordingPaused } from './capture'
 import type { CalEvent } from './calendar'
@@ -52,13 +52,20 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
       const event = nextTrayEvent(events, now())
       if (event) void d.event(event, id === 'join').catch(error => console.error('Menu bar event action failed', error))
     }
+    // #186: a meeting in Today or Tomorrow opens its note, as the next meeting does; "N more" opens Yogurt
+    else if (id.startsWith('event:') && !m) {
+      const event = events.find(e => e.id === id.slice(6))
+      if (event) void d.event(event, false).catch(error => console.error('Menu bar event action failed', error))
+    }
+    else if (id === 'more') d.open()
     else if (id === 'pause' && m) d.pause(m.id, !recordingPaused(m.id))
     else if (id === 'stop' && m) d.stop(m.id)
     else if (id === 'quit') app.quit()
   }
   const look = () => {
     const m = activeMeeting()
-    return trayLook(os, m ? { paused: recordingPaused(m.id) } : null, d.elapsed())
+    const on = m ? undefined : currentTrayEvent(events, now())
+    return trayLook(os, m ? { paused: recordingPaused(m.id) } : null, d.elapsed(), on ? meetingTitle(on, now()) : undefined)
   }
   const image = (name: string) => {
     const icon = nativeImage.createFromPath(iconPath(name))
@@ -76,7 +83,7 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
   const refresh = () => {
     const m = activeMeeting()
     const paused = !!m && recordingPaused(m.id)
-    items = trayItems(m ? { id: m.id, title: m.title, paused } : null, nextTrayEvent(events, now()), d.recent(), now(), os)
+    items = trayItems(m ? { id: m.id, title: m.title, paused } : null, nextTrayEvent(events, now()), d.recent(), now(), os, trayAgenda(events, now()))
     if (!tray) return
     tray.setContextMenu(Menu.buildFromTemplate(template(items)))
     const l = look()
@@ -113,6 +120,7 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
   })
   void refreshCalendar()
   const clock = setInterval(() => { if (tray && activeMeeting()) title() }, 1000)
+  // each minute: the calendar again, which also moves a meeting's "N min left" in the title and the menu (#186)
   const calendar = setInterval(() => void refreshCalendar(), 60_000)
   clock.unref(); calendar.unref()
   app.on('will-quit', () => { clearInterval(clock); clearInterval(calendar) })

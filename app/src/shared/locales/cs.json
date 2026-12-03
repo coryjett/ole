@@ -614,6 +614,7 @@
   "Once this model is ready, we'll remove the old one.": "Až bude tento model připraven, starý odstraníme.",
   "More detailed, accurate notes. Replaces the current model, so you don't keep both.": "Podrobnější a přesnější poznámky. Nahradí stávající model, nezůstanou vám oba.",
   "about {minutes} min left": "zbývá asi {minutes} min",
+  "{minutes} min left": "zbývá {minutes} min",
   "AI upgrade skipped": "Upgrade AI přeskočen",
   "Suggested": "Doporučeno",
   "Dismiss suggestion": "Odmítnout návrh",
