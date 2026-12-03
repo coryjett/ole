@@ -1,6 +1,7 @@
 import { TranscriptionControl, TranscriptionNotice } from '../components/Transcription'
 import { OleCallSources, OleTabLabel, OleTabPanels, useOleNote } from '../ole/OleNoteTabs'
 import { OleAskColumn, OleAskPanel } from '../ole/OleAsk'
+import { OleCallInsights } from '../ole/OleCallPanel'
 import { askColumnShown, useAskColumnWide } from '../ole/oleAskColumn'
 import { appendQuickNote, callElapsedMs, fitTab, isOleTab, withoutQuickNote, type NoteTab, type OleTab } from '../ole/oleTabs'
 import { transcriptionBusy } from '../../../shared/transcription'
@@ -433,7 +434,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
             <div role="tablist" aria-label={t('Meeting view')} className="contents">
             {ole.tabs.map(tab => <button key={tab} ref={el => { oleButtons.current[tab] = el }} id={`note-ole-${tab}-tab`} data-testid={`note-ole-${tab}-tab`} role="tab" aria-selected={primary === tab} aria-controls="note-ole-panel"
               tabIndex={primary === tab ? 0 : -1} onKeyDown={primaryKey} onClick={(e) => pickTab(tab, undefined, e.detail > 0)}>
-              <OleTabLabel tab={tab} unseen={tab === 'live' ? ole.unseen : 0} />
+              <OleTabLabel tab={tab} unseen={tab === 'live' ? ole.unseen : 0} count={tab === 'commitments' ? ole.openCommitments : undefined} />
             </button>)}
             <button ref={transcriptButton} id="note-transcript-tab" data-testid="note-transcript-toggle" role="tab" aria-selected={primary === 'transcript'} aria-controls="note-transcript-panel"
               tabIndex={primary === 'transcript' ? 0 : -1} onKeyDown={primaryKey} onClick={(e) => pickTab('transcript', undefined, e.detail > 0)}>
@@ -471,10 +472,10 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
           </section>}
           {ole.tabs.length > 0 && <OleTabPanels tab={isOleTab(primary) ? primary : null} meetingId={id} recording={recording} ole={ole} askColumn={askColumn} />}
           </div>
-          {askColumn && ole.state && <OleAskColumn meetingId={id} state={ole.state} notes={oleNotes} />}
+          {askColumn && ole.state && <OleAskColumn meetingId={id} state={ole.state} notes={oleNotes} above={<OleCallInsights meetingId={id} state={ole.state} />} />}
         </div>
         <footer ref={setFooter} className="note-footer">
-          {recording && ole.state && !askColumn && <OleAskPanel docked meetingId={id} state={ole.state} notes={oleNotes} />}
+          {recording && ole.state && !askColumn && <OleAskPanel docked meetingId={id} state={ole.state} notes={oleNotes} above={<OleCallInsights compact meetingId={id} state={ole.state} />} />}
             {m.stopSavePending && (
               <div data-testid="note-stop-unsaved" role="alert" className="mt-5 flex flex-wrap items-start gap-3 rounded-xl border border-line bg-card px-4 py-3 text-[13px] leading-relaxed">
                 <TriangleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-danger" />

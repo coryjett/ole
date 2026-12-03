@@ -1,7 +1,7 @@
 // Ole: the one chat box during a call (#185, after Ask #53, #122, #148). The person asks, takes notes and corrects
 // Ole in one place; one model turn decides what a message is (core/chat.ts). The reply lists what was done, one line
 // per action with Undo, then the answer, which names its source and links it when Ole has the link.
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { PanelRightClose } from 'lucide-react'
 import type { OleAnswer, OleChatAction } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
@@ -148,9 +148,11 @@ function askRow(box: AskBox) {
  * the host's Ask button and ⌘J focus it (oleAskTakesOver); not shown while live context is blocked, so the host's
  * Ask answers then. Home's call panel shows it undocked. A wide note shows OleAskColumn instead of the dock (#148).
  */
-export function OleAskPanel({ state, docked = false, meetingId, defaultExpanded = false, notes }: { state: OleLiveState; docked?: boolean; meetingId?: string; defaultExpanded?: boolean
+export function OleAskPanel({ state, docked = false, meetingId, defaultExpanded = false, notes, above }: { state: OleLiveState; docked?: boolean; meetingId?: string; defaultExpanded?: boolean
   /** where the chat's notes go (#185); the note page passes its editor's, elsewhere the notes store */
-  notes?: ChatNotes }) {
+  notes?: ChatNotes
+  /** shown first, above the answers: Right now and Main topics on a narrow call note (#184) */
+  above?: ReactNode }) {
   const box = useAskBox(state, meetingId, notes)
   const [expanded, setExpanded] = useState(defaultExpanded)
   const { input, blocked } = box
@@ -165,6 +167,7 @@ export function OleAskPanel({ state, docked = false, meetingId, defaultExpanded 
   const shown = shownAnswers(answers, expanded)
   const earlier = answers.length - 1
   return <section data-testid={docked ? 'ole-ask-dock' : 'ole-ask'} aria-label="Chat with Ole" className={docked ? 'note-page-width' : 'mt-2'} style={docked ? { paddingTop: 8 } : undefined}>
+    {above && <div data-testid="ole-ask-above" className="mb-2" style={{ maxHeight: '35vh', overflowY: 'auto', overscrollBehavior: 'contain' }}>{above}</div>}
     {earlier > 0 && <button data-testid="ole-ask-earlier" className="text-action text-[12px]" aria-expanded={expanded} onClick={() => setExpanded(e => !e)}>
       {expanded ? 'Show only the latest' : `Show ${earlier} earlier`}</button>}
     {shown.length > 0 && <ul data-testid="ole-ask-answers" role="list" className="mb-1 flex flex-col gap-1"
@@ -183,7 +186,9 @@ export function OleAskPanel({ state, docked = false, meetingId, defaultExpanded 
  * (oleAskTakesOver) open it when collapsed and focus the box. Same rules as the dock: this note's call only, and
  * not while live context is blocked.
  */
-export function OleAskColumn({ state, meetingId, notes }: { state: OleLiveState; meetingId: string; notes?: ChatNotes }) {
+export function OleAskColumn({ state, meetingId, notes, above }: { state: OleLiveState; meetingId: string; notes?: ChatNotes
+  /** the call's side panel above the answers (#184): Right now, Main topics, open questions, the transcript */
+  above?: ReactNode }) {
   const box = useAskBox(state, meetingId, notes)
   const [collapsed, setCollapsed] = useState(() => readAskColumnCollapsed())
   const list = useRef<HTMLUListElement>(null)
@@ -238,6 +243,7 @@ export function OleAskColumn({ state, meetingId, notes }: { state: OleLiveState;
         <PanelRightClose size={14} strokeWidth={1.75} aria-hidden="true" />
       </button>
     </div>
+    {above && <div data-testid="ole-ask-above" className="mb-2 min-h-0 overflow-y-auto border-b border-line px-3 pb-3" style={{ flex: '0 1 auto', maxHeight: '62%', overscrollBehavior: 'contain' }}>{above}</div>}
     <ul ref={list} data-testid="ole-ask-answers" role="list" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 pb-2" style={{ overscrollBehavior: 'contain' }}>
       {shownAnswers(answers, true).map(a => <AnswerItem key={a.id} a={a} onUndo={box.undo} />)}
     </ul>

@@ -2,24 +2,31 @@
 // tested without a DOM.
 import type { WidgetView } from '../../../shared/types'
 
-/** live and briefing during a call; context and briefing on a saved meeting */
-export type OleTab = 'live' | 'briefing' | 'context'
+/** live, briefing and commitments during a call; commitments on a saved meeting Ole was part of (#184) */
+export type OleTab = 'live' | 'briefing' | 'context' | 'commitments'
 export type NoteTab = 'transcript' | 'notes' | OleTab
 
-export const OLE_TABS: readonly OleTab[] = ['live', 'briefing', 'context']
+export const OLE_TABS: readonly OleTab[] = ['live', 'briefing', 'context', 'commitments']
 export const isOleTab = (tab: string): tab is OleTab => (OLE_TABS as readonly string[]).includes(tab)
 
-export const OLE_TAB_LABEL: Record<OleTab, string> = { live: 'Live', briefing: 'Briefing', context: 'Context' }
+export const OLE_TAB_LABEL: Record<OleTab, string> = { live: 'Live', briefing: 'Briefing', context: 'Context', commitments: 'Commitments' }
 
-/** what Ole kept for a saved meeting */
-export type OleSavedParts = { bullets: number; answers: number; lists: number; briefing: boolean }
+/** a tab's name as shown; Commitments carries the count of open ones (#184), none when there are none */
+export function oleTabName(tab: OleTab, count?: number): string {
+  return tab === 'commitments' && count && count > 0 ? `${OLE_TAB_LABEL[tab]} (${count})` : OLE_TAB_LABEL[tab]
+}
+
+/** what Ole kept for a saved meeting; call: Ole kept a record of the call (#82), even an empty-listed one */
+export type OleSavedParts = { bullets: number; answers: number; lists: number; briefing: boolean; call?: boolean }
 
 /**
- * recording: Live and Briefing. After the call none: the note is Transcript, Summary and My notes (#170); what Ole kept
- * feeds the summary (#168) and its sources sit under it (OleCallSources)
+ * recording: Live, Briefing and Commitments (#184). After the call only Commitments, and only when Ole was part of the
+ * call (bullets, answers or a call record): the note is otherwise Transcript, Summary and My notes (#170); what Ole
+ * kept feeds the summary (#168) and its sources sit under it (OleCallSources)
  */
-export function oleTabs(recording: boolean, _saved: OleSavedParts | null): OleTab[] {
-  return recording ? ['live', 'briefing'] : []
+export function oleTabs(recording: boolean, saved: OleSavedParts | null): OleTab[] {
+  if (recording) return ['live', 'briefing', 'commitments']
+  return saved && (saved.bullets > 0 || saved.answers > 0 || saved.lists > 0 || saved.call) ? ['commitments'] : []
 }
 
 /** the tab to show for the one chosen: an Ole tab that isn't there now becomes its counterpart (live and context), else My notes */

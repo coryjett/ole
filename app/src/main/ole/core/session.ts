@@ -24,6 +24,7 @@ import { MEETING_CONTEXT_TOOL } from './tools'
 import { feedbackOf, recordRating } from './feedback'
 import { createTurnRecorder, type RecordedCall } from './turnRecorder'
 import { callMemoryText, createCallSummarizer, EMPTY_MEMORY, fromOleNotes, isEmptyMemory } from './callSummary'
+import { createTopicTracker, type TopicTracker } from './topics'
 import { buildReplayFixture, exportFileName } from './replayExport'
 import { cleanOrg, matchedOrg, titleWithOrg } from './orgTitle'
 
@@ -41,6 +42,8 @@ export type OleSessionOptions = {
   checkEveryMs?: number
   /** how much new conversation updates the running summary; default 3 minutes, 0 updates on every line (tests) */
   summaryEveryMs?: number
+  /** how often, at most, the call's main topics are refreshed (#184); default 3 minutes of call time */
+  topicsEveryMs?: number
   /** how often auto-prepare looks at the calendar; 0 turns the timer off (tests) */
   autoEveryMs?: number
 }
@@ -156,6 +159,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   let meetingId: string | null = null
   let engine: BulletsEngine | null = null
   let summarizer: ReturnType<typeof createCallSummarizer> | null = null
+  /** the call's main topics (#184); null when live context can't run (then there are none, and never an error) */
+  let topics: TopicTracker | null = null
   /** names said during the call, looked up in the background (#86), and the sections they added to the briefing */
   let enricher: Enricher | null = null
   let sections: string[] = []
@@ -235,6 +240,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     return {
     meetingId, preparing, error, bullets, answers, blocked: blocked(), unavailable,
     openQuestions: memory.openQuestions, commitments: memory.commitments, directions, corrections,
+    topics: topics?.topics() ?? [],
     prepared: prepared ? { meetingTitle: prepared.meetingTitle, focus: prepared.focus, preparedAt: prepared.preparedAt, text: prepared.text } : null,
     matched: hasMatchedRecord(prepared),
     matchedName: hasMatchedRecord(prepared) ? (prepared?.records?.[0] || prepared?.focus || prepared?.meetingTitle || null) : null,
@@ -714,7 +720,10 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     // a saved meeting's summary, open questions and commitments (#82); null when Ole kept none
     call: (id: unknown) => {
       if (typeof id !== 'string' || !ID.test(id)) return null
-      if (id === meetingId) return summarizer ? { ...summarizer.memory(), ...(corrections.length ? { corrections } : {}) } : null
+      if (id === meetingId) {
+        const m = summarizer?.memory(); const t = topics?.topics() ?? []
+        return m ? { ...m, ...(corrections.length ? { corrections } : {}), ...(t.length ? { topics: t } : {}) } : null
+      }
       const found = finishedCalls.get(id)
       if (found) return found
       try { return host.files.loadCall?.(id) ?? null } catch { return null }
@@ -857,7 +866,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         tools: () => liveTools(),
         callTool: recorder.callTool,
         context: () => prepared,
-        onBullets: all => { bullets = all; send() },
+        onBullets: all => { bullets = all; send(); topics?.bulletsChanged() },
         feedback: () => { try { return feedbackOf(host.settings.get()) } catch { return { useful: [], notUseful: [] } } },
         summary: () => summarizer?.summary() ?? '',
         notes: () => notesNow(m.id),
@@ -868,6 +877,10 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       // the running summary updates in the background from the live model (#75)
       // open questions and commitments show in the panel as they change (#82)
       summarizer = engine ? createCallSummarizer({ chat, everyMs: o.summaryEveryMs, onChange: () => { if (meetingId === m.id) send() }, corrections: () => corrections }) : null
+      // the call's main topics (#184): the same assistant as the bullets, at most every few minutes of call time and only
+      // with new bullets; a failure keeps the list as it was and is never shown as an error
+      topics = engine ? createTopicTracker({ chat, bullets: () => bullets, summary: () => summarizer?.summary() ?? '', now: () => host.clock.now(),
+        everyMs: o.topicsEveryMs, onChange: () => { if (meetingId === m.id) send() } }) : null
       // a name the other side says that the briefing doesn't cover is looked up in the background (#86); its section
       // joins the briefing, so the bullets, Ask, the panel and the saved briefing all have it. Not through the turn
       // recorder: these are not bullets turns. All lookup-style tools, even on a call with no matching record (#57),
@@ -919,6 +932,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       const line = { speaker: renamed.get(heard) ?? heard, text: seg.text, startMs: seg.startMs }
       engine.push(line)
       summarizer?.push(line)
+      topics?.push(line)
       enricher?.push(line, seg.track === 'me')
       resolver?.push(line, seg.track === 'me')
     },
@@ -926,6 +940,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       if (id !== meetingId) return
       engine?.stop()
       summarizer?.stop()
+      topics?.stop()
       enricher?.stop()
       enricher = null
       resolver?.stop()
@@ -933,12 +948,16 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       pickToken++
       subject = null
       // the directions given this call go with its record, so the summary sees them (#176)
-      // and the corrections, so the after-call summary and a later ole:call keep them (#185)
-      const memory = { ...(summarizer?.memory() ?? EMPTY_MEMORY), ...(directions.length ? { directions } : {}), ...(corrections.length ? { corrections } : {}) }
+      // the corrections, so the after-call summary and a later ole:call keep them (#185),
+      // and its main topics as they stood at the end, so the finished note has the final list (#184)
+      const finalTopics = topics?.topics() ?? []
+      const memory = { ...(summarizer?.memory() ?? EMPTY_MEMORY), ...(directions.length ? { directions } : {}),
+        ...(corrections.length ? { corrections } : {}), ...(finalTopics.length ? { topics: finalTopics } : {}) }
       directions = []
       corrections = []
       undos = new Map()
       summarizer = null
+      topics = null
       // the call's open questions and commitments stay with the meeting (#82)
       if (!isEmptyMemory(memory)) { finishedCalls.set(id, memory); try { host.files.saveCall?.(id, memory) } catch (e) { host.log.warn('saving the call summary failed', e) } }
       finished.set(id, bullets)

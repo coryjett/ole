@@ -5,7 +5,8 @@
 import { DIRECTIONS_MAX, steerLine } from './steer'
 import { cleanCorrections, correctionsPart, correctMemory } from './corrections'
 import type { ChatFn, TranscriptLine } from './bullets'
-import type { OleAnswer, OleCallMemory, OleCommitment, OleCorrection } from './types'
+import type { OleAnswer, OleCallMemory, OleCommitment, OleCorrection, OleTopic } from './types'
+import { TOPIC_TITLE_MAX, TOPICS_MAX, topicId } from './topics'
 
 /** how much new conversation triggers an update */
 export const SUMMARY_EVERY_MS = 3 * 60_000
@@ -148,10 +149,26 @@ export function savedCallMemory(v: unknown): OleCallMemory | null {
     ...(Array.isArray(o.directions) ? { directions: o.directions.map(d => steerLine(d)).filter(Boolean).slice(-DIRECTIONS_MAX) } : {}),
     // the person's fixes to the record (#185), so a later read and the after-call summary keep them
     ...(Array.isArray(o.corrections) ? { corrections: cleanCorrections(o.corrections) } : {}),
+    ...(Array.isArray(o.topics) && savedTopics(o.topics).length ? { topics: savedTopics(o.topics) } : {}),
   }
 }
 
-export const isEmptyMemory = (m: OleCallMemory) => !m.summary.trim() && !m.openQuestions.length && !m.commitments.length && !m.directions?.length && !m.corrections?.length
+/** a call's saved topics (#184) read back: each with a title, a time and its bullet ids, at most TOPICS_MAX */
+function savedTopics(v: unknown[]): OleTopic[] {
+  const out: OleTopic[] = []
+  for (const item of v) {
+    const t = item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : null
+    const title = t ? clip(line(t.title), TOPIC_TITLE_MAX) : ''
+    if (!title) continue
+    const at = typeof t!.at === 'number' && Number.isFinite(t!.at) && t!.at >= 0 ? t!.at : 0
+    const bulletIds = Array.isArray(t!.bulletIds) ? t!.bulletIds.filter((b): b is string => typeof b === 'string') : []
+    out.push({ id: topicId(title), title, at, bulletIds })
+    if (out.length === TOPICS_MAX) break
+  }
+  return out
+}
+
+export const isEmptyMemory = (m: OleCallMemory) => !m.summary.trim() && !m.openQuestions.length && !m.commitments.length && !m.directions?.length && !m.corrections?.length && !m.topics?.length
 
 const commitmentLine = (c: OleCommitment) => c.who ? `${c.who}: ${c.what}` : c.what
 const open = (m: OleCallMemory) => m.commitments.filter(c => !c.done)

@@ -69,10 +69,17 @@ export type OleCorrection = { find: string; replace: string; scope?: OleCorrecti
 /** done: the call later showed it carried out (#158); present only when true, absent (open) on records saved before it */
 export type OleCommitment = { who: string; what: string; done?: boolean };
 
+/**
+ * a main topic of the call (#184): id (from the title, stable while the title is), the title, the call time it first
+ * came up (ms from the start of the call) and the ids of the call's bullets that belong to it
+ */
+export type OleTopic = { id: string; title: string; at: number; bulletIds: string[] };
+
 /** the call's running record (#75, #82): summary text, questions still open, commitments */
 /** directions: what the person told Ole during the call (#176), added when the call ends */
 /** corrections: the person's fixes to Ole's record (#185), added when the call ends */
-export type OleCallMemory = { summary: string; openQuestions: string[]; commitments: OleCommitment[]; directions?: string[]; corrections?: OleCorrection[] };
+/** topics: the call's main topics as they stood when it ended (#184); absent when there were none */
+export type OleCallMemory = { summary: string; openQuestions: string[]; commitments: OleCommitment[]; directions?: string[]; corrections?: OleCorrection[]; topics?: OleTopic[] };
 
 /** a tool offered to the model: name is the OpenAI function name (`<serverId>__<tool>`, [A-Za-z0-9_-], max 64) */
 /** openWorld: the server's openWorldHint, when it gave one (#86: names only go to tools marked closed-world, or record lookups) */
@@ -111,6 +118,8 @@ export type OleLiveState = {
   directions?: string[]
   /** the person's corrections to Ole's record this call, oldest first (#185) */
   corrections?: OleCorrection[]
+  /** the call's main topics, newest last (#184); [] (or absent) until the first refresh, and when the assistant can't make them */
+  topics?: OleTopic[]
   /** why Prepare and live context are off (Assistant on Local, or no OpenAI key); null when they can run */
   blocked: string | null
   /** enabled MCP servers Ole couldn't use for this briefing or call, and why (#33) */
