@@ -175,10 +175,16 @@ export type YogurtApi = {
   backup: {
     /** import waits while a meeting records */
     status(): Promise<{ recording: boolean }>
-    /** asks where to save, then writes the zip */
-    export(): Promise<{ ok: true; meetings: number } | { ok: false; error: 'cancelled' | 'failed' } | { ok: false; error: 'unsaved'; meetingId: string }>
-    /** asks for a backup, then adds what is new in it */
-    import(): Promise<{ ok: true; added: number; skipped: number } | { ok: false; error: 'cancelled' | 'recording' | 'newer' | 'invalid' | 'failed' }>
+    /**
+     * asks where to save, then writes the zip. Ole (#201): sealed with the passphrase (8 characters or more); without one
+     * only when unencrypted is chosen, which the main process confirms first. passphrase: neither was given
+     */
+    export(choice: { passphrase: string } | { unencrypted: true }): Promise<{ ok: true; meetings: number } | { ok: false; error: 'cancelled' | 'failed' | 'passphrase' | 'recording' } | { ok: false; error: 'unsaved'; meetingId: string }>
+    /**
+     * asks for a backup, then adds what is new in it. Ole (#201): a sealed backup answers passphrase (or wrong-passphrase);
+     * calling again with the passphrase reads the same file without asking for it again
+     */
+    import(o?: { passphrase: string }): Promise<{ ok: true; added: number; skipped: number } | { ok: false; error: 'cancelled' | 'recording' | 'newer' | 'invalid' | 'failed' | 'passphrase' | 'wrong-passphrase' }>
     /** the file just exported, in Finder */
     show(): void
   }

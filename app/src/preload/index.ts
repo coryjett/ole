@@ -230,8 +230,8 @@ const api: YogurtApi = {
   },
   backup: {
     status: () => ipcRenderer.invoke('backup:status'),
-    export: () => ipcRenderer.invoke('backup:export'),
-    import: () => ipcRenderer.invoke('backup:import'),
+    export: (choice: { passphrase: string } | { unencrypted: true }) => ipcRenderer.invoke('backup:export', choice),
+    import: (o?: { passphrase: string }) => ipcRenderer.invoke('backup:import', o),
     show: () => { ipcRenderer.send('backup:show') },
   },
   ole: {

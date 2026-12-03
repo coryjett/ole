@@ -430,6 +430,7 @@ test('a backup carries folders and which meetings are in them', async () => {
     await a.page.evaluate(async () => { const folders = await window.yogurt.folders.list(); await window.yogurt.folders.reorder(folders.map(f => f.id).reverse()) })
     await a.page.getByTestId('settings-open').click()
     await a.page.getByTestId('backup-export').click()
+    await a.page.getByTestId('backup-export-unencrypted').click()
     await expect(a.page.getByTestId('backup-said')).toContainText('Exported 4 meetings')
   } finally { await a.app.close() }
 

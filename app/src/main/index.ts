@@ -94,6 +94,7 @@ import { createIndexer } from './library/indexer'
 import { hookConversations } from './library/conversations'
 import { hookShare } from './share'
 import { hookBackup } from './backupIpc'
+import { clearStaging } from './backup'
 import { hookFolders } from './foldersIpc'
 import { hookMcp } from './mcp'
 import { startedHidden } from './mcp/paths'
@@ -951,7 +952,10 @@ app.whenReady().then(() => {
   hookShare({ store, window: () => win })
   hookFolders({ store, changed: () => { win?.webContents.send('folders:changed'); folderSuggestions.refresh() } })
   // every meeting to one file and back; what an import adds shows up on home
-  hookBackup({ db: store.db, meetingsDir: join(userDataDir(), 'meetings'), window: () => win, recording: () => !!activeMeeting() || !!resumingId,
+  // Ole (#201): a backup's plain pieces are staged in Ole's own folder, and whatever a crash left there goes now
+  const backupStaging = join(userDataDir(), 'staging')
+  void clearStaging(backupStaging)
+  hookBackup({ db: store.db, meetingsDir: join(userDataDir(), 'meetings'), staging: backupStaging, window: () => win, recording: () => !!activeMeeting() || !!resumingId,
     changed: () => { win?.webContents.send('meetings:changed'); win?.webContents.send('conversations:list', conversations.list()); void indexer.refresh(); folderSuggestions.refresh() },
     beforeExport: () => { notes.retryDrafts(); return notes.pendingDraftId() } })
   void hookMcp({

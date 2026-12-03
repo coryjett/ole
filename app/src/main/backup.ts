@@ -3,12 +3,12 @@ import backupFormat from '../shared/backupFormat.json'
 import { backfillPeople, mergePeople } from './people'
 import { ownAddress } from '../shared/people'
 import { constants, existsSync } from 'node:fs'
-import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { openDb, plainSnapshot, type Db as DatabaseSync } from './sqlite'
 import { isId } from './ipcArgs'
 import { pack, unpack } from './zip'
+import { isSealed, openBackup, sealBackup, WrongPassphraseError } from './backupSeal'
 
 /**
  * A backup is one zip: manifest.json, a snapshot of yogurt.db and meetings/<id>/ with each meeting's recordings.
@@ -16,7 +16,8 @@ import { pack, unpack } from './zip'
  */
 export const BACKUP_FORMAT = backupFormat.format
 export type Manifest = { format: number; app: string; createdAt: number; meetings: number }
-export type ImportResult = { ok: true; added: number; skipped: number } | { ok: false; error: 'newer' | 'invalid' | 'failed' }
+/** passphrase: the backup is sealed and none was given; wrong-passphrase: the one given doesn't open it (Ole #201) */
+export type ImportResult = { ok: true; added: number; skipped: number } | { ok: false; error: 'newer' | 'invalid' | 'failed' | 'passphrase' | 'wrong-passphrase' }
 
 type Row = Record<string, string | number | bigint | null | Uint8Array>
 const q = (name: string) => `"${name.replace(/"/g, '""')}"`
@@ -143,14 +144,32 @@ const scratch = (name: string) => name.endsWith('.f32')
 // Cleanup cannot undo a committed export/import or replace the original failure.
 const cleanup = (dir: string) => rm(dir, { recursive: true, force: true }).catch((e) => console.warn('backup cleanup failed', dir, e))
 
-/** Everything to one zip: a snapshot of the database (safe while Yogurt runs), each meeting's recordings, and a manifest */
-export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; out: string; appVersion: string; now?: number }): Promise<{ meetings: number }> {
-  const work = await mkdtemp(join(tmpdir(), 'yogurt-export-'))
+/**
+ * Ole (#201): where a backup's plain pieces (the database snapshot, the zip before it is sealed, an import being read)
+ * are staged: a folder in Ole's own data folder, only the person's (0700), emptied after each use and at every start.
+ * Never the system's temp folder, which outlives a crash and is shared.
+ */
+export async function stagingIn(dir: string): Promise<string> {
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  await chmod(dir, 0o700)
+  return mkdtemp(join(dir, 'backup-'))
+}
+/** what a crash left staged: gone at start */
+export const clearStaging = (dir: string) => rm(dir, { recursive: true, force: true }).catch((e) => console.warn('backup staging cleanup failed', e))
+
+/**
+ * Everything to one zip: a snapshot of the database (safe while Yogurt runs), each meeting's recordings, and a manifest.
+ * Ole (#201): sealed with the passphrase when one is given (the person chose otherwise when it isn't); the plain pieces
+ * are staged in staging (stagingIn) and removed as soon as the archive is written.
+ */
+export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; out: string; appVersion: string; now?: number; staging: string; passphrase?: string; cost?: number }): Promise<{ meetings: number }> {
+  const work = await stagingIn(o.staging)
   let staging: string | undefined
   try {
     const file = join(work, 'yogurt.db')
-    // plain, so the backup opens on another computer (Ole #201: a backup is an export the person chose)
+    // plain, so the backup opens on another computer; sealed below with the passphrase
     plainSnapshot(o.db, file)
+    await chmod(file, 0o600)
     const snap = openDb(file)
     // meetings in the Trash are on their way out: not in the backup (their rows go with them by ON DELETE CASCADE)
     snap.exec('PRAGMA foreign_keys = ON')
@@ -175,7 +194,17 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
     // destination so the final rename stays atomic, including on an external disk.
     staging = await mkdtemp(join(dirname(o.out), '.yogurt-backup-'))
     const archive = join(staging, 'backup.zip')
-    await pack(work, archive)
+    if (o.passphrase) {
+      // the plain zip stays in Ole's staging folder; only the sealed one is written beside the destination
+      const plainZip = join(o.staging, `${basename(work)}.zip`)
+      try {
+        await pack(work, plainZip)
+        await rm(work, { recursive: true, force: true })
+        await sealBackup(plainZip, archive, o.passphrase, o.cost)
+      } finally { await rm(plainZip, { force: true }) }
+    } else {
+      await pack(work, archive)
+    }
     await rename(archive, o.out)
     return { meetings: ids.length }
   } finally {
@@ -190,14 +219,24 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
 const plainOnly = async (s: string) => !(await lstat(s)).isSymbolicLink()
 
 /** Adds missing meetings, recordings first. A failed merge rolls back rows and attempts to remove its copied audio. */
-export async function importBackup(o: { db: DatabaseSync; meetingsDir: string; zip: string }): Promise<ImportResult> {
+export async function importBackup(o: { db: DatabaseSync; meetingsDir: string; zip: string; staging: string; passphrase?: string }): Promise<ImportResult> {
   let work: string | undefined
   const copied: string[] = []
   let from: DatabaseSync | undefined
   try {
-    work = await mkdtemp(join(tmpdir(), 'yogurt-import-'))
+    work = await stagingIn(o.staging)
+    // Ole (#201): a sealed backup is opened into the staging folder first, then read like any other
+    let zip = o.zip
+    if (await isSealed(o.zip)) {
+      if (!o.passphrase) return { ok: false, error: 'passphrase' }
+      zip = join(work, 'backup.zip')
+      try { await openBackup(o.zip, zip, o.passphrase) } catch (e) {
+        if (e instanceof WrongPassphraseError) return { ok: false, error: 'wrong-passphrase' }
+        throw e
+      }
+    }
     // Extraction can fail for disk or permission errors; that does not prove the archive is invalid.
-    await unpack(o.zip, work)
+    try { await unpack(zip, work) } finally { if (zip !== o.zip) await rm(zip, { force: true }) }
     let manifest: string
     try {
       manifest = await readFile(join(work, 'manifest.json'), 'utf8')
