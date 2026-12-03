@@ -50,7 +50,7 @@ describe('the side panel and the one chat box (#184, #185)', () => {
       expect(noteBullet).not.toHaveBeenCalled()
     } finally { off() }
     // the panel's card shows the 📝 button but no note field of its own
-    const html = renderToStaticMarkup(createElement(OleCallInsights, { state: live(), meetingId: MID, transcript: [] }))
+    const html = renderToStaticMarkup(createElement(OleCallInsights, { state: live(), meetingId: MID }))
     expect(html).toContain('data-testid="ole-bullet-note"')
     expect(html).not.toContain('ole-bullet-note-input')
   })
@@ -58,7 +58,7 @@ describe('the side panel and the one chat box (#184, #185)', () => {
   it('the panel renders above the chat box, in the narrow dock and in the wide column', () => {
     const state = live()
     const dock = renderToStaticMarkup(createElement(OleAskPanel, { state, meetingId: MID, above: createElement(OleCallInsights, { compact: true, state, meetingId: MID }) }))
-    const col = renderToStaticMarkup(createElement(OleAskColumn, { state, meetingId: MID, above: createElement(OleCallInsights, { state, meetingId: MID, transcript: [] }) }))
+    const col = renderToStaticMarkup(createElement(OleAskColumn, { state, meetingId: MID, above: createElement(OleCallInsights, { state, meetingId: MID }) }))
     for (const html of [dock, col]) {
       const above = html.indexOf('data-testid="ole-ask-above"')
       const box = html.indexOf('placeholder="Chat with Ole about this call…"')
