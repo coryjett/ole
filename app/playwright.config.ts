@@ -20,6 +20,8 @@ process.env.TZ ??= `Etc/GMT${toNoon > 0 ? '-' : '+'}${Math.abs(toNoon)}`
 // CI machines are slower: a test that only passes on its second try is reported as flaky, not hidden
 export default defineConfig({
   testDir: 'e2e', timeout: 60_000, retries: process.env.CI ? 1 : 0,
+  // the Electron binary downloaded once, before the workers race to (#183)
+  globalSetup: './e2e/globalSetup.ts',
   reporter: process.env.CI ? [['github'], ['dot']] : 'list',
   testIgnore: process.env.CI ? ['**/zz-*.spec.ts', '**/zz-fixtures/**'] : [],
 })

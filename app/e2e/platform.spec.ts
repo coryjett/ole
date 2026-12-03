@@ -3,6 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { backgroundPixel } from './backgroundPixel'
+import { pastOleSetup } from './oleSetup'
 
 // @everywhere: these also run on the Windows and Linux CI. YOGURT_FAKE_PLATFORM lets the Mac try those screens too.
 const main = join(import.meta.dirname, '../out/main/index.js')
@@ -63,6 +64,8 @@ for (const platform of ['win32', 'linux']) {
     try {
       const page = await app.firstWindow()
       await page.getByTestId('intro-next').click()
+      // Ole asks for an OpenAI key and an MCP server next (#18, #29); a test run has neither
+      await pastOleSetup(page)
       const calendar = page.locator('[data-testid="onboarding-step"][data-step="calendar"]')
       await expect(calendar).toBeVisible({ timeout: 15_000 })
       await calendar.getByTestId('step-later').click()
