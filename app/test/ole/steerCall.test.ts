@@ -46,7 +46,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { buildBulletsPrompt } from '../../src/main/ole/core/bullets'
 import { EMPTY_MEMORY, fromOleNotes, savedCallMemory } from '../../src/main/ole/core/callSummary'
 import { loudBullets, spotlight } from '../../src/main/ole/core/spotlight'
-import { DIRECTIONS_MAX, DIRECTION_MAX } from '../../src/main/ole/core/steer'
+import { DIRECTIONS_MAX, DIRECTION_MAX, steerLine } from '../../src/main/ole/core/steer'
 import { quickNoteTarget } from '../../src/renderer/src/ole/oleTabs'
 import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
 
@@ -125,5 +125,28 @@ describe('steering a call (#174, #175, #176)', () => {
     expect(html).not.toContain('ole-bullet-mute')
     expect(html).toContain('nothing more on this topic this call')
     expect(html).toContain('they have this')
+  })
+})
+
+describe('notes only reach their own call, and prompt text stays plain (#182)', () => {
+  it('a note sent with an earlier call\'s meeting id changes nothing; the live id or none is applied', async () => {
+    const { ole } = await setup()
+    ole.meetingStarted({ id: ID, title: 'Acme renewal' })
+    ole.segment({ meetingId: ID, track: 'them', text: 'when is the renewal again', startMs: 0 })
+    await vi.waitFor(() => expect(live().bullets).toHaveLength(1), { timeout: 3000 })
+    const id = live().bullets[0].id
+    // the IPC handler forwards the meeting id: a stale one is ignored
+    await handlers.get('ole:bullet:note')!({}, id, 'from an old view', '00000000-0000-4000-8000-000000000009')
+    expect(live().bullets[0].note).toBeUndefined()
+    await handlers.get('ole:bullet:note')!({}, id, 'for this call', ID)
+    expect(live().bullets[0].note).toBe('for this call')
+    await handlers.get('ole:bullet:note')!({}, id, 'no id given')
+    expect(live().bullets[0].note).toBe('no id given')
+  })
+
+  it('steerLine strips double quotes and backticks, and keeps the rest', () => {
+    expect(steerLine('say "no" and `drop table`')).toBe('say no and drop table')
+    expect(steerLine("they're on AWS")).toBe("they're on AWS")
+    expect(steerLine('  ``  ')).toBe('')
   })
 })

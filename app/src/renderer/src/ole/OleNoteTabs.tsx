@@ -93,7 +93,7 @@ export function OleLiveTab({ state, answersInColumn = false, addNote }: { state:
     {text && <BeforeYouJoinStrip text={text} />}
     <OleBullets bullets={state.bullets} prepared={state.prepared} maxHeight="none" header={false} spotlight
       onPin={(id, on) => void window.yogurt.ole.pinBullet(id, on)} onRate={(id, r) => void window.yogurt.ole.rateBullet(id, r)}
-      onNote={(b, text) => { void window.yogurt.ole.noteBullet(b.id, text); addNote?.(`${text} (re: ${b.text})`) }}
+      onNote={(b, text) => { void window.yogurt.ole.noteBullet(b.id, text, state.meetingId ?? undefined); addNote?.(`${text} (re: ${b.text})`) }}
     />
     {/* what the person told Ole this call (#176), so it's clear what Ole is following */}
     {(state.directions?.length ?? 0) > 0 && <div data-testid="ole-directions" className="text-[12px] leading-[17px]" style={{ color: 'var(--muted)' }}>

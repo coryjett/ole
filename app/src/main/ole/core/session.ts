@@ -101,8 +101,11 @@ export type OleHandlers = {
   pin(id: unknown, on: unknown): OleLiveState
   /** ole:bullet:rate (#55) */
   rate(id: unknown, rating: unknown): OleLiveState
-  /** ole:bullet:note (#174): the person's note on a live bullet; '' removes it */
-  noteBullet(id: unknown, text: unknown): OleLiveState
+  /**
+   * ole:bullet:note (#174): the person's note on a live bullet; '' removes it. forMeeting, when given, must be the
+   * live meeting (#182): bullet ids restart each call, so a note from an earlier call's view would hit this call's bullet
+   */
+  noteBullet(id: unknown, text: unknown, forMeeting?: unknown): OleLiveState
   /** ole:steer (#176): a direction for the rest of the call */
   steer(text: unknown): OleLiveState
   /**
@@ -506,7 +509,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       return state()
     },
     // a note on a live bullet (#174) steers the rest of the call's bullets
-    noteBullet: (id: unknown, text: unknown) => {
+    noteBullet: (id: unknown, text: unknown, forMeeting?: unknown) => {
+      // a note from another call's view goes nowhere (#182), as a question does (#125)
+      if (forMeeting !== undefined && forMeeting !== meetingId) return state()
       if (typeof id === 'string' && typeof text === 'string') engine?.update(id, { note: steerLine(text, NOTE_MAX) })
       return state()
     },
