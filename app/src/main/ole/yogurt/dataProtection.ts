@@ -27,8 +27,27 @@ export type DataStore =
   | { ok: false; reason: 'locked'; why: 'no-key' | 'keystore' | 'wrong-key' }
 
 let encryptedNow = false
+/** this run's database key, while the database is open encrypted: for Ole's other databases (openSiblingDatabase) */
+let activeKey: Buffer | null = null
 /** Whether this run's database is encrypted. Data that may only be kept encrypted (#198's account prefetch and knowledge cache) reads this, or the store's own `encrypted`. */
 export const dataEncrypted = (): boolean => encryptedNow
+
+/**
+ * Another database of Ole's beside yogurt.db (#198's ole-context.db), encrypted with the same key. null when this run
+ * isn't encrypted: then nothing may be written to disk. A plain file of it from before is encrypted first, the same
+ * way as yogurt.db; if that fails, null (keep it in memory) and the plain file is left as it was. A file the key
+ * doesn't open throws LockedDatabaseError, as yogurt.db's would.
+ */
+export function openSiblingDatabase(file: string): Db | null {
+  if (!activeKey) return null
+  if (fileKind(file) === 'plain') {
+    try {
+      const done = encryptDatabase(file, activeKey)
+      if (done.backupLeft) rmSync(done.backupLeft, { force: true })
+    } catch { return null }
+  }
+  return openDb(file, { key: activeKey })
+}
 
 function readKeyFile(path: string): KeyFile {
   if (!existsSync(path)) return {}
@@ -204,13 +223,16 @@ export type OpenOptions = {
  */
 export function openDataStore(o: OpenOptions): DataStore {
   const keyPath = join(dirname(o.file), KEY_FILE)
-  const opened = (store: Store, extra: { migrated?: boolean; migrationFailed?: boolean } = {}): DataStore => {
+  const opened = (store: Store, key?: Buffer): DataStore => {
     encryptedNow = store.encrypted
-    return { ok: true, store, encrypted: store.encrypted, ...extra }
+    activeKey = store.encrypted && key ? key : null
+    return { ok: true, store, encrypted: store.encrypted }
   }
   const locked = (why: 'no-key' | 'keystore' | 'wrong-key'): DataStore => ({ ok: false, reason: 'locked', why })
   const tryOpen = (key?: Buffer): DataStore => {
-    try { return opened(openStore(o.file, key ? { key } : {})) } catch (e) {
+    encryptedNow = false
+    activeKey = null
+    try { return opened(openStore(o.file, key ? { key } : {}), key) } catch (e) {
       if (e instanceof LockedDatabaseError) return locked(e.reason === 'wrong-key' ? 'wrong-key' : 'no-key')
       throw e
     }

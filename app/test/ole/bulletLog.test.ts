@@ -27,7 +27,12 @@ describe('every bullet turn is logged (#59)', () => {
   })
   it('a failed turn logs the error, never the transcript', async () => {
     const line = await turn(vi.fn<ChatFn>().mockRejectedValue(new Error('429 rate limited')))
-    expect(line).toBe('ole bullets: turn failed: 429 rate limited')
+    expect(line).toBe('ole bullets: turn failed: http 429')
     expect(line).not.toContain('secret')
+  })
+  it('a failed turn never logs what the error quotes (#201)', async () => {
+    const line = await turn(vi.fn<ChatFn>().mockRejectedValue(new Error('tool said: no account named Zebra Holdings for secret customer words here')))
+    expect(line).toBe('ole bullets: turn failed: error')
+    expect(line).not.toMatch(/Zebra|secret/)
   })
 })

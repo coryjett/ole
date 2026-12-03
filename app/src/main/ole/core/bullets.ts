@@ -3,6 +3,7 @@ import { directionsPart } from './steer'
 import { correctBullet, correctionsPart } from './corrections'
 import type { OleBullet, OleCorrection, OleTool, PreparedContext } from './types'
 import { noteLine } from './meetingSource'
+import { classifyFailure } from './replayFormat'
 import { toOpenAiTools } from './tools'
 import { createBulletStream } from './bulletStream'
 import { linkAndLabel, receivedUrls } from './links'
@@ -613,7 +614,8 @@ export function createBulletsEngine(opts: {
       if (fresh.length > shownCount) show()
     } catch (e) {
       // the panel stays quiet and the next interval tries again; the log says why (#59)
-      log(`ole bullets: turn failed: ${e instanceof Error ? e.message.slice(0, 200) : 'unknown error'}`)
+      // the kind only (#201): an error's message can quote the transcript or a tool's answer
+      log(`ole bullets: turn failed: ${classifyFailure(e instanceof Error ? e.message : String(e))}`)
       dirty = true
     } finally {
       running = false

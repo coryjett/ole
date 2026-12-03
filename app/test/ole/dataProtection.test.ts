@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { openStore, type Store } from '../../src/main/store'
 import { fileKind, openDb, plainSnapshot, LockedDatabaseError } from '../../src/main/sqlite'
-import { backupOf, clearEncrypting, dataEncrypted, encryptDatabase, KEY_FILE, openDataStore, verifyCopy, type Keystore, type OpenOptions } from '../../src/main/ole/yogurt/dataProtection'
+import { backupOf, clearEncrypting, dataEncrypted, encryptDatabase, KEY_FILE, openSiblingDatabase, openDataStore, verifyCopy, type Keystore, type OpenOptions } from '../../src/main/ole/yogurt/dataProtection'
 
 const LINE = 'Quarterly zanzibar forecast is confidential'
 const NOTE = 'Remember the xylophone budget review'
@@ -327,5 +327,29 @@ describe('test mode and backups', () => {
     const other = new DatabaseSync(snap)
     expect(other.prepare('SELECT text FROM segments').all()).toEqual([{ text: LINE }])
     other.close()
+  })
+})
+
+describe('Ole\'s other databases (#198\'s ole-context.db)', () => {
+  it('open with the same key while yogurt.db is encrypted, and a plain one from before is encrypted first', () => {
+    const { r } = open()
+    expect(r.ok && r.encrypted).toBe(true)
+    const other = join(dir, 'ole-context.db')
+    const old = new DatabaseSync(other)
+    old.exec("CREATE TABLE ole_records (result TEXT); INSERT INTO ole_records VALUES ('prefetched quokka revenue')")
+    old.close()
+    const db = openSiblingDatabase(other)
+    expect(db).not.toBeNull()
+    expect(db!.prepare('SELECT result FROM ole_records').all()).toEqual([{ result: 'prefetched quokka revenue' }])
+    db!.close()
+    expect(fileKind(other)).toBe('encrypted')
+    expect(readFileSync(other).includes('quokka')).toBe(false)
+  })
+
+  it('are not opened (nothing persisted) when this run is unencrypted', () => {
+    const { r } = open({ keystore: keystore(false) })
+    expect(r.ok && r.encrypted).toBe(false)
+    expect(openSiblingDatabase(join(dir, 'ole-context.db'))).toBeNull()
+    expect(existsSync(join(dir, 'ole-context.db'))).toBe(false)
   })
 })
