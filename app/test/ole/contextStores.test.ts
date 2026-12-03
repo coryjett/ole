@@ -17,7 +17,7 @@ let dirs: string[] = []
 afterEach(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); dirs = [] })
 const tempFile = () => { const d = mkdtempSync(join(tmpdir(), 'ole-ctx-')); dirs.push(d); return join(d, 'ole-context.db') }
 
-const entry = (tool: string, account = 'A1', at = 0): LocalEntry => ({ name: `src__${tool}`, server: 'Source', tool, args: { org_id: account }, result: `${tool} for ${account}`, at })
+const entry = (tool: string, account = 'A1', at = 0): LocalEntry => ({ name: `src__${tool}`, server: 'Source', serverId: 'src', tool, args: { org_id: account }, result: `${tool} for ${account}`, at })
 const tool = (name: string, extra: Partial<OleTool> = {}): OleTool => ({ name: `${extra.serverId ?? 'src'}__${name}`, serverId: 'src', serverName: 'Source', tool: name, description: '', parameters: { type: 'object', properties: { org_id: { type: 'string' } }, required: ['org_id'] }, ...extra })
 
 describe('prefetched records per account (#198)', () => {
@@ -31,7 +31,7 @@ describe('prefetched records per account (#198)', () => {
     const kept = accounts.load('  acme   corp ')
     expect(kept.map(e => [e.tool, e.fresh])).toEqual([['list_people', true], ['get_project_status', false]])
     const call = vi.fn(async (name: string) => `${name} fresh`)
-    const seed: LocalEntry[] = [{ name: 'src__search_orgs', server: 'Source', tool: 'search_orgs', args: { query: 'Acme' }, result: '[{"org":{"id":"A1"}}]', at: now }]
+    const seed: LocalEntry[] = [{ name: 'src__search_orgs', server: 'Source', serverId: 'src', tool: 'search_orgs', args: { query: 'Acme' }, result: '[{"org":{"id":"A1"}}]', at: now }]
     const store = await buildLocalStore({ tools: [tool('list_people'), tool('get_project_status')], call, seed, now: () => now, kept })
     // the fresh contacts came from the store; the stale opportunity was fetched again
     expect(call.mock.calls.map(c => c[0])).toEqual(['src__get_project_status'])
@@ -164,11 +164,7 @@ describe('the shared knowledge cache (#198)', () => {
     expect(hits[0]).toMatchObject({ tool: 'get_doc', args: { id: 'okta' } })
     expect(index.search('kubernetes')).toEqual([])
     expect(index.search('"; DROP TABLE')).toEqual([])
-    // the capitalized words the docs use at least twice are its product terms
-    k.put({ name: 'd__get_doc', server: 'Docs', tool: 'get_doc', args: { id: 'okta2' }, result: 'Okta SCIM provisioning', kind: 'docs' })
-    index.rebuild(k.mostUsed(500))
-    expect(index.terms().has('okta')).toBe(true)
-    expect(index.terms().has('rate')).toBe(false)
+
   })
 
   it('in memory only while the keystore is unavailable', () => {

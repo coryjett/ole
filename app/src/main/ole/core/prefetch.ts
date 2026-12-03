@@ -49,17 +49,17 @@ const primitive = (v: unknown): v is string | number => (typeof v === 'string' &
  * first element of a list, the record a result leads with). The first value seen for a name on a server wins. Each
  * value keeps the server it came from: an id is only ever sent back to that server (planPrefetch).
  */
-export type KnownIds = Map<string, Array<{ value: string | number; server: string }>>
-export function knownIds(entries: ReadonlyArray<Pick<LocalEntry, 'args' | 'result' | 'server'>>): KnownIds {
+export type KnownIds = Map<string, Array<{ value: string | number; serverId: string | undefined }>>
+export function knownIds(entries: ReadonlyArray<Pick<LocalEntry, 'args' | 'result' | 'serverId'>>): KnownIds {
   const known: KnownIds = new Map()
-  let server = ''
+  let serverId: string | undefined
   const put = (key: string, v: unknown) => {
     const k = norm(key)
     if (!ID_LIKE(key) || !primitive(v)) return
     const list = known.get(k) ?? []
-    if (!list.some(x => x.server === server)) { list.push({ value: v, server }); known.set(k, list) }
+    if (!list.some(x => x.serverId === serverId)) { list.push({ value: v, serverId }); known.set(k, list) }
   }
-  for (const e of entries) { server = e.server; for (const [k, v] of Object.entries(e.args ?? {})) put(k, v) }
+  for (const e of entries) { serverId = e.serverId; for (const [k, v] of Object.entries(e.args ?? {})) put(k, v) }
   // from results only ids: a name or domain in a result may be any organization's (a competitor, a partner)
   const putId = (key: string, v: unknown) => { if (ID_ARG(key)) put(key, v) }
   const walk = (v: unknown, parent: string, depth: number) => {
@@ -75,7 +75,7 @@ export function knownIds(entries: ReadonlyArray<Pick<LocalEntry, 'args' | 'resul
   for (const e of entries) {
     let parsed: unknown
     try { parsed = JSON.parse(e.result) } catch { continue }
-    server = e.server
+    serverId = e.serverId
     walk(parsed, '', 0)
   }
   return known
@@ -104,8 +104,9 @@ export function planPrefetch(tools: readonly OleTool[], known: KnownIds, have: R
     const args: Record<string, unknown> = {}
     const fill = (name: string): boolean => {
       const values = known.get(norm(name)) ?? []
-      // an id only goes back to the server that gave it; a name may go to any, through the names gate below
-      const v = NAME_ARG(name) ? values[0]?.value : values.find(x => x.server === tool.serverName)?.value
+      // an id only goes back to the server that gave it (by its unique id, never its display name: two servers may share
+      // one; an id of unknown origin goes nowhere); a name may go to any, through the names gate below
+      const v = NAME_ARG(name) ? values[0]?.value : values.find(x => x.serverId !== undefined && x.serverId === tool.serverId)?.value
       if (v === undefined) return false
       if (NAME_ARG(name) && !(mayGetNames(tool) && namesRecord(String(v), allowedNames))) return false
       const type = props[name]?.type
@@ -153,10 +154,10 @@ export async function buildLocalStore(o: { tools: readonly OleTool[]; call: Sour
     have.add(key); entries.push(e)
   }
   const plan = planPrefetch(o.tools, knownIds(entries), have, o.max ?? PREFETCH_MAX, o.records ?? [], o.preferred)
-  const got = await Promise.all(plan.map(async ({ tool, args }) => {
+  const got = await Promise.all(plan.map(async ({ tool, args }): Promise<LocalEntry | null> => {
     try {
       const result = await o.call(tool.name, JSON.stringify(args), { timeoutMs: o.timeoutMs ?? PREFETCH_TIMEOUT_MS })
-      return usable(result) ? { name: tool.name, server: tool.serverName, tool: tool.tool, args, result, at: o.now() } : null
+      return usable(result) ? { name: tool.name, server: tool.serverName, serverId: tool.serverId, tool: tool.tool, args, result, at: o.now() } : null
     } catch { return null }
   }))
   const fetched = got.filter((e): e is LocalEntry => !!e)
@@ -201,7 +202,7 @@ export const LOCAL_HEADING = 'Local records for this call (fetched with the brie
  * A tool call that also hands every usable result to the run that asked for it (#198): the receiving buffer is read
  * when the call starts, never when it ends, so a slow result from one Prepare never lands in a later one's store.
  */
-export function capturing(call: SourceCall, current: () => LocalEntry[] | null, toolOf: (name: string) => Pick<OleTool, 'serverName' | 'tool'> | undefined, now: () => number): SourceCall {
+export function capturing(call: SourceCall, current: () => LocalEntry[] | null, toolOf: (name: string) => Pick<OleTool, 'serverName' | 'serverId' | 'tool'> | undefined, now: () => number): SourceCall {
   return async (name, argsJson, opts) => {
     const into = current()
     const result = await call(name, argsJson, opts)
@@ -209,7 +210,7 @@ export function capturing(call: SourceCall, current: () => LocalEntry[] | null, 
       const t = toolOf(name)
       let args: unknown = null
       try { args = argsJson?.trim() ? JSON.parse(argsJson) : {} } catch { args = null }
-      if (t && args && typeof args === 'object' && !Array.isArray(args)) into.push({ name, server: t.serverName, tool: t.tool, args: args as Record<string, unknown>, result, at: now() })
+      if (t && args && typeof args === 'object' && !Array.isArray(args)) into.push({ name, server: t.serverName, serverId: t.serverId, tool: t.tool, args: args as Record<string, unknown>, result, at: now() })
     }
     return result
   }

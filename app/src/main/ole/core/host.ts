@@ -39,6 +39,8 @@ export type OleSettings = {
   olePrefetchRetentionDays?: number
   /** the shared knowledge cache's size in MB (#198); 200 unless set (knowledge.ts) */
   oleKnowledgeCacheMb?: number
+  /** product and feature names a docs search may carry (#198, finder.ts); the person's own list, never server content */
+  oleProductTerms?: string[]
 }
 
 /** the host's settings, read fresh on each call so a change applies at once */

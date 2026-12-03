@@ -23,16 +23,16 @@ const TOOLS = [
   tool('create_item', { org_id: { type: 'string' } }, ['org_id']),
 ]
 const seed: LocalEntry[] = [
-  { name: 'src__search_orgs', server: 'Source', tool: 'search_orgs', args: { query: 'Example Org' }, result: JSON.stringify([{ name: 'Example Org', id: 'O1' }]), at: 0 },
-  { name: 'src__get_org_profile', server: 'Source', tool: 'get_org_profile', args: { org_id: 'O1' }, result: JSON.stringify({ org: { id: 'O1', name: 'Example Org' }, lastThread: { id: 'T9' } }), at: 0 },
+  { name: 'src__search_orgs', server: 'Source', serverId: 'src', tool: 'search_orgs', args: { query: 'Example Org' }, result: JSON.stringify([{ name: 'Example Org', id: 'O1' }]), at: 0 },
+  { name: 'src__get_org_profile', server: 'Source', serverId: 'src', tool: 'get_org_profile', args: { org_id: 'O1' }, result: JSON.stringify({ org: { id: 'O1', name: 'Example Org' }, lastThread: { id: 'T9' } }), at: 0 },
 ]
 
 describe('prefetch (#198)', () => {
   it('reads the record ids from what Prepare passed and got back', () => {
     const known = knownIds(seed)
-    expect(known.get('orgid')).toEqual([{ value: 'O1', server: 'Source' }])
+    expect(known.get('orgid')).toEqual([{ value: 'O1', serverId: 'src' }])
     // a nested { lastThread: { id } } reads as lastthreadid
-    expect(known.get('lastthreadid')).toEqual([{ value: 'T9', server: 'Source' }])
+    expect(known.get('lastthreadid')).toEqual([{ value: 'T9', serverId: 'src' }])
     // a plain "name" is not an id
     expect(known.has('name')).toBe(false)
   })
@@ -66,15 +66,18 @@ describe('prefetch (#198)', () => {
     expect(planPrefetch(tools, known, new Set(), 10)).toEqual([])
   })
 
-  it('an id one server gave is only ever sent back to that server', () => {
-    const fromA: LocalEntry[] = [{ name: 'a__search_orgs', server: 'A', tool: 'search_orgs', args: { query: 'x' }, result: JSON.stringify({ org: { id: 'A-7' } }), at: 0 }]
-    const onA = { ...tool('get_org_profile', { org_id: { type: 'string' } }, ['org_id']), name: 'a__get_org_profile', serverId: 'a', serverName: 'A' }
-    const onB = { ...tool('get_org_profile', { org_id: { type: 'string' } }, ['org_id']), name: 'b__get_org_profile', serverId: 'b', serverName: 'B' }
+  it('an id one server gave is only ever sent back to that server, by its unique id, even when two share a name', () => {
+    const fromA: LocalEntry[] = [{ name: 'a__search_orgs', server: 'Records', serverId: 'a', tool: 'search_orgs', args: { query: 'x' }, result: JSON.stringify({ org: { id: 'A-7' } }), at: 0 }]
+    // both servers are shown as "Records"
+    const onA = { ...tool('get_org_profile', { org_id: { type: 'string' } }, ['org_id']), name: 'a__get_org_profile', serverId: 'a', serverName: 'Records' }
+    const onB = { ...tool('get_org_profile', { org_id: { type: 'string' } }, ['org_id']), name: 'b__get_org_profile', serverId: 'b', serverName: 'Records' }
     const plan = planPrefetch([onA, onB], knownIds(fromA), new Set())
     expect(plan.map(p => [p.tool.name, p.args])).toEqual([['a__get_org_profile', { org_id: 'A-7' }]])
-    // the same name with its own id on B: each server gets its own
-    const both = knownIds([...fromA, { name: 'b__search_orgs', server: 'B', tool: 'search_orgs', args: { query: 'x' }, result: JSON.stringify({ org: { id: 'B-1' } }), at: 0 }])
+    const both = knownIds([...fromA, { name: 'b__search_orgs', server: 'Records', serverId: 'b', tool: 'search_orgs', args: { query: 'x' }, result: JSON.stringify({ org: { id: 'B-1' } }), at: 0 }])
     expect(planPrefetch([onA, onB], both, new Set()).map(p => p.args.org_id)).toEqual(['A-7', 'B-1'])
+    // an id of unknown origin (a record kept before server ids were saved) goes nowhere
+    const unknown = knownIds([{ ...fromA[0], serverId: undefined }])
+    expect(planPrefetch([onA, onB], unknown, new Set())).toEqual([])
   })
 
   it('a slow result from one Prepare never lands in a later one\'s store', async () => {
@@ -82,7 +85,7 @@ describe('prefetch (#198)', () => {
     const call = vi.fn((name: string) => name === 'src__slow' ? new Promise<string>(r => { release = r }) : Promise.resolve(`${name} result`))
     let current: LocalEntry[] | null = []
     const first = current
-    const wrapped = capturing(call, () => current, n => ({ serverName: 'Source', tool: n.replace('src__', '') }), () => 0)
+    const wrapped = capturing(call, () => current, n => ({ serverName: 'Source', serverId: 'src', tool: n.replace('src__', '') }), () => 0)
     const slow = wrapped('src__slow', '{}')
     // a new Prepare starts before the slow result comes back
     const second: LocalEntry[] = []

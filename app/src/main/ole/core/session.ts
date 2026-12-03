@@ -32,7 +32,7 @@ import { buildLocalStore, capturing, usable } from './prefetch'
 import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
 import { createAccountStore, freshMsOf, retentionDaysOf, type StoredEntry } from './accountStore'
 import { createKnowledgeCache, createKnowledgeIndex, INDEX_DOCS_MAX, knowledgeKindOf, knowledgeMbOf, knowledgeServers } from './knowledge'
-import { createFinder, deeperSubject, foundText, lookupKindOf } from './finder'
+import { createFinder, deeperSubject, foundText, lookupKindOf, productTermsOf } from './finder'
 import { createIncrementFeed, type IncrementListener } from './increments'
 import { narrowForPrepare, type WarmupPrompt } from './tools'
 import type { CallToolFn, TranscriptLine } from './bullets'
@@ -371,7 +371,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     live, tools: () => liveTools(), store: () => hasMatchedRecord(prepared) ? prepared?.local : null,
     names: () => [...(prepared?.records ?? []), ...speakers, ...(prepared?.focus ? [prepared.focus] : []), ...(prepared?.meetingTitle ? [prepared.meetingTitle] : [])],
     knowledgeServers: () => knowledgeServers(serversOf(host.settings.get())),
-    productTerms: () => docsIndex?.terms() ?? new Set(),
+    productTerms: () => productTermsOf(host.settings.get()),
     now: () => host.clock.now(), recorder: () => latency, index: () => docsIndex, knowledge: () => knowledge,
   })
 

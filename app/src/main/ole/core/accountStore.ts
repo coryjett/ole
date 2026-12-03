@@ -44,7 +44,7 @@ export type AccountStore = {
 /** an account as it is kept: its name, trimmed, spacing collapsed, lower case */
 export const accountKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase()
 
-type Row = { name: string; server: string; tool: string; args: string; result: string; fetched_at: number; ttl_ms: number }
+type Row = { name: string; server: string; server_id: string | null; tool: string; args: string; result: string; fetched_at: number; ttl_ms: number }
 
 export function createAccountStore(o: { db: ContextDb; now: () => number; freshMs?: () => number }): AccountStore {
   const freshMs = () => o.freshMs?.() ?? FRESH_MS
@@ -57,14 +57,14 @@ export function createAccountStore(o: { db: ContextDb; now: () => number; freshM
       const d = account ? writable() : null
       if (!d) return []
       return inTransaction(d, () => {
-        const rows = d.prepare('SELECT name, server, tool, args, result, fetched_at, ttl_ms FROM ole_records WHERE account = ? ORDER BY fetched_at DESC').all(account) as unknown as Row[]
+        const rows = d.prepare('SELECT name, server, server_id, tool, args, result, fetched_at, ttl_ms FROM ole_records WHERE account = ? ORDER BY fetched_at DESC').all(account) as unknown as Row[]
         if (!rows.length) return []
         touch(d, account)
         return rows.flatMap((r): StoredEntry[] => {
           let args: unknown
           try { args = JSON.parse(r.args) } catch { return [] }
           if (!args || typeof args !== 'object' || Array.isArray(args)) return []
-          return [{ name: r.name, server: r.server, tool: r.tool, args: args as Record<string, unknown>, result: r.result, at: r.fetched_at, fresh: o.now() - r.fetched_at <= r.ttl_ms }]
+          return [{ name: r.name, server: r.server, ...(r.server_id ? { serverId: r.server_id } : {}), tool: r.tool, args: args as Record<string, unknown>, result: r.result, at: r.fetched_at, fresh: o.now() - r.fetched_at <= r.ttl_ms }]
         })
       })
     },
@@ -74,12 +74,12 @@ export function createAccountStore(o: { db: ContextDb; now: () => number; freshM
       if (!d) return
       inTransaction(d, () => {
         touch(d, account)
-        const put = d.prepare(`INSERT INTO ole_records (account, lookup, meeting_id, kind, name, server, tool, args, result, fetched_at, ttl_ms)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(account, lookup) DO UPDATE SET meeting_id = excluded.meeting_id, kind = excluded.kind,
-          name = excluded.name, server = excluded.server, tool = excluded.tool, args = excluded.args, result = excluded.result,
+        const put = d.prepare(`INSERT INTO ole_records (account, lookup, meeting_id, kind, name, server, server_id, tool, args, result, fetched_at, ttl_ms)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(account, lookup) DO UPDATE SET meeting_id = excluded.meeting_id, kind = excluded.kind,
+          name = excluded.name, server = excluded.server, server_id = excluded.server_id, tool = excluded.tool, args = excluded.args, result = excluded.result,
           fetched_at = excluded.fetched_at, ttl_ms = excluded.ttl_ms`)
         for (const e of entries.slice(0, RECORDS_MAX)) {
-          put.run(account, exactKey(e.name, e.args), meetingId, recordKindOf(e.tool), e.name, e.server, e.tool, JSON.stringify(e.args), e.result, e.at, freshMs())
+          put.run(account, exactKey(e.name, e.args), meetingId, recordKindOf(e.tool), e.name, e.server, e.serverId ?? null, e.tool, JSON.stringify(e.args), e.result, e.at, freshMs())
         }
         d.prepare(`DELETE FROM ole_records WHERE account = ? AND lookup NOT IN (SELECT lookup FROM ole_records WHERE account = ? ORDER BY fetched_at DESC LIMIT ${RECORDS_MAX})`).run(account, account)
       })

@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildBulletsPrompt, createBulletsEngine, CONTEXT_MS, type CallToolFn, type ChatFn, type ChatMessage, type TranscriptLine } from '../../src/main/ole/core/bullets'
 import { createTopicTracker, mergeTopics } from '../../src/main/ole/core/topics'
-import { createFinder, deeperSubject, docsQuery, foundText, lookupKindOf } from '../../src/main/ole/core/finder'
+import { createFinder, deeperSubject, docsQuery, foundText, lookupKindOf, productTermsOf } from '../../src/main/ole/core/finder'
 import { createLiveLookup, SLOW_RESULT } from '../../src/main/ole/core/liveLookup'
 import { createLatencyRecorder } from '../../src/main/ole/core/latency'
 import { createIncrementFeed } from '../../src/main/ole/core/increments'
@@ -203,9 +203,11 @@ describe('the one lookup entry point (#198)', () => {
     // emails and domains never go; a lower-case name Ole knows doesn't either, in any case
     expect(docsQuery('mail dana@example.com about api.example.io sso', ['Dana Whitfield'])).toBe('mail sso')
     expect(docsQuery('can ortiz see the SAML page', ['Sam ORTIZ'])).toBe('see SAML page')
-    // a capitalized product word goes only when the docs index knows it
+    // a capitalized word goes only when the person's curated product list names it, and never when it is a known name
     expect(docsQuery('Okta groups with Gateway', [])).toBe('groups')
-    expect(docsQuery('Okta groups with Gateway', [], new Set(['okta']))).toBe('Okta groups')
+    expect(docsQuery('Okta groups with Gateway', [], productTermsOf({ oleProductTerms: ['Okta', 'bad term!'] }))).toBe('Okta groups')
+    expect(docsQuery('Dana uses Okta', ['Dana Whitfield'], new Set(['dana', 'okta']))).toBe('uses Okta')
+    expect(productTermsOf({})).toEqual(new Set())
     expect(docsQuery('how does sso work for dana', ['Dana Whitfield'])).toBe('sso work')
   })
 

@@ -25,7 +25,7 @@ function migrate(d: DatabaseSync): void {
       CREATE INDEX IF NOT EXISTS ole_accounts_used ON ole_accounts(last_used);
       CREATE TABLE IF NOT EXISTS ole_records (
         account TEXT NOT NULL REFERENCES ole_accounts(account) ON DELETE CASCADE,
-        lookup TEXT NOT NULL, meeting_id TEXT, kind TEXT, name TEXT NOT NULL, server TEXT NOT NULL, tool TEXT NOT NULL,
+        lookup TEXT NOT NULL, meeting_id TEXT, kind TEXT, name TEXT NOT NULL, server TEXT NOT NULL, server_id TEXT, tool TEXT NOT NULL,
         args TEXT NOT NULL, result TEXT NOT NULL, fetched_at INTEGER NOT NULL, ttl_ms INTEGER NOT NULL,
         PRIMARY KEY (account, lookup));
       CREATE TABLE IF NOT EXISTS ole_knowledge (

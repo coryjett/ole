@@ -147,7 +147,8 @@ export type PreparedContext = {
 };
 
 /** one record fetched with the briefing (#198): the tool (OpenAI name, server, MCP name), its arguments and result */
-export type LocalEntry = { name: string; server: string; tool: string; args: Record<string, unknown>; result: string; at: number };
+/** serverId: the configured server's unique id, which ids learned from its results are only sent back to */
+export type LocalEntry = { name: string; server: string; serverId?: string; tool: string; args: Record<string, unknown>; result: string; at: number };
 
 /** the call's local store (#198): what Prepare's own lookups and the prefetch after it returned, and how the prefetch went */
 export type LocalStore = { builtAt: number; entries: LocalEntry[]; prefetch: { calls: number; kept: number; ms: number } };

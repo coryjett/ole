@@ -49,9 +49,9 @@ const FILLER = new Set(('a an the and or but of to in on at by for with from int
 
 /**
  * The query cut down to an allowlist of terms, for a docs search (never an organization's or person's name in a search
- * of documentation): a version or anything with a digit, ALLCAPS, CamelCase, a product or feature term the docs index
- * knows (`productTerms`, lower case), and plain lower-case words. Never a capitalized word the index doesn't know (a
- * name or not, at a sentence start too), anything with '@' or the shape of a domain, or any word of a name Ole knows
+ * of documentation): a version or anything with a digit, ALLCAPS, CamelCase, a term of the curated product vocabulary
+ * (`productTerms`: the person's settings, never server content), and plain lower-case words. Deny by default: never
+ * any other capitalized word (a name or not, at a sentence start too), anything with '@' or the shape of a domain, or any word of a name Ole knows
  * for this call (`names`: the matched record, the people heard and the attendees, the focus), in any case. '' when
  * nothing is left.
  */
@@ -72,6 +72,13 @@ export function docsQuery(query: string, names: readonly string[], productTerms:
   return clean(kept.join(' '))
 }
 
+/** the curated product vocabulary from the settings (`oleProductTerms`): single words, lower case, at most 500 */
+export function productTermsOf(settings: { oleProductTerms?: unknown }): Set<string> {
+  const v = settings.oleProductTerms
+  if (!Array.isArray(v)) return new Set()
+  return new Set(v.filter((t): t is string => typeof t === 'string').map(t => t.trim().toLowerCase()).filter(t => /^[\p{L}\p{N}+#.-]{2,40}$/u.test(t)).slice(0, 500))
+}
+
 export type Finder = {
   find(q: { kind: LookupKind; query: string; signal?: AbortSignal }): Promise<Found>
   /** a new call: its found results start empty, and so does the per-minute count */
@@ -84,7 +91,10 @@ export function createFinder(o: {
   store: () => LocalStore | null | undefined
   /** names Ole knows for this call (the matched record, the people heard, the focus): never sent to a docs search */
   names: () => readonly string[]
-  /** product and feature terms the docs index knows (lower case): the only capitalized words a docs query may keep */
+  /**
+   * the curated product vocabulary (`oleProductTerms` in the settings, lower case): the only capitalized words a docs
+   * query may keep besides product-shaped ones. Never learned from what a server returns
+   */
   productTerms?: () => ReadonlySet<string>
   /** the servers the person marked as knowledge: the docs tier asks and shares only their tools (knowledge.ts) */
   knowledgeServers?: () => ReadonlySet<string>
