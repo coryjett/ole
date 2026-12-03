@@ -1,22 +1,25 @@
 // Ole on the note page as tabs beside Transcript and My notes (#108). During a call: Live (the "Before you join"
-// strip, bullets with pin and rate, open questions and commitments, the call's answers) and Briefing. Questions go
+// strip, bullets with pin and rate grouped by the call's main topics, open questions, the call's answers), Briefing and
+// Commitments (#184), which a finished note keeps. Questions go
 // to Ole's Ask: a column on the right of a wide note (#148), else docked at the bottom (#122, OleAsk.tsx). A saved
 // meeting has no Ole tabs (#170); its sources sit under the Summary (OleCallSources). Plus the quick-note bar shown during a call.
 import { loudBullets } from '../../../main/ole/core/spotlight'
 import { useEffect, useRef, useState } from 'react'
-import { BookOpen, MessageSquareText, Radio } from 'lucide-react'
+import { BookOpen, ListChecks, MessageSquareText, Radio } from 'lucide-react'
 import type { OleAnswer, OleBullet, OleCallMemory } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
 import { OleAnswers } from './OleAsk'
 import { BeforeYouJoinStrip, OleBriefing } from './OleBriefing'
 import { OleBullets } from './OleBullets'
-import { OleCallLists } from './OleCallLists'
+import { OleCallLists, OleCommitmentsView, openCommitments } from './OleCallLists'
 import { OlePanelHeader } from './OlePanel'
+import { OleMainTopics } from './OleCallPanel'
 import { OleCallSourcesView, OleExportReplay, OleSavedBulletsView } from './OleSavedBullets'
-import { OLE_TAB_LABEL, oleTabs, quickNoteKey, quickNoteTarget, unseenCount, type OleTab } from './oleTabs'
+import { oleTabName, oleTabs, quickNoteKey, quickNoteTarget, unseenCount, type OleTab } from './oleTabs'
 
 type Saved = { meetingId: string; bullets: OleBullet[]; answers: OleAnswer[]; call: OleCallMemory | null; briefing: string }
-export type OleNote = { state: OleLiveState | null; saved: Saved | null; tabs: OleTab[]; unseen: number }
+/** openCommitments: the open ones of this note's call, live or saved, for the Commitments tab's label (#184) */
+export type OleNote = { state: OleLiveState | null; saved: Saved | null; tabs: OleTab[]; unseen: number; openCommitments?: number }
 
 const quiet = <T,>(read: (() => Promise<T>) | undefined, fallback: T): Promise<T> => {
   try { return read ? read().catch(() => fallback) : Promise.resolve(fallback) } catch { return Promise.resolve(fallback) }
@@ -60,20 +63,21 @@ export function useOleNote(id: string, recording: boolean, liveShown: boolean): 
   const mine = saved?.meetingId === id ? saved : null
   const tabs = oleTabs(recording, mine && {
     bullets: mine.bullets.length, answers: mine.answers.length, briefing: !!mine.briefing.trim(),
-    lists: (mine.call?.openQuestions.length ?? 0) + (mine.call?.commitments.length ?? 0),
+    lists: (mine.call?.openQuestions.length ?? 0) + (mine.call?.commitments.length ?? 0), call: !!mine.call,
   })
   // only this note's call: during a call, another meeting's note never sees its bullets or briefing (#113)
   const mineState = recording && state?.meetingId === id ? state : null
-  return { state: mineState, saved: mine, tabs, unseen: liveShown ? 0 : unseenCount(live.map(b => b.id), seen.current.ids) }
+  const commitmentsOpen = openCommitments(mineState ? mineState.commitments : recording ? [] : mine?.call?.commitments ?? [])
+  return { state: mineState, saved: mine, tabs, unseen: liveShown ? 0 : unseenCount(live.map(b => b.id), seen.current.ids), openCommitments: commitmentsOpen }
 }
 
-const ICON = { live: Radio, briefing: BookOpen, context: MessageSquareText } as const
+const ICON = { live: Radio, briefing: BookOpen, context: MessageSquareText, commitments: ListChecks } as const
 
-/** a tab's icon, name and, on Live, the count of bullets not seen yet */
-export function OleTabLabel({ tab, unseen = 0 }: { tab: OleTab; unseen?: number }) {
+/** a tab's icon, name and, on Live, the count of bullets not seen yet; on Commitments, the count of open ones (#184) */
+export function OleTabLabel({ tab, unseen = 0, count }: { tab: OleTab; unseen?: number; count?: number }) {
   const Icon = ICON[tab]
   return <>
-    <Icon size={14} strokeWidth={1.75} aria-hidden="true" />{OLE_TAB_LABEL[tab]}
+    <Icon size={14} strokeWidth={1.75} aria-hidden="true" />{oleTabName(tab, count)}
     {unseen > 0 && <span data-testid="note-ole-live-badge" className="rounded-full px-1.5 text-[10px] leading-[16px] font-semibold"
       style={{ minWidth: 16, textAlign: 'center', background: 'var(--accent)', color: 'var(--bg)' }}>
       <span aria-hidden="true">{unseen > 99 ? '99+' : unseen}</span><span className="sr-only">, {unseen} new</span></span>}
@@ -91,14 +95,15 @@ export function OleLiveTab({ state, answersInColumn = false, addNote }: { state:
   return <div data-testid="ole-live-tab" className="flex flex-col gap-2">
     <OlePanelHeader state={state} />
     {text && <BeforeYouJoinStrip text={text} />}
-    <OleBullets bullets={state.bullets} prepared={state.prepared} maxHeight="none" header={false} spotlight
+    <OleBullets bullets={state.bullets} prepared={state.prepared} maxHeight="none" header={false} spotlight topics={state.topics}
       onPin={(id, on) => void window.yogurt.ole.pinBullet(id, on)} onRate={(id, r) => void window.yogurt.ole.rateBullet(id, r)}
       onNote={(b, text) => { void window.yogurt.ole.noteBullet(b.id, text); addNote?.(`${text} (re: ${b.text})`) }}
     />
     {/* what the person told Ole this call (#176), so it's clear what Ole is following */}
     {(state.directions?.length ?? 0) > 0 && <div data-testid="ole-directions" className="text-[12px] leading-[17px]" style={{ color: 'var(--muted)' }}>
       <span className="font-semibold">You told Ole:</span> {state.directions!.join(' · ')}</div>}
-    <OleCallLists openQuestions={state.openQuestions} commitments={state.commitments} />
+    {/* commitments have their own tab (#184) */}
+    <OleCallLists openQuestions={state.openQuestions} />
     {!answersInColumn && <OleAnswers answers={state.answers ?? []} />}
   </div>
 }
@@ -121,12 +126,14 @@ export function OleTabPanels({ tab, meetingId, recording, ole, askColumn = false
       {live && <>
         <div hidden={tab !== 'live'}><OleLiveTab state={state} answersInColumn={askColumn} addNote={addNote} /></div>
         <div hidden={tab !== 'briefing'}><BriefingTab text={state.prepared?.text ?? ''} empty="No briefing for this call yet. Ole picks up who it's with from the conversation; choose a name on the Live tab to prepare now." /></div>
+        <div hidden={tab !== 'commitments'}><OleCommitmentsView commitments={state.commitments} /></div>
       </>}
       {!recording && saved && <>
         <div hidden={tab !== 'context'}>
           <OleSavedBulletsView bullets={saved.bullets} answers={saved.answers} call={saved.call} />
         </div>
         <div hidden={tab !== 'briefing'}><BriefingTab text={saved.briefing} empty="" /></div>
+        <div hidden={tab !== 'commitments'}><OleCommitmentsView commitments={saved.call?.commitments ?? []} /></div>
         {/* a call Ole was part of can be exported for the replay tool (#70): under Context, or Briefing when that is all there is */}
         <div hidden={tab !== (ole.tabs.includes('context') ? 'context' : 'briefing')}><OleExportReplay meetingId={meetingId} /></div>
       </>}
@@ -165,5 +172,10 @@ export function OleCallSources({ meetingId, ole }: { meetingId: string; ole: Ole
   const saved = ole.saved
   if (!saved || saved.meetingId !== meetingId) return null
   const exportable = !!saved.briefing.trim() || saved.bullets.length > 0 || saved.answers.length > 0 || !!saved.call
-  return <OleCallSourcesView meetingId={meetingId} bullets={saved.bullets} answers={saved.answers} exportable={exportable} />
+  // the call's main topics as they stood at the end (#184): there is no Live tab after the call (#170), so they sit here
+  const topics = saved.call?.topics ?? []
+  return <>
+    {topics.length > 0 && <div data-testid="ole-final-topics" className="settings-group" style={{ padding: 12, margin: '24px 0 0' }}><OleMainTopics topics={topics} /></div>}
+    <OleCallSourcesView meetingId={meetingId} bullets={saved.bullets} answers={saved.answers} exportable={exportable} />
+  </>
 }
