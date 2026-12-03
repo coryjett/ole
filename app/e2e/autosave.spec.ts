@@ -166,7 +166,7 @@ test('backup refuses unsaved text without replacing the previous archive; retry 
     await selectNoteVersion(page, 'mine')
     await page.getByTestId('note-mine').fill('Saved before the failed edit')
     await expect(page.getByTestId('note-save-status')).toHaveAttribute('data-state', 'saved')
-    expect((await page.evaluate(() => window.yogurt.backup.export())).ok).toBe(true)
+    expect((await page.evaluate(() => window.yogurt.backup.export({ unencrypted: true }))).ok).toBe(true)
     const original = readFileSync(out)
     failWrites(db)
     const latest = 'Exact latest text included only after successful save.'
@@ -174,6 +174,7 @@ test('backup refuses unsaved text without replacing the previous archive; retry 
     await expect(page.getByTestId('note-save-status')).toHaveAttribute('data-state', 'failed')
     await page.keyboard.press('Meta+,')
     await page.getByTestId('backup-export').click()
+    await page.getByTestId('backup-export-unencrypted').click()
     await expect(page.getByTestId('backup-said')).toContainText('Save your latest note changes before exporting a backup.')
     expect(readFileSync(out)).toEqual(original)
     await page.getByTestId('backup-open-note').click()
@@ -182,6 +183,7 @@ test('backup refuses unsaved text without replacing the previous archive; retry 
     recoverWrites(db)
     await page.keyboard.press('Meta+,')
     await page.getByTestId('backup-export').click()
+    await page.getByTestId('backup-export-unencrypted').click()
     await expect(page.getByTestId('backup-said')).toContainText('Exported 1 meeting')
     const unpacked = mkdtempSync(join(tmpdir(), 'yogurt-autosave-unpacked-'))
     execFileSync('/usr/bin/ditto', ['-x', '-k', out, unpacked])
@@ -269,7 +271,7 @@ test('backup flushes a renderer-only draft after transport failure before invoki
   const out = join(mkdtempSync(join(tmpdir(), 'yogurt-transport-backup-')), 'backup.zip')
   const { app, page, db, id } = await launch({ YOGURT_BACKUP_PATH: out })
   try {
-    expect((await page.evaluate(() => window.yogurt.backup.export())).ok).toBe(true)
+    expect((await page.evaluate(() => window.yogurt.backup.export({ unencrypted: true }))).ok).toBe(true)
     const original = readFileSync(out), stored = db.prepare('SELECT mine FROM notes WHERE meeting_id = ?').get(id)
     await app.evaluate(({ ipcMain }) => {
       // Test-only wrappers around the actual pinned Electron handlers preserve the real recovery path.
@@ -299,11 +301,13 @@ test('backup flushes a renderer-only draft after transport failure before invoki
     expect(db.prepare('SELECT mine FROM notes WHERE meeting_id = ?').get(id)).toEqual(stored)
     expect((await page.evaluate((id) => window.yogurt.notes.get(id), id))!.saves?.mine).toBeUndefined()
     await page.getByTestId('backup-export').click()
+    await page.getByTestId('backup-export-unencrypted').click()
     await expect(page.getByTestId('backup-said')).toHaveText("Couldn't save your latest changes. Return to your note and try again.")
     expect(await app.evaluate(() => (globalThis as unknown as { __backupCalls: number }).__backupCalls)).toBe(0)
     expect(readFileSync(out)).toEqual(original)
     await app.evaluate(() => (globalThis as unknown as { __recoverTransport(): void }).__recoverTransport())
     await page.getByTestId('backup-export').click()
+    await page.getByTestId('backup-export-unencrypted').click()
     await expect(page.getByTestId('backup-said')).toContainText('Exported 1 meeting')
     expect(await app.evaluate(() => (globalThis as unknown as { __backupCalls: number }).__backupCalls)).toBe(1)
     const unpacked = mkdtempSync(join(tmpdir(), 'yogurt-transport-unpacked-'))

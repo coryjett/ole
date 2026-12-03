@@ -694,5 +694,13 @@
   "Stop transcription": "Hentikan transkripsi",
   "Audio is unavailable.": "Audio tidak tersedia.",
   "Add a calendar by link": "Tambah kalendar melalui pautan",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Kalendar daripada app Kalendar pada Mac muncul di atas secara automatik."
+  "Calendars from the Mac's Calendar app appear above automatically.": "Kalendar daripada app Kalendar pada Mac muncul di atas secara automatik.",
+  "Use a passphrase of at least 8 characters.": "Gunakan frasa laluan sekurang-kurangnya 8 aksara.",
+  "The passphrases don't match.": "Frasa laluan tidak sepadan.",
+  "That passphrase doesn't open this backup.": "Frasa laluan itu tidak membuka sandaran ini.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "Sandaran disulitkan dengan frasa laluan. Anda memerlukannya untuk mengimport sandaran; Yogurt tidak dapat memulihkannya.",
+  "This backup is encrypted. Enter its passphrase.": "Sandaran ini disulitkan. Masukkan frasa laluannya.",
+  "Passphrase": "Frasa laluan",
+  "Passphrase again": "Frasa laluan sekali lagi",
+  "Export without a passphrase…": "Eksport tanpa frasa laluan…"
 }

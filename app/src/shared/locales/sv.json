@@ -736,5 +736,13 @@
   "Stop transcription": "Stoppa transkribering",
   "Audio is unavailable.": "Ljudet är inte tillgängligt.",
   "Add a calendar by link": "Lägg till en kalender via länk",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Kalendrar från appen Kalender på din Mac visas automatiskt ovanför."
+  "Calendars from the Mac's Calendar app appear above automatically.": "Kalendrar från appen Kalender på din Mac visas automatiskt ovanför.",
+  "Use a passphrase of at least 8 characters.": "Använd en lösenfras på minst 8 tecken.",
+  "The passphrases don't match.": "Lösenfraserna stämmer inte överens.",
+  "That passphrase doesn't open this backup.": "Den lösenfrasen öppnar inte den här säkerhetskopian.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "Säkerhetskopian är krypterad med en lösenfras. Du behöver den för att importera säkerhetskopian; Yogurt kan inte återställa den.",
+  "This backup is encrypted. Enter its passphrase.": "Den här säkerhetskopian är krypterad. Ange dess lösenfras.",
+  "Passphrase": "Lösenfras",
+  "Passphrase again": "Lösenfras igen",
+  "Export without a passphrase…": "Exportera utan lösenfras…"
 }

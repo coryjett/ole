@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite'
+import type { Db as DatabaseSync } from './sqlite'
 import type { Person } from './store'
 import { attendeeMembership, personEmail, resolvedPersonName } from '../shared/people'
 type PersonRow = { display_name: string | null; seen_names: string; first_seen: number; last_seen: number }

@@ -694,5 +694,13 @@
   "Stop transcription": "Dừng chép lời",
   "Audio is unavailable.": "Âm thanh không khả dụng.",
   "Add a calendar by link": "Thêm lịch bằng liên kết",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Lịch từ ứng dụng Lịch trên Mac tự động xuất hiện ở trên."
+  "Calendars from the Mac's Calendar app appear above automatically.": "Lịch từ ứng dụng Lịch trên Mac tự động xuất hiện ở trên.",
+  "Use a passphrase of at least 8 characters.": "Hãy dùng cụm mật khẩu có ít nhất 8 ký tự.",
+  "The passphrases don't match.": "Hai cụm mật khẩu không khớp.",
+  "That passphrase doesn't open this backup.": "Cụm mật khẩu đó không mở được bản sao lưu này.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "Bản sao lưu được mã hóa bằng cụm mật khẩu. Bạn cần nó để nhập bản sao lưu; Yogurt không thể khôi phục nó.",
+  "This backup is encrypted. Enter its passphrase.": "Bản sao lưu này đã được mã hóa. Hãy nhập cụm mật khẩu của nó.",
+  "Passphrase": "Cụm mật khẩu",
+  "Passphrase again": "Nhập lại cụm mật khẩu",
+  "Export without a passphrase…": "Xuất không có cụm mật khẩu…"
 }

@@ -168,6 +168,18 @@ Today's design, `createMeetingSource({ tools, call, calendar, now, log, warn })`
 
 **Replacing it.** Another design (a dedicated meetings server, per-server roles, merged sources) is a new implementation of `MeetingSource` in this file: keep the interface and the types, change `createMeetingSource`. Nothing else picks a server, so Prepare, auto-prepare and the session need no change; `test/ole/meetingSource.test.ts` pins today's choices and is the test to rewrite.
 
+## Data at rest (#201)
+
+- **The database** (`yogurt.db`: meetings, transcripts, notes, chats, people, the search indexes, the WAL) is SQLCipher 4, opened through `app/src/main/sqlite.ts` on `better-sqlite3-multiple-ciphers` (N-API prebuilds for macOS, Windows and Linux; one binary for Node and Electron, nothing compiled at install).
+- **The key** is 32 random bytes, sealed with `safeStorage` (Keychain, DPAPI, libsecret) in `data-key.json` beside the database; never written in the clear, never logged. `ole/yogurt/dataProtection.ts` decides (no Electron, tested on a stand-in keystore); `ole/yogurt/dataKeystore.ts` is the keystore and the message boxes.
+- **First launch after the update:** the plain database gets an encrypted copy, which is checked (rows per table, `integrity_check`, the same full-text hits) and swapped in; the plain original is kept until the swapped-in file opens with the key and passes the same checks, then deleted. A failure leaves the original and asks Retry, Quit or Run unencrypted this time (never remembered). A plain backup left by a crash is deleted at start only after the encrypted database verifies against it; otherwise it is kept and the person is told where it is.
+- **Locked:** an encrypted database whose key is missing, unreadable or wrong is refused with the reason, and Ole quits. It never starts a new empty database in its place.
+- **No keystore** (Linux without a secret service; Electron's `basic_text` counts as none): Ole asks Retry, Quit or Run unencrypted, and remembers Run unencrypted until a keychain appears (then it encrypts). `Store.encrypted` and `dataEncrypted()` say whether this run is encrypted; #198's prefetch and knowledge cache persist only when it is. `openSiblingDatabase(file)` opens another database of Ole's (#198's `ole-context.db`) with the same key, or returns null when the run is unencrypted.
+- **Backups** are sealed with a passphrase by default (`main/backupSeal.ts`: AES-256-GCM, scrypt N=2^17); exporting without one is a separate, confirmed choice. Their plain pieces are staged in `staging/` in the data folder (0700, cleared at start), never the system temp folder.
+- **Logs** get an error's name, code and kind, never its message (`core/logSafe.ts`); Ole's log lines already give lengths and counts, not content.
+- **Not yet encrypted:** call audio (`me.m4a`/`them.m4a`, Ogg on Windows and Linux) and Ole's per-meeting files (`ole-*.json`, `ole-briefing.md`). The native recorders write and re-read the audio themselves (join, inspect, re-transcription) and backups copy these files as they are; see the PR for the follow-up.
+- **Test mode** (`YOGURT_FAKE`) stays plain so the end-to-end specs can read the database; it still refuses an encrypted one.
+
 ## Layout and porting (#97)
 
 Ole is a host-agnostic core behind a host interface, so it can move to another host app (one that runs on Windows, say) by writing a new adapter instead of rewriting Ole.
@@ -220,6 +232,7 @@ Every change to a Yogurt-owned file is also recorded in [docs/UPSTREAM.md](docs/
 - `app/src/main/notes/index.ts`: a title written from the notes goes through the optional `generatedTitle` hook before it is saved (#154)
 - `app/src/main/asr/index.ts`: OpenAI transcriber branch in `open()`, model gate in `recorded()`; the live recording's audio also goes to the OpenAI stream (`stream.push` before the pipeline's, `flush`/`close` in `finishSession`)
 - `app/src/main/settings.ts`: Ole settings fields
+- `app/src/main/store.ts`, `people.ts`, `library/store.ts`, `backup.ts`, `backupIpc.ts`, new `sqlite.ts` and `backupSeal.ts`: the database through the SQLCipher seam, sealed backups (#201)
 - `app/src/main/trayMenu.ts`: tooltip name
 - `app/src/preload/index.ts`, `app/src/shared/types.ts`: `window.yogurt.ole` (`OleLiveState` and `OleExportResult` are aliases of `ole/core/types.ts`)
 - `app/src/renderer/src/screens/Settings.tsx`, `Home.tsx`, `Note.tsx`, `windows/Widget.tsx`: Ole settings, panel and bullets; the note's footer mounts the docked Ask (#122), or, on a wide note, the reading area mounts the Ask column beside the tab panels and the note's layout element is measured for it (#148)

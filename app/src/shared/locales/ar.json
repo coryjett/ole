@@ -792,5 +792,13 @@
   "Stop transcription": "إيقاف التفريغ النصي",
   "Audio is unavailable.": "الصوت غير متاح.",
   "Add a calendar by link": "إضافة تقويم عبر رابط",
-  "Calendars from the Mac's Calendar app appear above automatically.": "تظهر تقاويم تطبيق التقويم على Mac أعلاه تلقائيًا."
+  "Calendars from the Mac's Calendar app appear above automatically.": "تظهر تقاويم تطبيق التقويم على Mac أعلاه تلقائيًا.",
+  "Use a passphrase of at least 8 characters.": "استخدم عبارة مرور من 8 أحرف على الأقل.",
+  "The passphrases don't match.": "عبارتا المرور غير متطابقتين.",
+  "That passphrase doesn't open this backup.": "عبارة المرور هذه لا تفتح هذه النسخة الاحتياطية.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "النسخة الاحتياطية مشفرة بعبارة مرور. تحتاج إليها لاستيراد النسخة الاحتياطية، ولا يستطيع Yogurt استعادتها.",
+  "This backup is encrypted. Enter its passphrase.": "هذه النسخة الاحتياطية مشفرة. أدخل عبارة المرور الخاصة بها.",
+  "Passphrase": "عبارة المرور",
+  "Passphrase again": "عبارة المرور مرة أخرى",
+  "Export without a passphrase…": "التصدير بدون عبارة مرور…"
 }

@@ -767,5 +767,13 @@
   "Stop transcription": "Zastavit přepis",
   "Audio is unavailable.": "Zvuk není k dispozici.",
   "Add a calendar by link": "Přidat kalendář pomocí odkazu",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Kalendáře z aplikace Kalendář na Macu se automaticky zobrazí výše."
+  "Calendars from the Mac's Calendar app appear above automatically.": "Kalendáře z aplikace Kalendář na Macu se automaticky zobrazí výše.",
+  "Use a passphrase of at least 8 characters.": "Použijte heslovou frázi alespoň o 8 znacích.",
+  "The passphrases don't match.": "Heslové fráze se neshodují.",
+  "That passphrase doesn't open this backup.": "Tato heslová fráze zálohu neotevře.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "Záloha je zašifrovaná heslovou frází. Budete ji potřebovat k importu zálohy; Yogurt ji neumí obnovit.",
+  "This backup is encrypted. Enter its passphrase.": "Tato záloha je zašifrovaná. Zadejte její heslovou frázi.",
+  "Passphrase": "Heslová fráze",
+  "Passphrase again": "Heslová fráze znovu",
+  "Export without a passphrase…": "Exportovat bez heslové fráze…"
 }

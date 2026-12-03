@@ -694,5 +694,13 @@
   "Stop transcription": "文字起こしを停止",
   "Audio is unavailable.": "音声を利用できません。",
   "Add a calendar by link": "リンクでカレンダーを追加",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Macのカレンダーアプリのカレンダーは上に自動で表示されます。"
+  "Calendars from the Mac's Calendar app appear above automatically.": "Macのカレンダーアプリのカレンダーは上に自動で表示されます。",
+  "Use a passphrase of at least 8 characters.": "8 文字以上のパスフレーズを使ってください。",
+  "The passphrases don't match.": "パスフレーズが一致しません。",
+  "That passphrase doesn't open this backup.": "そのパスフレーズではこのバックアップを開けません。",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "バックアップはパスフレーズで暗号化されます。バックアップを読み込むときに必要です。Yogurt では復元できません。",
+  "This backup is encrypted. Enter its passphrase.": "このバックアップは暗号化されています。パスフレーズを入力してください。",
+  "Passphrase": "パスフレーズ",
+  "Passphrase again": "パスフレーズ（確認）",
+  "Export without a passphrase…": "パスフレーズなしで書き出す…"
 }

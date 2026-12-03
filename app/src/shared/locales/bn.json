@@ -724,5 +724,13 @@
   "Stop transcription": "প্রতিলিপি বন্ধ করুন",
   "Audio is unavailable.": "অডিও উপলভ্য নেই।",
   "Add a calendar by link": "লিংক দিয়ে ক্যালেন্ডার যোগ করুন",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Mac-এর ক্যালেন্ডার অ্যাপের ক্যালেন্ডারগুলি উপরে স্বয়ংক্রিয়ভাবে দেখা যায়।"
+  "Calendars from the Mac's Calendar app appear above automatically.": "Mac-এর ক্যালেন্ডার অ্যাপের ক্যালেন্ডারগুলি উপরে স্বয়ংক্রিয়ভাবে দেখা যায়।",
+  "Use a passphrase of at least 8 characters.": "কমপক্ষে ৮ অক্ষরের একটি পাসফ্রেজ ব্যবহার করুন।",
+  "The passphrases don't match.": "পাসফ্রেজ দুটি মিলছে না।",
+  "That passphrase doesn't open this backup.": "এই পাসফ্রেজ দিয়ে এই ব্যাকআপ খোলে না।",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "ব্যাকআপটি একটি পাসফ্রেজ দিয়ে এনক্রিপ্ট করা। ব্যাকআপ ইমপোর্ট করতে এটি লাগবে; Yogurt এটি পুনরুদ্ধার করতে পারে না।",
+  "This backup is encrypted. Enter its passphrase.": "এই ব্যাকআপটি এনক্রিপ্ট করা। এর পাসফ্রেজ লিখুন।",
+  "Passphrase": "পাসফ্রেজ",
+  "Passphrase again": "আবার পাসফ্রেজ",
+  "Export without a passphrase…": "পাসফ্রেজ ছাড়া এক্সপোর্ট করুন…"
 }

@@ -736,5 +736,13 @@
   "Stop transcription": "Itigil ang transkripsiyon",
   "Audio is unavailable.": "Hindi available ang audio.",
   "Add a calendar by link": "Magdagdag ng kalendaryo gamit ang link",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Awtomatikong lalabas sa itaas ang mga kalendaryo mula sa Calendar app ng Mac."
+  "Calendars from the Mac's Calendar app appear above automatically.": "Awtomatikong lalabas sa itaas ang mga kalendaryo mula sa Calendar app ng Mac.",
+  "Use a passphrase of at least 8 characters.": "Gumamit ng passphrase na hindi bababa sa 8 character.",
+  "The passphrases don't match.": "Hindi magkatugma ang mga passphrase.",
+  "That passphrase doesn't open this backup.": "Hindi nabubuksan ng passphrase na iyan ang backup na ito.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "Naka-encrypt ang backup gamit ang passphrase. Kailangan mo ito para i-import ang backup; hindi ito mababawi ng Yogurt.",
+  "This backup is encrypted. Enter its passphrase.": "Naka-encrypt ang backup na ito. Ilagay ang passphrase nito.",
+  "Passphrase": "Passphrase",
+  "Passphrase again": "Passphrase ulit",
+  "Export without a passphrase…": "I-export nang walang passphrase…"
 }

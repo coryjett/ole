@@ -1,0 +1,110 @@
+// Ole (#201): the one place a SQLite file is opened. better-sqlite3-multiple-ciphers stands in for node:sqlite so the
+// whole database can be encrypted (SQLCipher 4 format: every page, the FTS5 indexes and the WAL). The types below are
+// node:sqlite's, so the code written against DatabaseSync reads the same; nothing else here knows about keys.
+import Database from 'better-sqlite3-multiple-ciphers'
+import { closeSync, existsSync, openSync, readSync, rmSync, statSync } from 'node:fs'
+
+export type SqlValue = null | number | bigint | string | Uint8Array
+export type SqlRow = Record<string, SqlValue>
+export type Stmt = {
+  run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint }
+  get(...params: unknown[]): SqlRow | undefined
+  all(...params: unknown[]): SqlRow[]
+}
+/** What Yogurt's code uses of a database: node:sqlite's DatabaseSync and this library's Database both fit */
+export type Db = { exec(sql: string): unknown; prepare(sql: string): Stmt; close(): unknown }
+
+/** A database key: 32 random bytes (256 bits) */
+export const DB_KEY_BYTES = 32
+
+/** The file can't be read with the key given: needs-key (encrypted, none given) or wrong-key. Never says more. */
+export class LockedDatabaseError extends Error {
+  constructor(readonly reason: 'needs-key' | 'wrong-key') {
+    super(reason === 'needs-key' ? 'The database is encrypted and no key was given' : 'The database key does not open this database')
+    this.name = 'LockedDatabaseError'
+  }
+}
+
+/** the keys of open databases, kept out of reach of anything that prints the database object */
+const keys = new WeakMap<Db, string>()
+
+const PLAIN_HEADER = 'SQLite format 3\0'
+
+/** missing (or empty: SQLite makes a new database in it), plain SQLite, or anything else (encrypted, or not a database) */
+export function fileKind(file: string): 'missing' | 'plain' | 'encrypted' {
+  if (!existsSync(file) || statSync(file).size === 0) return 'missing'
+  const fd = openSync(file, 'r')
+  try {
+    const head = Buffer.alloc(16)
+    const n = readSync(fd, head, 0, 16, 0)
+    return n === 16 && head.toString('latin1') === PLAIN_HEADER ? 'plain' : 'encrypted'
+  } finally { closeSync(fd) }
+}
+
+const hexOf = (key: Uint8Array) => {
+  if (key.length !== DB_KEY_BYTES) throw new Error('A database key is 32 bytes')
+  return Buffer.from(key).toString('hex')
+}
+
+/** SQLCipher 4 with a raw 256-bit key (no passphrase stretching: the key is already random) */
+function useKey(db: Database.Database, hex: string, pragma: 'key' | 'rekey') {
+  db.pragma("cipher = 'sqlcipher'")
+  db.pragma('legacy = 4')
+  db.pragma(`${pragma} = "x'${hex}'"`)
+}
+
+const notADatabase = (e: unknown) => (e as { code?: string })?.code === 'SQLITE_NOTADB'
+
+/**
+ * Opens a database, encrypted with key when one is given. Reads its schema once, so a wrong key, or an encrypted file
+ * opened without one, throws LockedDatabaseError here and not on some later query.
+ */
+export function openDb(file: string, o: { key?: Uint8Array; readonly?: boolean; timeout?: number } = {}): Db {
+  const db = new Database(file, { readonly: !!o.readonly, ...(o.timeout == null ? {} : { timeout: o.timeout }) })
+  try {
+    const hex = o.key ? hexOf(o.key) : undefined
+    if (hex) useKey(db, hex, 'key')
+    db.prepare('SELECT count(*) FROM sqlite_master').get()
+    if (hex) keys.set(db as unknown as Db, hex)
+  } catch (e) {
+    db.close()
+    if (notADatabase(e)) throw new LockedDatabaseError(o.key ? 'wrong-key' : 'needs-key')
+    throw e
+  }
+  return db as unknown as Db
+}
+
+/** whether this database was opened with a key */
+export const isEncrypted = (db: Db): boolean => keys.has(db)
+
+/**
+ * A plain copy of the database at this moment (safe while it is in use): a backup carries one, so it opens on another
+ * computer. VACUUM INTO keeps the source's encryption, so an encrypted source's copy is decrypted in place after.
+ */
+export function plainSnapshot(db: Db, file: string) {
+  db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`)
+  const hex = keys.get(db)
+  if (!hex) return
+  const copy = new Database(file)
+  try {
+    useKey(copy, hex, 'key')
+    copy.pragma('journal_mode = DELETE')
+    copy.pragma("rekey = ''")
+  } finally { copy.close() }
+}
+
+/** An encrypted copy of a plain database file at out, which must not exist. The source's rows are only read. */
+export function encryptedCopy(plainFile: string, out: string, key: Uint8Array) {
+  const hex = hexOf(key)
+  // never through whatever is at out already: the caller clears it, and VACUUM INTO refuses a file that exists
+  if (existsSync(out)) throw new Error('the encrypted copy\'s path is taken')
+  for (const f of [`${out}-wal`, `${out}-shm`, `${out}-journal`]) rmSync(f, { force: true })
+  const src = new Database(plainFile)
+  try { src.exec(`VACUUM INTO '${out.replace(/'/g, "''")}'`) } finally { src.close() }
+  const copy = new Database(out)
+  try {
+    // SQLite3 Multiple Ciphers encrypts an existing file only outside WAL mode; the store turns WAL on again
+    copy.pragma('journal_mode = DELETE')
+    useKey(copy, hex, 'rekey')
+  } finally { copy.close() }
+}

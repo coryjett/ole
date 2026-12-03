@@ -52,13 +52,14 @@ import type { Llm } from './notes/enhance'
 import { hookOleServers } from './ole/yogurt/servers'
 import { oleMeetingFile } from './ole/yogurt/meetingFiles'
 import { protectFromCapture, shouldProtect } from './ole/yogurt/capture'
+import { openOleDataStore, quitUnopened } from './ole/yogurt/dataKeystore'
 import { loginItemOn, openedAtLogin, setLoginItem, syncLoginItem } from './loginItem'
 import { createMedia } from './media'
 import { createTray, linuxTrayHost } from './tray'
 import { SetupController } from './setup'
 import { fakeMeasure, measureSpeed, speedClipPath, speedStore } from './asr/speedCheck'
 import { vadModelPath, whisperServerPath } from './asr/server'
-import { openStore, type Store } from './store'
+import type { Store } from './store'
 import { calendars, eventIds, matchesEvent, setCalendarSelection, setCalendarOwnEmail, calendarStatus, createHelperRunner, helperPath, killAllHelpers, refreshCalendarStatus, requestCalendarAccess, runHelper, setCalendarLinkSource, systemCalendarStatus, setCalendarSupported, setHelper, upcoming, type CalEvent } from './calendar'
 import { createCalendarLinks } from './calendarLink'
 import { getCalendar } from './calendarLink/get'
@@ -93,6 +94,7 @@ import { createIndexer } from './library/indexer'
 import { hookConversations } from './library/conversations'
 import { hookShare } from './share'
 import { hookBackup } from './backupIpc'
+import { clearStaging } from './backup'
 import { hookFolders } from './foldersIpc'
 import { hookMcp } from './mcp'
 import { startedHidden } from './mcp/paths'
@@ -573,7 +575,10 @@ app.whenReady().then(() => {
   ipcMain.handle('setup:retry', () => setup.retry())
   ipcMain.handle('setup:skip-upgrade', () => setup.skipUpgrade())
   ipcMain.handle('setup:download-upgrade', () => setup.downloadUpgrade())
-  const store = openStore(join(userDataDir(), 'yogurt.db'))
+  // Ole (#201): encrypted with a key from the system keystore; null when the database is locked or the person chose not to run unencrypted
+  const opened = openOleDataStore({ file: join(userDataDir(), 'yogurt.db'), fake: isFake() })
+  if (!opened) return quitUnopened()
+  const store = opened
   storeRef = store
   store.markInterrupted()
   initMeetings(store)
@@ -947,7 +952,10 @@ app.whenReady().then(() => {
   hookShare({ store, window: () => win })
   hookFolders({ store, changed: () => { win?.webContents.send('folders:changed'); folderSuggestions.refresh() } })
   // every meeting to one file and back; what an import adds shows up on home
-  hookBackup({ db: store.db, meetingsDir: join(userDataDir(), 'meetings'), window: () => win, recording: () => !!activeMeeting() || !!resumingId,
+  // Ole (#201): a backup's plain pieces are staged in Ole's own folder, and whatever a crash left there goes now
+  const backupStaging = join(userDataDir(), 'staging')
+  void clearStaging(backupStaging)
+  hookBackup({ db: store.db, meetingsDir: join(userDataDir(), 'meetings'), staging: backupStaging, window: () => win, recording: () => !!activeMeeting() || !!resumingId,
     changed: () => { win?.webContents.send('meetings:changed'); win?.webContents.send('conversations:list', conversations.list()); void indexer.refresh(); folderSuggestions.refresh() },
     beforeExport: () => { notes.retryDrafts(); return notes.pendingDraftId() } })
   void hookMcp({

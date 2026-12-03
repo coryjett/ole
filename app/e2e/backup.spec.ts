@@ -24,6 +24,7 @@ test('every meeting goes to one file and into a fresh Yogurt, with notes, transc
     id = await fake<string>(a.app, 'bigMeeting', 4)
     await a.page.getByTestId('settings-open').click()
     await a.page.getByTestId('backup-export').click()
+    await a.page.getByTestId('backup-export-unencrypted').click()
     await expect(a.page.getByTestId('backup-said')).toContainText('Exported 4 meetings')
     await expect(a.page.getByTestId('backup-show')).toBeVisible()
   } finally { await a.app.close() }
@@ -76,6 +77,7 @@ test('@everywhere a backup restores into a fresh Yogurt on this computer, record
     id = await fake<string>(a.app, 'bigMeeting', 4)
     await a.page.getByTestId('settings-open').click()
     await a.page.getByTestId('backup-export').click()
+    await a.page.getByTestId('backup-export-unencrypted').click()
     await expect(a.page.getByTestId('backup-said')).toContainText('Exported 1 meeting')
   } finally { await a.app.close() }
   const b = await launch({ YOGURT_BACKUP_PATH: file })
@@ -115,6 +117,7 @@ test('Settings shows rejected backup requests and allows retrying', async () => 
       }
     })
     await page.getByTestId('backup-export').click()
+    await page.getByTestId('backup-export-unencrypted').click()
     await expect(page.getByTestId('backup-said')).toHaveText("Couldn't save the backup. Try again, or pick another place.")
     await expect(page.getByTestId('backup-said')).toHaveAttribute('data-kind', 'error')
     await expect(page.getByTestId('backup-export')).toBeEnabled()

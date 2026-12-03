@@ -752,5 +752,13 @@
   "Stop transcription": "Arrêter la transcription",
   "Audio is unavailable.": "L’audio n’est pas disponible.",
   "Add a calendar by link": "Ajouter un calendrier par lien",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Les calendriers de l’app Calendrier du Mac apparaissent automatiquement ci-dessus."
+  "Calendars from the Mac's Calendar app appear above automatically.": "Les calendriers de l’app Calendrier du Mac apparaissent automatiquement ci-dessus.",
+  "Use a passphrase of at least 8 characters.": "Utilisez une phrase secrète d'au moins 8 caractères.",
+  "The passphrases don't match.": "Les phrases secrètes ne correspondent pas.",
+  "That passphrase doesn't open this backup.": "Cette phrase secrète n'ouvre pas cette sauvegarde.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "La sauvegarde est chiffrée avec une phrase secrète. Vous en aurez besoin pour importer la sauvegarde ; Yogurt ne peut pas la retrouver.",
+  "This backup is encrypted. Enter its passphrase.": "Cette sauvegarde est chiffrée. Saisissez sa phrase secrète.",
+  "Passphrase": "Phrase secrète",
+  "Passphrase again": "Confirmez la phrase secrète",
+  "Export without a passphrase…": "Exporter sans phrase secrète…"
 }

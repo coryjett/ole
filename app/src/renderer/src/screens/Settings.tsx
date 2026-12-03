@@ -310,37 +310,54 @@ export function PermissionRow({ kind, status, onAsk }: { kind: PermissionKind; s
 
 type Said = { kind: 'exported'; count: number } | { kind: 'imported'; added: number; skipped: number } | { kind: 'error'; text: string; meetingId?: string }
 
-/** every meeting to one file, and back: for a new Mac or after reinstalling */
+/** Ole (#201): the shortest passphrase a sealed backup takes (backupIpc.ts MIN_PASSPHRASE) */
+const MIN_PASSPHRASE = 8
+
+/** every meeting to one file, and back: for a new Mac or after reinstalling. Ole (#201): sealed with a passphrase */
 function Backup() {
   const [recording, setRecording] = useState(false)
   const [busy, setBusy] = useState<'export' | 'import' | null>(null)
   const [said, setSaid] = useState<Said | null>(null)
+  /** the passphrase form: for a backup to export, or for the sealed backup picked to import */
+  const [form, setForm] = useState<'export' | 'import' | null>(null)
+  const [pass, setPass] = useState('')
+  const [again, setAgain] = useState('')
   useEffect(() => {
     const check = () => void window.yogurt.backup.status().then((s) => setRecording(s.recording))
     check()
     return window.yogurt.meetings.onChange(check)
   }, [])
-  const exportAll = async () => {
+  const closeForm = () => { setForm(null); setPass(''); setAgain('') }
+  const exportAll = async (choice: { passphrase: string } | { unencrypted: true }) => {
     setBusy('export'); setSaid(null)
     // A failed navigation handoff may still be retained by the renderer rather than main.
     if (!await flushOpenNotes().catch(() => false)) {
       setBusy(null); setSaid({ kind: 'error', text: t("Couldn't save your latest changes. Return to your note and try again.") }); return
     }
-    const r = await window.yogurt.backup.export().catch(() => ({ ok: false, error: 'failed' } as const)).finally(() => setBusy(null))
-    if (r.ok) setSaid({ kind: 'exported', count: r.meetings })
+    const r = await window.yogurt.backup.export(choice).catch(() => ({ ok: false, error: 'failed' } as const)).finally(() => setBusy(null))
+    if (r.ok) { closeForm(); setSaid({ kind: 'exported', count: r.meetings }) }
     else if (r.error === 'failed') setSaid({ kind: 'error', text: t("Couldn't save the backup. Try again, or pick another place.") })
     else if (r.error === 'unsaved') setSaid({ kind: 'error', text: t("Save your latest note changes before exporting a backup."), meetingId: r.meetingId })
   }
-  const importAll = async () => {
+  const exportSealed = () => {
+    if (pass.length < MIN_PASSPHRASE) { setSaid({ kind: 'error', text: t('Use a passphrase of at least 8 characters.') }); return }
+    if (pass !== again) { setSaid({ kind: 'error', text: t("The passphrases don't match.") }); return }
+    void exportAll({ passphrase: pass })
+  }
+  const importAll = async (passphrase?: string) => {
     setBusy('import'); setSaid(null)
-    const r = await window.yogurt.backup.import().catch(() => ({ ok: false, error: 'failed' } as const)).finally(() => setBusy(null))
-    if (r.ok) { setSaid({ kind: 'imported', added: r.added, skipped: r.skipped }); return }
+    const r = await window.yogurt.backup.import(passphrase ? { passphrase } : undefined).catch(() => ({ ok: false, error: 'failed' } as const)).finally(() => setBusy(null))
+    if (r.ok) { closeForm(); setSaid({ kind: 'imported', added: r.added, skipped: r.skipped }); return }
+    if (r.error === 'passphrase') { setForm('import'); setPass(''); setSaid(null); return }
     const text = {
       cancelled: '', recording: t('You can import once the recording stops.'),
       newer: t('This backup is from a newer Yogurt. Update Yogurt, then try again.'),
       invalid: t("That file isn't a Yogurt backup."),
       failed: t("Couldn't import that backup. Try again."),
+      passphrase: '',
+      'wrong-passphrase': t("That passphrase doesn't open this backup."),
     }[r.error]
+    if (r.error !== 'wrong-passphrase') closeForm()
     if (text) setSaid({ kind: 'error', text })
   }
   const pill = 'workspace-button'
@@ -350,14 +367,28 @@ function Backup() {
       <div data-testid="backup" className="settings-group settings-backup">
         <p className="settings-description">{t('You can back up meetings, notes, transcripts and saved audio in one file.')}</p>
         <div className="settings-backup-actions">
-          <button data-testid="backup-export" disabled={!!busy} onClick={() => void exportAll()} className={pill}>
+          <button data-testid="backup-export" disabled={!!busy} onClick={() => { setSaid(null); setForm('export'); setPass(''); setAgain('') }} className={pill}>
             <Download size={14} aria-hidden="true" className="text-muted" />{busy === 'export' ? t('Exporting…') : t('Export backup')}
           </button>
-          <button data-testid="backup-import" disabled={!!busy || recording} onClick={() => void importAll()} className={pill}>
+          <button data-testid="backup-import" disabled={!!busy || recording} onClick={() => { closeForm(); void importAll() }} className={pill}>
             <Upload size={14} aria-hidden="true" className="text-muted" />{busy === 'import' ? t('Importing…') : t('Import notes')}
           </button>
           {recording && <span data-testid="backup-wait" className="settings-description">{t('You can import once the recording stops.')}</span>}
         </div>
+        {form && (
+          <form data-testid="backup-passphrase-form" className="settings-backup-actions" onSubmit={(e) => { e.preventDefault(); if (form === 'export') exportSealed(); else void importAll(pass) }}>
+            <p className="settings-description">{form === 'export'
+              ? t('The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can\'t recover it.')
+              : t('This backup is encrypted. Enter its passphrase.')}</p>
+            <input data-testid="backup-passphrase" type="password" autoComplete="new-password" spellCheck={false} aria-label={t('Passphrase')} placeholder={t('Passphrase')}
+              value={pass} onChange={(e) => setPass(e.target.value)} className="settings-name-field" autoFocus />
+            {form === 'export' && <input data-testid="backup-passphrase-again" type="password" autoComplete="new-password" spellCheck={false} aria-label={t('Passphrase again')} placeholder={t('Passphrase again')}
+              value={again} onChange={(e) => setAgain(e.target.value)} className="settings-name-field" />}
+            <button data-testid="backup-passphrase-go" type="submit" disabled={!!busy || !pass} className={pill}>{form === 'export' ? t('Export backup') : t('Import notes')}</button>
+            <button data-testid="backup-passphrase-cancel" type="button" disabled={!!busy} onClick={closeForm} className="ghost-btn">{t('Cancel')}</button>
+            {form === 'export' && <button data-testid="backup-export-unencrypted" type="button" disabled={!!busy} onClick={() => void exportAll({ unencrypted: true })} className="ghost-btn">{t('Export without a passphrase…')}</button>}
+          </form>
+        )}
         <div aria-live="polite">
           {said && (
             <p data-testid="backup-said" data-kind={said.kind} className={`settings-backup-status ${said.kind === 'error' ? 'text-danger' : 'text-ink'}`}>

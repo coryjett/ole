@@ -736,5 +736,13 @@
   "Stop transcription": "Transcriptie stoppen",
   "Audio is unavailable.": "Audio is niet beschikbaar.",
   "Add a calendar by link": "Agenda toevoegen via een link",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Agenda’s uit de Agenda-app op je Mac verschijnen automatisch hierboven."
+  "Calendars from the Mac's Calendar app appear above automatically.": "Agenda’s uit de Agenda-app op je Mac verschijnen automatisch hierboven.",
+  "Use a passphrase of at least 8 characters.": "Gebruik een wachtwoordzin van minstens 8 tekens.",
+  "The passphrases don't match.": "De wachtwoordzinnen komen niet overeen.",
+  "That passphrase doesn't open this backup.": "Met die wachtwoordzin gaat deze back-up niet open.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "De back-up is versleuteld met een wachtwoordzin. Je hebt die nodig om de back-up te importeren; Yogurt kan hem niet herstellen.",
+  "This backup is encrypted. Enter its passphrase.": "Deze back-up is versleuteld. Voer de wachtwoordzin in.",
+  "Passphrase": "Wachtwoordzin",
+  "Passphrase again": "Wachtwoordzin nogmaals",
+  "Export without a passphrase…": "Exporteren zonder wachtwoordzin…"
 }

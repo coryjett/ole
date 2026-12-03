@@ -13,6 +13,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "better-sqlite3-multiple-ciphers": "13.2.0",
     "chrono-node": "2.10.3",
     "electron-updater": "6.8.10",
     "ical.js": "2.2.1",

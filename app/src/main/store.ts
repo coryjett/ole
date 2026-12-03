@@ -8,7 +8,7 @@ import { attendeeMembership, matchingOwnEmail, ownAddress, personEmail } from '.
 import type { FolderSuggestionRecord } from '../shared/folderSuggestion'
 import { unusedPreparedNote } from '../shared/agendaNote'
 import { speakerOrder } from '../shared/speakerColors'
-import { DatabaseSync } from 'node:sqlite'
+import { isEncrypted, openDb, type Db } from './sqlite'
 import { randomUUID } from 'node:crypto'
 import { sourceOf, type TitleSource } from './titles'
 import { libraryTables } from './library/store'
@@ -157,9 +157,14 @@ function around(raw: string, pairs: string[]): SnippetPart[] {
 /** Meetings, transcripts and notes in one SQLite file, with full-text search. */
 export class Store {
   /** public only so tests can poke at tables */
-  readonly db: DatabaseSync
-  constructor(file: string) {
-    this.db = new DatabaseSync(file)
+  readonly db: Db
+  /** the whole file is encrypted (Ole #201): what is only kept when it is can read this */
+  readonly encrypted: boolean
+  /** key: the database key (32 bytes), from the keystore; without one the file is plain SQLite */
+  constructor(file: string, o: { key?: Uint8Array } = {}) {
+    // a wrong key, or an encrypted file without one, throws LockedDatabaseError: never a new empty database
+    this.db = openDb(file, o.key ? { key: o.key } : {})
+    this.encrypted = isEncrypted(this.db)
     // Both pragmas are no-ops inside a transaction, so they come first.
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON')
     // One transaction for the whole schema: a crash mid-upgrade leaves the old schema, not half of the new one, and a
@@ -791,4 +796,4 @@ export class Store {
   }
 }
 
-export function openStore(file: string): Store { return new Store(file) }
+export function openStore(file: string, o: { key?: Uint8Array } = {}): Store { return new Store(file, o) }

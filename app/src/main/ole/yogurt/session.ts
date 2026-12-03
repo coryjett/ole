@@ -7,6 +7,7 @@ import type { Upcoming } from '../core/calendarMatch'
 import type { RecordedCall } from '../core/turnRecorder'
 import type { ExportSegment } from '../core/replayExport'
 import { createOleSession, type OleSession } from '../core/session'
+import { errorForLog } from '../core/logSafe'
 import { genericTitle } from '../../titles'
 import { fileSecrets, fileSettings } from './settingsFile'
 
@@ -74,7 +75,8 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
       after: (ms, fn) => { setTimeout(fn, ms).unref?.() },
       every: (ms, fn) => { setInterval(fn, ms).unref?.() },
     },
-    log: { warn: (message, error) => { if (error === undefined) console.warn(message); else console.warn(message, error) } },
+    // an error's kind, never its message (#201): messages can carry what was said or a server's values
+    log: { warn: (message, error) => { if (error === undefined) console.warn(message); else console.warn(message, errorForLog(error)) } },
   }
   const { handlers: h, ...session } = createOleSession(host, { checkEveryMs: d.checkEveryMs, summaryEveryMs: d.summaryEveryMs, autoEveryMs: d.autoEveryMs })
 
