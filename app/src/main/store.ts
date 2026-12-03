@@ -160,9 +160,22 @@ export class Store {
   readonly db: DatabaseSync
   constructor(file: string) {
     this.db = new DatabaseSync(file)
+    // Both pragmas are no-ops inside a transaction, so they come first.
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON')
+    // One transaction for the whole schema: a crash mid-upgrade leaves the old schema, not half of the new one, and a
+    // new database is made with one commit (one disk sync) instead of ~70, which took seconds per open on Windows (#192).
+    this.db.exec('BEGIN')
+    try {
+      this.migrate()
+      this.db.exec('COMMIT')
+    } catch (e) {
+      try { this.db.exec('ROLLBACK') } catch { /* SQLite already rolled back */ }
+      this.db.close()
+      throw e
+    }
+  }
+  private migrate() {
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS own_emails (email TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS meetings (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER, event_id TEXT, app TEXT,
@@ -243,7 +256,7 @@ export class Store {
     const segmentCols = (this.db.prepare('PRAGMA table_info(segments)').all() as Row[]).map((r) => String(r.name))
     if (!segmentCols.includes('hidden')) this.db.exec('ALTER TABLE segments ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0')
     if (!segmentCols.includes('echo_confident')) {
-      this.db.exec('BEGIN')
+      this.db.exec('SAVEPOINT echo_confident')
       try {
         this.db.exec('ALTER TABLE segments ADD COLUMN echo_confident INTEGER NOT NULL DEFAULT 0')
         // Old hidden lines lack span audio: only their strong word matches can be upgraded.
@@ -253,8 +266,8 @@ export class Store {
           const lines = this.segments(String(meeting.meeting_id), { hidden: true }), them = lines.filter(line => line.track === 'them')
           for (const line of lines) if (line.hidden && line.track === 'me' && echoConfidence(line, them, { echo: true }) === 'high') mark.run(line.id)
         }
-        this.db.exec('COMMIT')
-      } catch (e) { this.db.exec('ROLLBACK'); throw e }
+        this.db.exec('RELEASE echo_confident')
+      } catch (e) { this.db.exec('ROLLBACK TO echo_confident; RELEASE echo_confident'); throw e }
     }
     // hidden lines are never in the search index, so their deletes and updates must not touch it (an FTS 'delete' of a row
     // that was never indexed corrupts the index). Made fresh on every open: a database from before keeps its old triggers otherwise.

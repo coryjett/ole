@@ -21,17 +21,23 @@ const mac8: Hardware = { os: 'darwin', arch: 'arm64', cpuModel: 'Apple M1', tota
 
 const name = (url: string) => decodeURIComponent(new URL(url).pathname.split('/').pop()!)
 
-/** a download that records what was asked for, and can hold chosen files back until released */
+/**
+ * a download that records what was asked for, and can hold chosen files back until released. `held` resolves once a
+ * held file is asked for: the downloads before it take real timer ticks and file writes, which a slow Windows runner
+ * can stretch past vi.waitFor's 1 s (#192)
+ */
 function recorder(hold: (url: string) => boolean = () => false) {
   const asked: string[] = []
   const released: (() => void)[] = []
+  let reached!: () => void
+  const held = new Promise<void>((r) => { reached = r })
   const inner = fakeDownloadDeps({ stepMs: 0 })
   const download: DownloadDeps['download'] = async (url, dir, file, onProgress, signal) => {
     asked.push(url)
-    if (hold(url)) await new Promise<void>((r) => released.push(r))
+    if (hold(url)) { reached(); await new Promise<void>((r) => released.push(r)) }
     return inner.download(url, dir, file, onProgress, signal)
   }
-  return { asked, release: () => released.splice(0).forEach((r) => r()), deps: { ...inner, download } as DownloadDeps }
+  return { asked, held, release: () => released.splice(0).forEach((r) => r()), deps: { ...inner, download } as DownloadDeps }
 }
 
 function setup(over: Partial<SetupDeps> = {}) {
@@ -100,7 +106,7 @@ describe('SetupController', () => {
     const c = new SetupController({ getHardware: async () => m1max, getCatalog: async () => catalog, modelsDir: root, download: rec.deps, sha256Override: 'FAKE', retryDelaysMs: [0] })
     await c.start()
     expect(c.state).toMatchObject({ phase: 'ready', fraction: 1 })
-    await vi.waitFor(() => expect(rec.asked).toContain(bigUrl))
+    await rec.held; expect(rec.asked).toContain(bigUrl)
     expect(c.installed()?.recommendedLlm).toBeUndefined()
     rec.release()
     await c.idle()
@@ -117,7 +123,7 @@ describe('SetupController', () => {
     expect(c.state).toMatchObject({ phase: 'ready', fraction: 1 })
     expect(c.installed()?.asr).toBeTruthy()
     expect(c.installed()?.llm).toBeUndefined()
-    await vi.waitFor(() => expect(rec.asked).toContain(starterUrl))
+    await rec.held; expect(rec.asked).toContain(starterUrl)
     rec.release()
     await vi.waitFor(() => expect(arrived).toHaveLength(1))
     expect(c.installed()?.llm).toMatch(/E4B/)
@@ -145,7 +151,7 @@ describe('SetupController', () => {
     c.onEmbedModel(() => arrived.push(c.installed()!.embed!))
     await c.start()
     expect(c.state.phase).toBe('ready')
-    await vi.waitFor(() => expect(rec.asked).toContain(embedUrl))
+    await rec.held; expect(rec.asked).toContain(embedUrl)
     expect(rec.asked.indexOf(embedUrl)).toBeGreaterThan(rec.asked.indexOf(starterUrl))
     expect(c.installed()?.embed).toBeUndefined()
     rec.release()
@@ -565,7 +571,7 @@ describe('optional better notes model', () => {
     const rec = recorder(u => u === embedUrl)
     const { c, states } = setup({ download: rec.deps })
     await c.start()
-    await vi.waitFor(() => expect(rec.asked).toContain(embedUrl))
+    await rec.held; expect(rec.asked).toContain(embedUrl)
     expect(c.state.notesUpgradePending).toBe(true)
     expect(notesUpgradeActive(c.state)).toBe(true)
     expect(c.installed()?.llm).toBeTruthy()
@@ -590,7 +596,7 @@ describe('optional better notes model', () => {
     const prefs = preference(root)
     const { c } = setup({ modelsDir: root, download: rec.deps, upgradePreference: prefs })
     await c.start()
-    await vi.waitFor(() => expect(rec.asked).toContain(embedUrl))
+    await rec.held; expect(rec.asked).toContain(embedUrl)
     await c.skipUpgrade()
     rec.release(); await c.idle()
     expect(rec.asked).not.toContain(bigUrl)
@@ -658,7 +664,7 @@ describe('optional better notes model', () => {
     const load = vi.spyOn(engine, 'load')
     const model = createNotesModel({ engine, modelPath: () => c.notesPath(), onLoaded: path => c.notesModelLoaded(path) })
     await c.start()
-    await vi.waitFor(() => expect(rec.asked).toContain(bigUrl))
+    await rec.held; expect(rec.asked).toContain(bigUrl)
     const first = c.installed()!.llm!
     await model.llm()
     rec.release(); await c.idle()
