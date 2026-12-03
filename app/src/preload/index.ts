@@ -261,6 +261,21 @@ const api: YogurtApi = {
     rateBullet: (id, rating) => ipcRenderer.invoke('ole:bullet:rate', id, rating),
     noteBullet: (id, text) => ipcRenderer.invoke('ole:bullet:note', id, text),
     steer: (text) => ipcRenderer.invoke('ole:steer', text),
+    // the quick-note shortcut's window (#178), and its notes reaching an open call note
+    quickNote: {
+      send: (text) => ipcRenderer.invoke('ole:quick-note:send', text),
+      close: () => ipcRenderer.invoke('ole:quick-note:close'),
+      onShown: (cb) => {
+        const on = () => cb()
+        ipcRenderer.on('ole:quick-note:shown', on)
+        return () => { ipcRenderer.removeListener('ole:quick-note:shown', on) }
+      },
+      onNote: (cb) => {
+        const on = (_e: unknown, meetingId: string, text: string) => cb(meetingId, text)
+        ipcRenderer.on('ole:quick-note:add', on)
+        return () => { ipcRenderer.removeListener('ole:quick-note:add', on) }
+      },
+    },
     ask: (question, requestId, meetingId) => ipcRenderer.invoke('ole:ask', question, requestId, meetingId),
     cancelAsk: (requestId) => ipcRenderer.invoke('ole:ask:cancel', requestId),
     answers: (id) => ipcRenderer.invoke('ole:answers', id),

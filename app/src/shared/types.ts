@@ -493,6 +493,17 @@ export type OleApi = import('../renderer/src/ole/OleSettings').OleSettingsApi & 
   noteBullet(id: string, text: string): Promise<OleLiveState>
   /** a direction for the rest of the call (#176) */
   steer(text: string): Promise<OleLiveState>
+  /**
+   * The quick-note shortcut (#178). send: from its window, "> ..." steers Ole, anything else is a note for the call.
+   * onShown: the window just opened (clear and focus). onNote: a note for this call while its page is open, so the
+   * page adds it to My notes itself rather than racing the page's own save.
+   */
+  quickNote: {
+    send(text: string): Promise<'steer' | 'note' | null>
+    close(): Promise<void>
+    onShown(cb: () => void): () => void
+    onNote(cb: (meetingId: string, text: string) => void): () => void
+  }
   /** ask a question during the call (#53); requestId lets cancelAsk stop it (#122) */
   ask(question: string, requestId?: string, meetingId?: string): Promise<OleLiveState>
   /** Stop on the Ask panel (#122): the pending answer is dropped */

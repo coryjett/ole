@@ -42,6 +42,8 @@ import { hookOleSecrets, readSecret } from './ole/yogurt/secrets'
 import { hookOleProviders, providersOf } from './ole/yogurt/providers'
 import { createOpenAIModel } from './ole/yogurt/openaiModel'
 import { hookOle, testServer } from './ole/yogurt/session'
+import { hookQuickNote } from './ole/yogurt/quickNoteWindow'
+import { appendQuickNote } from '../renderer/src/ole/oleTabs'
 import { createServerCalendar, type CalendarRead } from './ole/yogurt/serverCalendar'
 import type { OleSession } from './ole/core/session'
 import { parseRecordedCall } from './ole/core/turnRecorder'
@@ -330,6 +332,8 @@ let storeRef: Store | undefined
 let indexerRef: { schedule(): Promise<unknown> } | undefined
 
 /** Notice calls, offer to take notes, stop when the call ends (or ask, with that setting off). Starts nothing without a click. */
+/** how long the call has recorded, in ms (the widget's clock, set once detection starts); 0 before that */
+let callElapsedMs = (): number => 0
 function startDetection() {
   if (isFake()) setHelper(fakeHelper)
   const signals = createSignals({ helper: runHelper, events: readCalendar })
@@ -365,6 +369,7 @@ function startDetection() {
     stop: (id) => { stopMeeting(id) },
     foreground: () => !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused(),
   })
+  callElapsedMs = () => widget.elapsed()
   onMeetingStart(() => { prompts.hide(); watcher.cleared() })
   // Recording needs the mic and the call audio: one never asked is asked now (the Mac's own prompt, as any app does
   // when it first records); one still off says so under the note, where its button turns it on.
@@ -650,6 +655,22 @@ app.whenReady().then(() => {
   // a Mac that slept may have missed a server going down (#33)
   powerMonitor.on('resume', () => void ole.checkServers())
   onMeetingStop((m) => ole.meetingStopped(m.id))
+  // Ole's quick-note shortcut (#178), held only while a call records. A note for a call whose page is open goes to the
+  // page, which saves it with its own edits; otherwise it is added to the saved notes here
+  const quickNote = hookQuickNote({
+    os: platform,
+    meeting: () => activeMeeting()?.id ?? null,
+    steer: (text) => ole.steer(text),
+    note: (id, text) => {
+      if (win && !win.isDestroyed() && route === `/note/${id}`) { win.webContents.send('ole:quick-note:add', id, text); return }
+      const md = appendQuickNote(store.notes(id).mine, text, callElapsedMs())
+      if (md !== null) notes.setMine(id, md)
+    },
+    log: (message) => console.warn(message),
+  })
+  onMeetingStart(() => quickNote.setActive(true))
+  onMeetingStop(() => quickNote.setActive(false))
+  app.on('will-quit', () => quickNote.setActive(false))
   setCalendarSelection(() => loadSettings(settingsFile))
   setCalendarOwnEmail(email => {
     try { if (store.rememberOwnEmail(email)) win?.webContents.send('meetings:changed') }

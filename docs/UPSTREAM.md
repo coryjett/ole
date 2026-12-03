@@ -24,14 +24,15 @@ A running ledger of every change Ole makes to Yogurt-owned files: anything outsi
 | Change | Ole issue / PR | Yogurt files |
 |---|---|---|
 | CI split into a required `unit` job (install, typecheck, unit tests on macOS, Linux and Windows) and informational end-to-end jobs (`e2e-mac`, `e2e-other`, `continue-on-error`) until the end-to-end specs are brought up to date for Ole; `main` requires the three `unit` checks | #180 | `.github/workflows/ci.yml` |
-| Ole's IPC, settings fields and live-state types | many (#33, #52, #89, #101, #118/#122, #126, #128, …) | `preload/index.ts`, `shared/types.ts`, `main/settings.ts` |
-| Wiring Ole into the app: session, providers, servers, keys, per-meeting files, notes, calendar, capture protection | many | `main/index.ts` |
+| Ole's IPC, settings fields and live-state types | many (#33, #52, #89, #101, #118/#122, #126, #128, #178, …) | `preload/index.ts`, `shared/types.ts`, `main/settings.ts` |
+| Wiring Ole into the app: session, providers, servers, keys, per-meeting files, notes, calendar, capture protection; the quick-note shortcut, held only while a call records, and the widget's clock it reads (`callElapsedMs`, #178) | many | `main/index.ts` |
 | The Agenda and Yogurt's other calendar reads fall back to the meetings server's list when the Mac calendar has no access or no calendars (`readCalendar` through `ole/yogurt/serverCalendar.ts`; `calendar:day`/`calendar:coming-up` report `granted` then; `calendar:list` names the server); Settings > Calendars notes it | #149 | `main/index.ts`, `shared/types.ts`, `renderer/src/components/CalendarSettings.tsx` |
 | A title written from the notes goes through an optional `generatedTitle` hook before it is saved, so Ole puts the call's matched organization in front (`hookNotes`'s queued title job, the only place a generated title is written); `index.ts` passes the Ole session's `generatedTitle` | #154 | `main/notes/index.ts`, `main/index.ts` |
 | The notes writer takes an optional `extraNotes` hook: text given to the writer after the person's own notes and never saved into them; `index.ts` passes the Ole session's `notesInput` (pinned bullets and Ole's record of the call), which used to be appended to My notes | #168 | `main/notes/index.ts`, `main/index.ts` |
 | OpenAI transcription (chunked and streaming) behind the Transcribe seam | #85, #89 | `main/asr/index.ts` |
-| Ole tabs, quick-note bar and docked Ask on the note page; after a call no Ole tabs, and Ole's sources under the Summary (#170); the Ask column beside the tab panels on a wide note, and the width measurement it needs | #108, #122, #148, #170 | `renderer/src/screens/Note.tsx` |
+| Ole tabs, quick-note bar and docked Ask on the note page; notes from the quick-note shortcut reach an open call note through the page's own save (#178); after a call no Ole tabs, and Ole's sources under the Summary (#170); the Ask column beside the tab panels on a wide note, and the width measurement it needs | #108, #122, #148, #170, #178 | `renderer/src/screens/Note.tsx` |
 | Ask button hands over to Ole's docked Ask during a call (one line) | #122 | `renderer/src/components/Chat.tsx` |
+| Ole's quick-note shortcut window as a third small page beside the prompt and the widget (`#quicknote`) | #178 | `renderer/src/main.tsx` |
 | Ole panel on Home | #35 | `renderer/src/screens/Home.tsx` |
 | Ole settings section | #10 and later | `renderer/src/screens/Settings.tsx` |
 | Onboarding steps for the OpenAI key and MCP servers | #18 | `renderer/src/screens/Onboarding.tsx` |

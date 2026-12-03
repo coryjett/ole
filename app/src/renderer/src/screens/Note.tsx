@@ -272,6 +272,10 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
   useEffect(()=>{let active=true;const load=()=>void window.yogurt.audio.tracks(id).then(tracks=>{if(active)setHasAudio(!!tracks.length)});load();const off=window.yogurt.meetings.onChange(load);return()=>{active=false;off()}},[id])
   const openedTranscription=useRef<string | undefined>(undefined)
   useLayoutEffect(()=>{if(m&&openedTranscription.current!==id){openedTranscription.current=id;if(transcriptionBusy(m.transcriptionState))setPrimary('transcript')}},[m,id])
+  // Ole's quick-note shortcut (#178): its notes for this call arrive here while the page is open, and go through
+  // addQuickNote below (set once the page has loaded), so they share the page's own save path
+  const quickNoteFromShortcut = useRef<(text: string) => boolean>(() => false)
+  useEffect(() => window.yogurt.ole?.quickNote?.onNote?.((meetingId, text) => { if (meetingId === id) quickNoteFromShortcut.current(text) }), [id])
   if (!m || !notes) return <LoadingContent pending skeleton={<Loading layout="note" />} className="loading-note-frame" />
   const recording = m.state === 'recording'
   /** in the Trash: it can be read and restored, not recorded into */
@@ -325,6 +329,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     const next = { ...base, mine: md }; current.current = next; setNotes(next); mineSave.change(md); void mineSave.flush()
     return true
   }
+  quickNoteFromShortcut.current = addQuickNote
   const startPrepared = async () => {
     if (starting) return
     setStarting(true); setStartFailed(false)

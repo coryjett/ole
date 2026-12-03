@@ -51,7 +51,7 @@ type Deps = {
   saveExport?: (defaultName: string, content: string) => Promise<'saved' | 'cancelled' | 'failed'>
 }
 
-export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
+export function hookOle(d: Deps): Omit<OleSession, 'handlers'> & { steer(text: string): void } {
   const host: OleHost = {
     settings: fileSettings(d.file),
     secrets: fileSecrets(d.file),
@@ -95,5 +95,6 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
   ipcMain.handle('ole:subject:choose', (_e, name: unknown) => h.chooseSubject(name))
   ipcMain.handle('ole:prepared:clear', () => h.clearPrepared())
   ipcMain.handle('ole:prepare:next', () => h.prepareNext())
-  return session
+  // the quick-note shortcut's "> direction" (#178) goes where the call view's does (#176)
+  return { ...session, steer: (text: string) => { h.steer(text) } }
 }
