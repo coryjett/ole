@@ -265,6 +265,9 @@ const api: YogurtApi = {
     cancelAsk: (requestId) => ipcRenderer.invoke('ole:ask:cancel', requestId),
     chat: (text, requestId, meetingId, about) => ipcRenderer.invoke('ole:chat', text, requestId, meetingId, about),
     undoChat: (entryId, actionId, meetingId) => ipcRenderer.invoke('ole:chat:undo', entryId, actionId, meetingId),
+    // the chat shortcut (#178): main asks a call's chat to focus its box; the chat claims the press once
+    onChatFocus: (cb) => { const fn = (_e: unknown, meetingId: unknown) => { if (typeof meetingId === 'string') cb(meetingId) }; ipcRenderer.on('ole:chat:focus', fn); return () => { ipcRenderer.off('ole:chat:focus', fn) } },
+    takeChatFocus: (meetingId) => ipcRenderer.invoke('ole:chat:focus:take', meetingId),
     answers: (id) => ipcRenderer.invoke('ole:answers', id),
     call: (id) => ipcRenderer.invoke('ole:call', id),
     exportReplay: (id, o) => ipcRenderer.invoke('ole:export-replay', id, o),
