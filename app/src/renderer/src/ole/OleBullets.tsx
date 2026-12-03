@@ -1,9 +1,11 @@
 // Ole: the live context bullets, newest first, each with its source. The list has a fixed height and scrolls, and only
 // the newest few are open; older ones fold behind "Show N earlier", so a long call never pushes the notes away (#38).
 import { useState } from 'react'
-import type { OleBullet } from '../../../main/ole/core/types'
+import type { OleBullet, OleTopic } from '../../../main/ole/core/types'
 import { httpsHref, shownSource } from '../../../main/ole/core/links'
 import { spotlight as split } from '../../../main/ole/core/spotlight'
+import { groupByTopic, shownTopics } from './oleTopics'
+import { callTime } from './oleTabs'
 
 export type OlePrepared = { meetingTitle: string | null; focus: string | null }
 
@@ -35,11 +37,19 @@ function BulletControls({ b, onPin, onRate, onNote }: { b: OleBullet; onPin: (id
   </span>
 }
 
-export function OleBullets({ bullets, prepared, maxHeight = 320, now = Date.now(), onPin, onRate, onNote, header: showHeader = true, spotlight = false }: { bullets: OleBullet[]; prepared: OlePrepared | null; /** live call only: a note on a bullet (#174) */ onNote?: (b: OleBullet, text: string) => void; /** the Live tab (#172): act bullets as Right now cards, the rest folded under Earlier */ spotlight?: boolean; /** the "Prepared for" line; the Live tab says who the briefing is for instead (#138, #140) */ header?: boolean; /** 'none': no cap, the page around it scrolls (the note's Live tab, #108) */
+export function OleBullets({ bullets, prepared, maxHeight = 320, now = Date.now(), onPin, onRate, onNote, header: showHeader = true, spotlight = false, earlier: showEarlier = true, topics, openTopics }: { bullets: OleBullet[]; prepared: OlePrepared | null;
+  /** spotlight only: false shows Right now alone (the call's side panel, #184) */
+  earlier?: boolean
+  /** spotlight only: the call's main topics; with any, the earlier bullets are grouped under them instead of one Earlier list (#184) */
+  topics?: OleTopic[]
+  /** topic ids open at first (tests); every topic starts collapsed otherwise */
+  openTopics?: string[]; /** live call only: a note on a bullet (#174) */ onNote?: (b: OleBullet, text: string) => void; /** the Live tab (#172): act bullets as Right now cards, the rest folded under Earlier */ spotlight?: boolean; /** the "Prepared for" line; the Live tab says who the briefing is for instead (#138, #140) */ header?: boolean; /** 'none': no cap, the page around it scrolls (the note's Live tab, #108) */
   maxHeight?: number | 'none'; now?: number
   /** live call only: pin (#54) and rate (#55); a saved meeting shows the marks without buttons */
   onPin?: (id: string, on: boolean) => void; onRate?: (id: string, r: 'up' | 'down' | null) => void }) {
   const [all, setAll] = useState(false)
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(openTopics ?? []))
+  const toggleTopic = (id: string) => setOpened(was => { const next = new Set(was); if (next.has(id)) next.delete(id); else next.add(id); return next })
   const [noting, setNoting] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const saveNote = (b: OleBullet) => { const t = draft.trim(); if (t) onNote?.(b, t); setNoting(null); setDraft('') }
@@ -61,15 +71,31 @@ export function OleBullets({ bullets, prepared, maxHeight = 320, now = Date.now(
   if (spotlight && bullets.length) {
     // the Live tab (#172): what changes what you say next, loud; the rest one click away, quiet
     const { now: loud, earlier } = split(bullets)
+    const quietItem = (b: OleBullet) => item(b, { className: 'widget-preview-bubble text-[12px] leading-[17px]', quiet: true })
+    const grouped = showEarlier && shownTopics(topics).length > 0 ? groupByTopic(earlier, shownTopics(topics)) : null
+    /** one topic line, collapsed by default (#184): its title, time and count; pinned bullets show even when it is closed */
+    const group = (id: string, label: string, list: OleBullet[], testId: string) => {
+      const open = opened.has(id)
+      const shown = open ? list : list.filter(b => b.pinned)
+      return <div key={id} data-testid={testId} data-topic={id}>
+        <button data-testid={`${testId}-toggle`} className="text-action text-[12px]" aria-expanded={open} onClick={() => toggleTopic(id)}>{label}</button>
+        {shown.length > 0 && <ul role="list" data-testid={`${testId}-bullets`} data-open={open || undefined} className="mt-1 flex flex-col gap-1">{shown.map(quietItem)}</ul>}
+      </div>
+    }
     return <section data-testid="ole-bullets" className="ole-bullets flex flex-col gap-3" aria-label="Context">
       <div data-testid="ole-now">
         <p className="mb-1.5 text-[11px] font-semibold uppercase leading-[16px] tracking-wide" style={{ color: 'var(--accent)' }}>Right now</p>
         {loud.length ? <ul role="list" className="flex flex-col gap-2">{loud.map(b => item(b, { className: 'ole-now-card' }))}</ul>
           : <p className="text-[13px]" style={{ color: 'var(--muted)' }}>Nothing that needs you yet.</p>}
       </div>
-      {earlier.length > 0 && <div data-testid="ole-earlier">
+      {grouped && <div data-testid="ole-topic-groups" className="flex flex-col gap-1.5">
+        <p className="text-[11px] font-semibold uppercase leading-[16px] tracking-wide" style={{ color: 'var(--muted)' }}>Main topics</p>
+        {grouped.groups.map(g => group(g.topic.id, `${g.topic.title} · ${callTime(g.topic.at)} · ${g.bullets.length}`, g.bullets, 'ole-topic'))}
+        {grouped.other.length > 0 && group('other', `Other (${grouped.other.length})`, grouped.other, 'ole-topic-other')}
+      </div>}
+      {showEarlier && !grouped && earlier.length > 0 && <div data-testid="ole-earlier">
         <button data-testid="ole-earlier-toggle" className="text-action text-[12px]" aria-expanded={all} onClick={() => setAll(v => !v)}>{all ? 'Hide earlier' : `Earlier (${earlier.length})`}</button>
-        {all && <ul role="list" className="mt-1 flex flex-col gap-1">{earlier.map(b => item(b, { className: 'widget-preview-bubble text-[12px] leading-[17px]', quiet: true }))}</ul>}
+        {all && <ul role="list" className="mt-1 flex flex-col gap-1">{earlier.map(quietItem)}</ul>}
       </div>}
     </section>
   }

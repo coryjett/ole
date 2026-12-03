@@ -3,16 +3,18 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { Note } from '../../src/renderer/src/screens/Note'
 import { OleCallSources, OleQuickNote, OleTabLabel, OleTabPanels } from '../../src/renderer/src/ole/OleNoteTabs'
 import { OleAskColumn, OleAskPanel } from '../../src/renderer/src/ole/OleAsk'
+import { OleCallInsights } from '../../src/renderer/src/ole/OleCallPanel'
 import { appendQuickNote, callElapsedMs, callTime, fitTab, oleTabs, quickNoteKey, unseenCount } from '../../src/renderer/src/ole/oleTabs'
 import type { MeetingView, NoteView, OleLiveState } from '../../src/shared/types'
 
 describe("Ole's tabs, pure parts (#108)", () => {
   const none = { bullets: 0, answers: 0, lists: 0, briefing: false }
-  it('Live and Briefing during a call; after it no Ole tabs at all: Transcript, Summary and My notes (#170)', () => {
-    expect(oleTabs(true, null)).toEqual(['live', 'briefing'])
+  // changed by #184: Commitments joins Live and Briefing, and stays on a finished note Ole was part of
+  it('Live, Briefing and Commitments during a call; after it only Commitments, when Ole was part of the call (#170, #184)', () => {
+    expect(oleTabs(true, null)).toEqual(['live', 'briefing', 'commitments'])
     expect(oleTabs(false, null)).toEqual([])
     expect(oleTabs(false, none)).toEqual([])
-    expect(oleTabs(false, { bullets: 2, answers: 1, lists: 3, briefing: true })).toEqual([])
+    expect(oleTabs(false, { bullets: 2, answers: 1, lists: 3, briefing: true })).toEqual(['commitments'])
   })
   it('an Ole tab that is gone becomes its counterpart, else My notes', () => {
     expect(fitTab('live', ['context', 'briefing'])).toBe('context')
@@ -269,6 +271,58 @@ describe('Ask as a column on a wide note (#148)', () => {
     expect(byType(OleAskColumn)).toBeUndefined()
     expect(byType(OleTabPanels)?.props.askColumn).toBe(false)
     unmount(); meeting = { ...meeting, state: 'done', endedAt: 2 }; saved = { ...saved, answers: [{ id: 'a', question: 'Q?', text: 'A.', at: 1 }] }
+    await settle()
+    expect(byType(OleAskColumn)).toBeUndefined()
+    expect(byType(OleAskPanel)).toBeUndefined()
+  })
+})
+
+describe('the call side panel and the Commitments tab on the note page (#184)', () => {
+  const commitments = Array.from({ length: 6 }, (_, i) => ({ who: 'Dana', what: `Commitment ${i}` }))
+  const label = () => find(tree, el => el.type === OleTabLabel && el.props.tab === 'commitments')?.props.count as number | undefined
+  it('wide: the Ask column shows the side panel for this call above Ask', async () => {
+    view.wide = true
+    await settle()
+    const above = byType(OleAskColumn)?.props.above as El
+    expect(above.type).toBe(OleCallInsights)
+    expect(above.props.meetingId).toBe(mid)
+    expect(above.props.state).toBe(oleState)
+    expect(above.props.compact).toBeFalsy()
+  })
+  it('narrow: the bottom dock puts Right now and Main topics first, from the same live state', async () => {
+    await settle()
+    const above = byType(OleAskPanel)?.props.above as El
+    expect(above.type).toBe(OleCallInsights)
+    expect(above.props.compact).toBe(true)
+    expect(above.props.state).toBe(oleState)
+  })
+  it('a live call has a Commitments tab with the count of open ones, which follows the live state', async () => {
+    oleState = { ...oleState, commitments }
+    await settle()
+    expect(byId('note-ole-commitments-tab')).toBeDefined()
+    expect(label()).toBe(6)
+    oleChanged({ ...oleState, commitments: commitments.map((c, i) => i === 0 ? { ...c, done: true } : c) }); await render()
+    expect(label()).toBe(5)
+    await click('note-ole-commitments-tab')
+    expect(byType(OleTabPanels)?.props.tab).toBe('commitments')
+  })
+  it('a finished note shows the Commitments tab too, from what Ole kept', async () => {
+    meeting = { ...meeting, state: 'done', endedAt: 2 }
+    saved = { ...saved, call: { summary: 'x', openQuestions: [], commitments } }
+    await settle()
+    expect(byId('note-ole-commitments-tab')).toBeDefined()
+    expect(label()).toBe(6)
+    expect(byId('note-ole-live-tab')).toBeUndefined()
+  })
+  // the column and dock rules are #148's and already held before #184; this pins that the new panel adds nothing then
+  it('with no live call, nothing changes: no side panel, no dock, no column', async () => {
+    view.wide = true
+    meeting = { ...meeting, state: 'done', endedAt: 2 }
+    await settle()
+    expect(byType(OleAskColumn)).toBeUndefined()
+    expect(byType(OleAskPanel)).toBeUndefined()
+    expect(find(tree, el => el.type === OleCallInsights)).toBeUndefined()
+    unmount(); meeting = { ...meeting, state: 'recording', endedAt: null }; oleState = { ...oleState, meetingId: 'another-call' } as OleLiveState
     await settle()
     expect(byType(OleAskColumn)).toBeUndefined()
     expect(byType(OleAskPanel)).toBeUndefined()
