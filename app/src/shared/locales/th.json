@@ -694,5 +694,13 @@
   "Stop transcription": "หยุดถอดเสียง",
   "Audio is unavailable.": "ไม่มีเสียงให้ใช้งาน",
   "Add a calendar by link": "เพิ่มปฏิทินด้วยลิงก์",
-  "Calendars from the Mac's Calendar app appear above automatically.": "ปฏิทินจากแอปปฏิทินบน Mac จะแสดงด้านบนโดยอัตโนมัติ"
+  "Calendars from the Mac's Calendar app appear above automatically.": "ปฏิทินจากแอปปฏิทินบน Mac จะแสดงด้านบนโดยอัตโนมัติ",
+  "Use a passphrase of at least 8 characters.": "ใช้วลีรหัสผ่านที่มีอย่างน้อย 8 ตัวอักษร",
+  "The passphrases don't match.": "วลีรหัสผ่านไม่ตรงกัน",
+  "That passphrase doesn't open this backup.": "วลีรหัสผ่านนี้เปิดข้อมูลสำรองนี้ไม่ได้",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "ข้อมูลสำรองถูกเข้ารหัสด้วยวลีรหัสผ่าน คุณต้องใช้วลีนี้เพื่อนำเข้าข้อมูลสำรอง และ Yogurt กู้คืนให้ไม่ได้",
+  "This backup is encrypted. Enter its passphrase.": "ข้อมูลสำรองนี้ถูกเข้ารหัส ป้อนวลีรหัสผ่านของข้อมูลสำรองนี้",
+  "Passphrase": "วลีรหัสผ่าน",
+  "Passphrase again": "วลีรหัสผ่านอีกครั้ง",
+  "Export without a passphrase…": "ส่งออกโดยไม่ใช้วลีรหัสผ่าน…"
 }

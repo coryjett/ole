@@ -338,10 +338,9 @@ function Backup() {
     if (r.ok) { closeForm(); setSaid({ kind: 'exported', count: r.meetings }) }
     else if (r.error === 'failed') setSaid({ kind: 'error', text: t("Couldn't save the backup. Try again, or pick another place.") })
     else if (r.error === 'unsaved') setSaid({ kind: 'error', text: t("Save your latest note changes before exporting a backup."), meetingId: r.meetingId })
-    else if (r.error === 'recording') setSaid({ kind: 'error', text: t('You can export once the recording stops.') })
   }
   const exportSealed = () => {
-    if (pass.length < MIN_PASSPHRASE) { setSaid({ kind: 'error', text: t('Use a passphrase of at least {count} characters.', { count: MIN_PASSPHRASE }) }); return }
+    if (pass.length < MIN_PASSPHRASE) { setSaid({ kind: 'error', text: t('Use a passphrase of at least 8 characters.') }); return }
     if (pass !== again) { setSaid({ kind: 'error', text: t("The passphrases don't match.") }); return }
     void exportAll({ passphrase: pass })
   }

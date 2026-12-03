@@ -764,5 +764,13 @@
   "Stop transcription": "Остановить расшифровку",
   "Audio is unavailable.": "Аудио недоступно.",
   "Add a calendar by link": "Добавить календарь по ссылке",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Календари из приложения «Календарь» на Mac автоматически отображаются выше."
+  "Calendars from the Mac's Calendar app appear above automatically.": "Календари из приложения «Календарь» на Mac автоматически отображаются выше.",
+  "Use a passphrase of at least 8 characters.": "Используйте парольную фразу длиной не менее 8 символов.",
+  "The passphrases don't match.": "Парольные фразы не совпадают.",
+  "That passphrase doesn't open this backup.": "Эта парольная фраза не открывает эту резервную копию.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "Резервная копия зашифрована парольной фразой. Она понадобится для импорта копии; Yogurt не может её восстановить.",
+  "This backup is encrypted. Enter its passphrase.": "Эта резервная копия зашифрована. Введите её парольную фразу.",
+  "Passphrase": "Парольная фраза",
+  "Passphrase again": "Парольная фраза ещё раз",
+  "Export without a passphrase…": "Экспортировать без парольной фразы…"
 }

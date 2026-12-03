@@ -746,5 +746,13 @@
   "Stop transcription": "עצירת תמלול",
   "Audio is unavailable.": "האודיו אינו זמין.",
   "Add a calendar by link": "הוספת יומן באמצעות קישור",
-  "Calendars from the Mac's Calendar app appear above automatically.": "יומנים מיישום לוח השנה ב-Mac מופיעים למעלה באופן אוטומטי."
+  "Calendars from the Mac's Calendar app appear above automatically.": "יומנים מיישום לוח השנה ב-Mac מופיעים למעלה באופן אוטומטי.",
+  "Use a passphrase of at least 8 characters.": "יש להשתמש בביטוי סיסמה של 8 תווים לפחות.",
+  "The passphrases don't match.": "ביטויי הסיסמה אינם תואמים.",
+  "That passphrase doesn't open this backup.": "ביטוי הסיסמה הזה לא פותח את הגיבוי הזה.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "הגיבוי מוצפן בביטוי סיסמה. הוא נדרש כדי לייבא את הגיבוי; Yogurt לא יכול לשחזר אותו.",
+  "This backup is encrypted. Enter its passphrase.": "הגיבוי הזה מוצפן. יש להזין את ביטוי הסיסמה שלו.",
+  "Passphrase": "ביטוי סיסמה",
+  "Passphrase again": "ביטוי סיסמה שוב",
+  "Export without a passphrase…": "ייצוא בלי ביטוי סיסמה…"
 }

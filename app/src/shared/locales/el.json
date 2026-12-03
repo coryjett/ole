@@ -739,5 +739,13 @@
   "Stop transcription": "Διακοπή απομαγνητοφώνησης",
   "Audio is unavailable.": "Ο ήχος δεν είναι διαθέσιμος.",
   "Add a calendar by link": "Προσθήκη ημερολογίου μέσω συνδέσμου",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Τα ημερολόγια από την εφαρμογή Ημερολόγιο του Mac εμφανίζονται αυτόματα παραπάνω."
+  "Calendars from the Mac's Calendar app appear above automatically.": "Τα ημερολόγια από την εφαρμογή Ημερολόγιο του Mac εμφανίζονται αυτόματα παραπάνω.",
+  "Use a passphrase of at least 8 characters.": "Χρησιμοποίησε μια φράση πρόσβασης τουλάχιστον 8 χαρακτήρων.",
+  "The passphrases don't match.": "Οι φράσεις πρόσβασης δεν ταιριάζουν.",
+  "That passphrase doesn't open this backup.": "Αυτή η φράση πρόσβασης δεν ανοίγει αυτό το αντίγραφο ασφαλείας.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "Το αντίγραφο ασφαλείας είναι κρυπτογραφημένο με φράση πρόσβασης. Τη χρειάζεσαι για να εισαγάγεις το αντίγραφο· το Yogurt δεν μπορεί να την ανακτήσει.",
+  "This backup is encrypted. Enter its passphrase.": "Αυτό το αντίγραφο ασφαλείας είναι κρυπτογραφημένο. Πληκτρολόγησε τη φράση πρόσβασής του.",
+  "Passphrase": "Φράση πρόσβασης",
+  "Passphrase again": "Φράση πρόσβασης ξανά",
+  "Export without a passphrase…": "Εξαγωγή χωρίς φράση πρόσβασης…"
 }

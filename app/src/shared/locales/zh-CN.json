@@ -694,5 +694,13 @@
   "Stop transcription": "停止转写",
   "Audio is unavailable.": "音频不可用。",
   "Add a calendar by link": "通过链接添加日历",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Mac 日历 App 中的日历会自动显示在上方。"
+  "Calendars from the Mac's Calendar app appear above automatically.": "Mac 日历 App 中的日历会自动显示在上方。",
+  "Use a passphrase of at least 8 characters.": "请使用至少 8 个字符的密码短语。",
+  "The passphrases don't match.": "两次输入的密码短语不一致。",
+  "That passphrase doesn't open this backup.": "该密码短语无法打开此备份。",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "备份已用密码短语加密。导入备份时需要它；Yogurt 无法帮你找回。",
+  "This backup is encrypted. Enter its passphrase.": "此备份已加密。请输入它的密码短语。",
+  "Passphrase": "密码短语",
+  "Passphrase again": "再次输入密码短语",
+  "Export without a passphrase…": "不使用密码短语导出…"
 }

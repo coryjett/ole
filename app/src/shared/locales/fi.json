@@ -742,5 +742,13 @@
   "Stop transcription": "Pysäytä litterointi",
   "Audio is unavailable.": "Ääni ei ole saatavilla.",
   "Add a calendar by link": "Lisää kalenteri linkillä",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Macin Kalenteri-apin kalenterit näkyvät automaattisesti yllä."
+  "Calendars from the Mac's Calendar app appear above automatically.": "Macin Kalenteri-apin kalenterit näkyvät automaattisesti yllä.",
+  "Use a passphrase of at least 8 characters.": "Käytä vähintään 8 merkin salalausetta.",
+  "The passphrases don't match.": "Salalauseet eivät täsmää.",
+  "That passphrase doesn't open this backup.": "Tuo salalause ei avaa tätä varmuuskopiota.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "Varmuuskopio on salattu salalauseella. Tarvitset sen varmuuskopion tuomiseen; Yogurt ei voi palauttaa sitä.",
+  "This backup is encrypted. Enter its passphrase.": "Tämä varmuuskopio on salattu. Anna sen salalause.",
+  "Passphrase": "Salalause",
+  "Passphrase again": "Salalause uudelleen",
+  "Export without a passphrase…": "Vie ilman salalausetta…"
 }

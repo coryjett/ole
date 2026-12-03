@@ -753,5 +753,13 @@
   "Stop transcription": "Oprește transcrierea",
   "Audio is unavailable.": "Fișierul audio nu este disponibil.",
   "Add a calendar by link": "Adaugă un calendar prin link",
-  "Calendars from the Mac's Calendar app appear above automatically.": "Calendarele din aplicația Calendar de pe Mac apar automat mai sus."
+  "Calendars from the Mac's Calendar app appear above automatically.": "Calendarele din aplicația Calendar de pe Mac apar automat mai sus.",
+  "Use a passphrase of at least 8 characters.": "Folosește o frază de acces de cel puțin 8 caractere.",
+  "The passphrases don't match.": "Frazele de acces nu se potrivesc.",
+  "That passphrase doesn't open this backup.": "Fraza de acces nu deschide această copie de rezervă.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "Copia de rezervă este criptată cu o frază de acces. Ai nevoie de ea ca să imporți copia; Yogurt nu o poate recupera.",
+  "This backup is encrypted. Enter its passphrase.": "Această copie de rezervă este criptată. Introdu fraza ei de acces.",
+  "Passphrase": "Frază de acces",
+  "Passphrase again": "Fraza de acces din nou",
+  "Export without a passphrase…": "Exportă fără frază de acces…"
 }

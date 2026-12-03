@@ -724,5 +724,13 @@
   "Stop transcription": "Átírás leállítása",
   "Audio is unavailable.": "A hang nem érhető el.",
   "Add a calendar by link": "Naptár hozzáadása hivatkozással",
-  "Calendars from the Mac's Calendar app appear above automatically.": "A Mac Naptár appjában lévő naptárak automatikusan megjelennek fent."
+  "Calendars from the Mac's Calendar app appear above automatically.": "A Mac Naptár appjában lévő naptárak automatikusan megjelennek fent.",
+  "Use a passphrase of at least 8 characters.": "Legalább 8 karakteres jelmondatot használj.",
+  "The passphrases don't match.": "A jelmondatok nem egyeznek.",
+  "That passphrase doesn't open this backup.": "Ez a jelmondat nem nyitja meg ezt a biztonsági mentést.",
+  "The backup is encrypted with a passphrase. You need it to import the backup; Yogurt can't recover it.": "A biztonsági mentés jelmondattal titkosított. Szükséged lesz rá a mentés importálásához; a Yogurt nem tudja visszaállítani.",
+  "This backup is encrypted. Enter its passphrase.": "Ez a biztonsági mentés titkosított. Add meg a jelmondatát.",
+  "Passphrase": "Jelmondat",
+  "Passphrase again": "Jelmondat újra",
+  "Export without a passphrase…": "Exportálás jelmondat nélkül…"
 }
