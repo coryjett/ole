@@ -98,7 +98,7 @@ test('@everywhere a backup with deleted audio restores text without recreating r
   try {
     id = await fake<string>(a.app, 'bigMeeting', 4)
     expect(await a.page.evaluate(id => window.yogurt.audio.delete(id), id)).toBe('deleted')
-    await a.page.getByTestId('settings-open').click(); await a.page.getByTestId('backup-export').click()
+    await a.page.getByTestId('settings-open').click(); await a.page.getByTestId('backup-export').click(); await a.page.getByTestId('backup-export-unencrypted').click()
     await expect(a.page.getByTestId('backup-said')).toContainText('Exported 1 meeting')
   } finally { await a.app.close() }
   const b = await launch({ YOGURT_BACKUP_PATH: file })
