@@ -8,7 +8,8 @@ export const NOTE_MAX = 200
 
 /** one line of text from the person, cleaned and capped; '' when there is none */
 export function steerLine(v: unknown, max = DIRECTION_MAX): string {
-  return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max).trim() : ''
+  // quotes and backticks out (#182): the text goes into a prompt, and these would break the prompt's own quoting
+  return typeof v === 'string' ? v.replace(/["`]/g, '').replace(/\s+/g, ' ').trim().slice(0, max).trim() : ''
 }
 
 /** the directions given so far, as a prompt part; '' when none */
