@@ -1,0 +1,224 @@
+// Ole on Yogurt (#201): Yogurt's database encrypted at rest. A random 256-bit key, sealed by the system keystore
+// (Keychain, Windows DPAPI, libsecret) in data-key.json next to the database, opens yogurt.db as SQLCipher 4. An older
+// plain database is encrypted on the first launch with a keystore, checked, and only then swapped in. No Electron here:
+// the keystore and the questions come in from index.ts (dataKeystore.ts), so tests run this on a stand-in.
+import { randomBytes } from 'node:crypto'
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { openStore, type Store } from '../../store'
+import { DB_KEY_BYTES, encryptedCopy, fileKind, LockedDatabaseError, openDb, type Db } from '../../sqlite'
+
+/** The system keystore: seal and open a short string. available() false: nothing can be sealed (Linux without a secret service) */
+export type Keystore = { available(): boolean; seal(plain: string): string; open(sealed: string): string }
+
+/** data-key.json: the sealed key, or the person's choice to run unencrypted while there is no keystore */
+type KeyFile = { sealedKey?: string; plainChosenAt?: number }
+
+export const KEY_FILE = 'data-key.json'
+/** the plain database while its encrypted copy is checked; deleted once it opens */
+export const backupOf = (file: string) => `${file}.unencrypted-backup`
+const sidecars = (file: string) => [`${file}-wal`, `${file}-shm`, `${file}-journal`]
+
+export type DataStore =
+  | { ok: true; store: Store; encrypted: boolean; migrated?: boolean; migrationFailed?: boolean }
+  /** declined: the person chose not to run unencrypted */
+  | { ok: false; reason: 'declined' }
+  /** locked: an encrypted database Ole can't open: no key file, the keystore refused it, or the key doesn't fit */
+  | { ok: false; reason: 'locked'; why: 'no-key' | 'keystore' | 'wrong-key' }
+
+let encryptedNow = false
+/** Whether this run's database is encrypted. Data that may only be kept encrypted (#198's account prefetch and knowledge cache) reads this, or the store's own `encrypted`. */
+export const dataEncrypted = (): boolean => encryptedNow
+
+function readKeyFile(path: string): KeyFile {
+  if (!existsSync(path)) return {}
+  try {
+    const o: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    if (!o || typeof o !== 'object') return {}
+    const { sealedKey, plainChosenAt } = o as KeyFile
+    return { ...(typeof sealedKey === 'string' ? { sealedKey } : {}), ...(typeof plainChosenAt === 'number' ? { plainChosenAt } : {}) }
+  } catch { return {} }
+}
+
+function writeKeyFile(path: string, k: KeyFile) {
+  const tmp = `${path}.tmp`
+  writeFileSync(tmp, JSON.stringify(k), { mode: 0o600 })
+  renameSync(tmp, path)
+}
+
+/** the key in the file, opened by the keystore: missing (none saved) or unreadable (the keystore can't or won't open it) */
+function savedKey(k: KeyFile, keystore: Keystore): Buffer | 'missing' | 'unreadable' {
+  if (!k.sealedKey) return 'missing'
+  if (!keystore.available()) return 'unreadable'
+  try {
+    const key = Buffer.from(keystore.open(k.sealedKey), 'hex')
+    return key.length === DB_KEY_BYTES ? key : 'unreadable'
+  } catch { return 'unreadable' }
+}
+
+type Row = Record<string, unknown>
+const q = (name: string) => `"${name.replace(/"/g, '""')}"`
+
+/** every table's row count, search tables and their shadow tables too */
+function counts(db: Db): Map<string, number> {
+  const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as Row[]).map((r) => String(r.name))
+  return new Map(names.map((n) => [n, Number((db.prepare(`SELECT count(*) AS n FROM ${q(n)}`).get() as Row).n)]))
+}
+
+/** a word from the first searchable line or note, to search for on both sides */
+function sampleWord(db: Db, table: string, sql: string): string | null {
+  const has = db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(table)
+  if (!has) return null
+  const r = db.prepare(sql).get() as Row | undefined
+  return String(r?.text ?? '').match(/[\p{L}\p{N}]{3,}/u)?.[0] ?? null
+}
+
+function searchRows(db: Db, table: string, word: string): string {
+  return (db.prepare(`SELECT rowid FROM ${q(table)} WHERE ${q(table)} MATCH ? ORDER BY rowid`).all(`"${word}"`) as Row[]).map((r) => String(r.rowid)).join(',')
+}
+
+/** throws (with no data in the message) unless the copy has every row of the original, is sound, and searches the same */
+export function verifyCopy(plain: Db, encrypted: Db) {
+  const a = counts(plain), b = counts(encrypted)
+  if (a.size !== b.size) throw new Error('verify: the tables differ')
+  for (const [name, n] of a) if (b.get(name) !== n) throw new Error('verify: a table has a different number of rows')
+  const check = (encrypted.prepare('PRAGMA integrity_check').all() as Row[]).map((r) => String(Object.values(r)[0]))
+  if (check.join() !== 'ok') throw new Error('verify: the integrity check failed')
+  for (const [table, sql] of [
+    ['segments_fts', 'SELECT text FROM segments WHERE hidden = 0 AND length(text) > 2 ORDER BY id LIMIT 1'],
+    ['notes_fts', "SELECT coalesce(nullif(mine, ''), enhanced) AS text FROM notes WHERE length(coalesce(nullif(mine, ''), enhanced)) > 2 ORDER BY id LIMIT 1"],
+  ] as const) {
+    const word = sampleWord(plain, table, sql)
+    if (word && searchRows(plain, table, word) !== searchRows(encrypted, table, word)) throw new Error('verify: search finds different rows')
+  }
+}
+
+const moveIfThere = (from: string, to: string) => { if (existsSync(from)) renameSync(from, to) }
+const removeAll = (file: string) => { for (const f of [file, ...sidecars(file)]) rmSync(f, { force: true }) }
+
+/**
+ * Encrypts a plain database in place: an encrypted copy beside it, checked against the original, then swapped in with
+ * the original kept as a backup until the swapped-in file opens with the key and still has every row; then the backup
+ * goes. Any failure leaves the original where it was and throws.
+ */
+export function encryptDatabase(file: string, key: Uint8Array) {
+  const tmp = `${file}.encrypting`, backup = backupOf(file)
+  // everything in the WAL into the file first, so the copy and the backup are the whole database
+  const plain = openDb(file)
+  try { plain.exec('PRAGMA wal_checkpoint(TRUNCATE)') } finally { plain.close() }
+  let before: Map<string, number>
+  try {
+    encryptedCopy(file, tmp, key)
+    const src = openDb(file), copy = openDb(tmp, { key })
+    try { verifyCopy(src, copy); before = counts(src) } finally { src.close(); copy.close() }
+  } catch (e) { removeAll(tmp); throw e }
+  removeAll(backup)
+  renameSync(file, backup)
+  for (const [from, to] of sidecars(file).map((f, i) => [f, sidecars(backup)[i]] as const)) moveIfThere(from, to)
+  try {
+    renameSync(tmp, file)
+    const after = openDb(file, { key })
+    try {
+      const now = counts(after)
+      for (const [name, n] of before) if (now.get(name) !== n) throw new Error('verify: a table changed in the swap')
+    } finally { after.close() }
+  } catch (e) {
+    removeAll(file)
+    renameSync(backup, file)
+    for (const [from, to] of sidecars(backup).map((f, i) => [f, sidecars(file)[i]] as const)) moveIfThere(from, to)
+    removeAll(tmp)
+    throw e
+  }
+  removeAll(backup)
+}
+
+/**
+ * A crash mid-swap: no database but its plain backup (put it back), or an encrypted database that opens and a backup
+ * left behind (the swap finished: drop it). Anything else keeps the backup.
+ */
+function finishInterruptedSwap(file: string, key: Buffer | null) {
+  const backup = backupOf(file)
+  if (!existsSync(backup)) return
+  const kind = fileKind(file)
+  if (kind === 'missing') {
+    removeAll(file)
+    renameSync(backup, file)
+    for (const [from, to] of sidecars(backup).map((f, i) => [f, sidecars(file)[i]] as const)) moveIfThere(from, to)
+    return
+  }
+  if (kind === 'encrypted' && key) {
+    try { openDb(file, { key }).close(); removeAll(backup) } catch { /* keep the backup: the encrypted file doesn't open */ }
+  }
+}
+
+export type OpenOptions = {
+  /** yogurt.db */
+  file: string
+  keystore: Keystore
+  /** test mode (YOGURT_FAKE): plain, never asks, never touches the key file; an encrypted database still refuses to open */
+  fake?: boolean
+  /** no keystore and no choice saved yet: may Ole run unencrypted? Asked once; the answer is saved */
+  askPlain: () => boolean
+  /** something to tell the person (an encryption that failed and was undone) */
+  warn: (what: 'migration-failed') => void
+  /** where a failure's details go: never the key, never data */
+  log?: (message: string, error?: unknown) => void
+}
+
+/**
+ * Opens Yogurt's store encrypted whenever the computer has a keystore. Never makes a new empty database where an
+ * encrypted one can't be opened: that returns locked, and index.ts says why and quits.
+ */
+export function openDataStore(o: OpenOptions): DataStore {
+  const keyPath = join(dirname(o.file), KEY_FILE)
+  const opened = (store: Store, extra: { migrated?: boolean; migrationFailed?: boolean } = {}): DataStore => {
+    encryptedNow = store.encrypted
+    return { ok: true, store, encrypted: store.encrypted, ...extra }
+  }
+  const locked = (why: 'no-key' | 'keystore' | 'wrong-key'): DataStore => ({ ok: false, reason: 'locked', why })
+  const tryOpen = (key?: Buffer): DataStore => {
+    try { return opened(openStore(o.file, key ? { key } : {})) } catch (e) {
+      if (e instanceof LockedDatabaseError) return locked(e.reason === 'wrong-key' ? 'wrong-key' : 'no-key')
+      throw e
+    }
+  }
+
+  const k = readKeyFile(keyPath)
+  const saved = o.fake ? 'missing' : savedKey(k, o.keystore)
+  if (!o.fake) finishInterruptedSwap(o.file, Buffer.isBuffer(saved) ? saved : null)
+  const kind = fileKind(o.file)
+
+  if (kind === 'encrypted') {
+    if (Buffer.isBuffer(saved)) return tryOpen(saved)
+    // never a new database over it, never the plain path
+    return locked(saved === 'unreadable' ? 'keystore' : 'no-key')
+  }
+  if (o.fake) return tryOpen()
+
+  if (o.keystore.available()) {
+    let key = Buffer.isBuffer(saved) ? saved : null
+    if (!key) {
+      // nothing is encrypted with an unreadable key here (the database is plain or new), so a fresh one replaces it
+      key = randomBytes(DB_KEY_BYTES)
+      writeKeyFile(keyPath, { sealedKey: o.keystore.seal(key.toString('hex')) })
+    }
+    if (kind === 'missing') return tryOpen(key)
+    try {
+      encryptDatabase(o.file, key)
+    } catch (e) {
+      o.log?.('encrypting the database failed; it is unchanged and stays unencrypted for now', e)
+      o.warn('migration-failed')
+      const r = tryOpen()
+      return r.ok ? { ...r, migrationFailed: true } : r
+    }
+    const r = tryOpen(key)
+    return r.ok ? { ...r, migrated: true } : r
+  }
+
+  // no keystore: ask once, then keep the answer
+  if (k.plainChosenAt == null) {
+    if (!o.askPlain()) return { ok: false, reason: 'declined' }
+    writeKeyFile(keyPath, { ...k, plainChosenAt: Date.now() })
+  }
+  return tryOpen()
+}

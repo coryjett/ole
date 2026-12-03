@@ -1,0 +1,273 @@
+// Ole's data at rest (#201): the database is SQLCipher, keyed from the keystore; an old plain one is encrypted on first
+// launch; a database that can't be opened is never replaced by a new empty one.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { openStore, type Store } from '../../src/main/store'
+import { fileKind, openDb, plainSnapshot, LockedDatabaseError } from '../../src/main/sqlite'
+import { backupOf, dataEncrypted, encryptDatabase, KEY_FILE, openDataStore, verifyCopy, type Keystore, type OpenOptions } from '../../src/main/ole/yogurt/dataProtection'
+
+const LINE = 'Quarterly zanzibar forecast is confidential'
+const NOTE = 'Remember the xylophone budget review'
+
+let dir: string, file: string
+const stores: Store[] = []
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ole-data-')); file = join(dir, 'yogurt.db') })
+afterEach(() => {
+  stores.splice(0).forEach((s) => { try { s.close() } catch { /* closed */ } })
+  rmSync(dir, { recursive: true, force: true })
+})
+
+/** a keystore stand-in: sealing that only it opens */
+const keystore = (available = true): Keystore & { sealed: number } => {
+  const k = {
+    sealed: 0,
+    available: () => available,
+    seal: (plain: string) => { k.sealed++; return 'k:' + Buffer.from(`ks:${plain}`).toString('base64') },
+    open: (sealed: string) => {
+      const s = Buffer.from(sealed.slice(2), 'base64').toString()
+      if (!s.startsWith('ks:')) throw new Error('not ours')
+      return s.slice(3)
+    },
+  }
+  return k
+}
+
+function open(o: Partial<OpenOptions> = {}) {
+  const warned: string[] = [], logged: string[] = []
+  let asked = 0
+  const r = openDataStore({
+    file, keystore: keystore(), askPlain: () => { asked++; return true }, warn: (w) => warned.push(w),
+    log: (m, e) => logged.push(`${m} ${e instanceof Error ? `${e.message} ${e.stack}` : String(e ?? '')}`), ...o,
+  })
+  if (r.ok) stores.push(r.store)
+  return { r, warned, logged, asked: () => asked }
+}
+
+function fill(s: Store) {
+  const m = s.createMeeting({ title: 'Planning', startedAt: 1000, endedAt: 2000, eventId: null, app: null, attendees: [{ name: 'Ada Lovelace', email: 'ada@example.com' }], state: 'done' })
+  s.addSegments([{ meetingId: m.id, track: 'them', startMs: 0, endMs: 900, text: LINE, speaker: null }])
+  s.setNotes(m.id, { mine: NOTE })
+  return m.id
+}
+
+/** the database file and its WAL, as bytes on disk */
+const onDisk = () => Buffer.concat([file, `${file}-wal`].filter(existsSync).map((f) => readFileSync(f)))
+const keyHex = () => Buffer.from(JSON.parse(readFileSync(join(dir, KEY_FILE), 'utf8')).sealedKey.slice(2), 'base64').toString().slice(3)
+
+describe('a new database with a keystore', () => {
+  it('is encrypted: no transcript line, note or name on disk, and search still finds them', () => {
+    const { r } = open()
+    expect(r.ok && r.encrypted).toBe(true)
+    if (!r.ok) return
+    const id = fill(r.store)
+    // the WAL is written while the store is open: it is encrypted too
+    const bytes = onDisk()
+    for (const plain of [LINE, 'zanzibar', NOTE, 'xylophone', 'Ada Lovelace', 'ada@example.com']) expect(bytes.includes(plain)).toBe(false)
+    expect(fileKind(file)).toBe('encrypted')
+    expect(r.store.search('zanzibar', 10).map((h) => h.meetingId)).toEqual([id])
+    expect(r.store.search('xylophone', 10).map((h) => h.meetingId)).toEqual([id])
+    expect(r.store.segmentHits(id, 'zanzibar forecast')).toHaveLength(1)
+    expect(dataEncrypted()).toBe(true)
+    r.store.close()
+    expect(onDisk().includes('zanzibar')).toBe(false)
+  })
+
+  it('reopens with the sealed key, and the key file holds only the sealed key', () => {
+    const first = open()
+    if (!first.r.ok) throw new Error('not opened')
+    fill(first.r.store)
+    first.r.store.close()
+    const saved = JSON.parse(readFileSync(join(dir, KEY_FILE), 'utf8'))
+    expect(Object.keys(saved)).toEqual(['sealedKey'])
+    expect(saved.sealedKey).not.toContain(keyHex())
+    const again = open()
+    expect(again.r.ok && again.r.store.search('zanzibar', 10)).toHaveLength(1)
+  })
+})
+
+describe('an existing plain database', () => {
+  function plainWithData() {
+    const s = openStore(file)
+    const id = fill(s)
+    s.close()
+    return id
+  }
+
+  it('is encrypted on first launch: every row kept, search works, the backup is gone', () => {
+    const id = plainWithData()
+    expect(readFileSync(file).includes('zanzibar')).toBe(true)
+    const { r, warned, logged } = open()
+    expect(r.ok && r.encrypted && r.migrated).toBe(true)
+    if (!r.ok) return
+    expect(warned).toEqual([])
+    expect(r.store.segments(id).map((s) => s.text)).toEqual([LINE])
+    expect(r.store.notes(id).mine).toBe(NOTE)
+    expect(r.store.meeting(id)?.attendees).toEqual([{ name: 'Ada Lovelace', email: 'ada@example.com' }])
+    expect(r.store.search('zanzibar', 10).map((h) => h.meetingId)).toEqual([id])
+    expect(existsSync(backupOf(file))).toBe(false)
+    expect(existsSync(`${file}.encrypting`)).toBe(false)
+    expect(onDisk().includes('zanzibar')).toBe(false)
+    expect(onDisk().includes('xylophone')).toBe(false)
+    expect(logged).toEqual([])
+  })
+
+  it('a failed encryption leaves the original as it was, says so, and opens it unencrypted', () => {
+    const id = plainWithData()
+    const before = readFileSync(file)
+    // the encrypted copy can't be written: a folder with something in it stands where it goes
+    mkdirSync(`${file}.encrypting`)
+    writeFileSync(join(`${file}.encrypting`, 'x'), 'x')
+    expect(() => encryptDatabase(file, Buffer.alloc(32, 3))).toThrow()
+    expect(readFileSync(file).equals(before)).toBe(true)
+    const { r, warned, logged } = open()
+    expect(warned).toEqual(['migration-failed'])
+    expect(r.ok && r.migrationFailed).toBe(true)
+    expect(r.ok && r.encrypted).toBe(false)
+    if (!r.ok) return
+    expect(r.store.segments(id).map((s) => s.text)).toEqual([LINE])
+    r.store.close()
+    expect(fileKind(file)).toBe('plain')
+    expect(existsSync(backupOf(file))).toBe(false)
+    expect(dataEncrypted()).toBe(false)
+    // the log says what failed, never the key
+    expect(logged.join('\n')).not.toContain(keyHex())
+    // and the next launch tries again, with the same key
+    rmSync(`${file}.encrypting`, { recursive: true })
+    const again = open()
+    expect(again.r.ok && again.r.migrated).toBe(true)
+  })
+
+  it('the check refuses a copy that lost rows', () => {
+    plainWithData()
+    const a = openDb(file)
+    const copyFile = join(dir, 'copy.db')
+    plainSnapshot(a, copyFile)
+    const b = openDb(copyFile)
+    b.exec('DELETE FROM notes')
+    expect(() => verifyCopy(a, b)).toThrow(/different number of rows/)
+    a.close(); b.close()
+  })
+
+  it('a crash between the swap steps puts the plain database back', () => {
+    plainWithData()
+    // as if the original had been moved aside and the encrypted copy never moved in
+    writeFileSync(backupOf(file), readFileSync(file))
+    rmSync(file)
+    const { r } = open({ keystore: keystore(false) })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.store.search('zanzibar', 10)).toHaveLength(1)
+    expect(existsSync(backupOf(file))).toBe(false)
+  })
+
+  it('encryptDatabase leaves nothing readable behind', () => {
+    plainWithData()
+    const key = Buffer.alloc(32, 7)
+    encryptDatabase(file, key)
+    expect(fileKind(file)).toBe('encrypted')
+    expect(readFileSync(file).includes('zanzibar')).toBe(false)
+    expect(() => openDb(file)).toThrow(LockedDatabaseError)
+    const db = openDb(file, { key })
+    expect(db.prepare('SELECT text FROM segments').all()).toEqual([{ text: LINE }])
+    db.close()
+  })
+})
+
+describe('a database Ole can\'t open', () => {
+  function encrypted() {
+    const first = open()
+    if (!first.r.ok) throw new Error('not opened')
+    fill(first.r.store)
+    first.r.store.close()
+    return readFileSync(file)
+  }
+
+  it('with the wrong key: refuses, and the file is untouched', () => {
+    const before = encrypted()
+    const other = keystore()
+    writeFileSync(join(dir, KEY_FILE), JSON.stringify({ sealedKey: other.seal(Buffer.alloc(32, 1).toString('hex')) }))
+    const { r } = open()
+    expect(r).toEqual({ ok: false, reason: 'locked', why: 'wrong-key' })
+    expect(readFileSync(file).equals(before)).toBe(true)
+  })
+
+  it('with the key file gone: refuses, never a new empty database', () => {
+    const before = encrypted()
+    rmSync(join(dir, KEY_FILE))
+    const { r, asked } = open()
+    expect(r).toEqual({ ok: false, reason: 'locked', why: 'no-key' })
+    expect(asked()).toBe(0)
+    expect(readFileSync(file).equals(before)).toBe(true)
+    // no new key was made over the missing one
+    expect(existsSync(join(dir, KEY_FILE))).toBe(false)
+  })
+
+  it('with the keystore unavailable: refuses, and doesn\'t offer to run unencrypted', () => {
+    const before = encrypted()
+    const { r, asked } = open({ keystore: keystore(false) })
+    expect(r).toEqual({ ok: false, reason: 'locked', why: 'keystore' })
+    expect(asked()).toBe(0)
+    expect(readFileSync(file).equals(before)).toBe(true)
+  })
+
+  it('opening it with no key at all throws, it never reads as empty', () => {
+    encrypted()
+    expect(() => openStore(file)).toThrow(LockedDatabaseError)
+    expect(() => openStore(file, { key: Buffer.alloc(32, 9) })).toThrow(LockedDatabaseError)
+  })
+})
+
+describe('no keystore', () => {
+  it('asks before running unencrypted; no: Ole doesn\'t start and nothing is written', () => {
+    const { r, asked } = open({ keystore: keystore(false), askPlain: () => false })
+    expect(r).toEqual({ ok: false, reason: 'declined' })
+    expect(asked()).toBe(0)
+    expect(existsSync(file)).toBe(false)
+    expect(existsSync(join(dir, KEY_FILE))).toBe(false)
+  })
+
+  it('yes: runs unencrypted, says so to #198 (encrypted false), and remembers the answer', () => {
+    let asked = 0
+    const ask = () => { asked++; return true }
+    const first = open({ keystore: keystore(false), askPlain: ask })
+    expect(first.r.ok && first.r.encrypted).toBe(false)
+    expect(first.r.ok && first.r.store.encrypted).toBe(false)
+    expect(dataEncrypted()).toBe(false)
+    if (first.r.ok) first.r.store.close()
+    const second = open({ keystore: keystore(false), askPlain: ask })
+    expect(second.r.ok).toBe(true)
+    expect(asked).toBe(1)
+  })
+
+  it('once a keystore is there, the plain database is encrypted', () => {
+    const first = open({ keystore: keystore(false) })
+    if (!first.r.ok) throw new Error('not opened')
+    fill(first.r.store)
+    first.r.store.close()
+    const second = open()
+    expect(second.r.ok && second.r.migrated && second.r.encrypted).toBe(true)
+  })
+})
+
+describe('test mode and backups', () => {
+  it('fake mode stays plain and writes no key', () => {
+    const { r } = open({ fake: true })
+    expect(r.ok && r.encrypted).toBe(false)
+    expect(existsSync(join(dir, KEY_FILE))).toBe(false)
+  })
+
+  it('a backup\'s snapshot of an encrypted database is plain, so it opens on another computer', () => {
+    const { r } = open()
+    if (!r.ok) throw new Error('not opened')
+    fill(r.store)
+    const snap = join(dir, 'snapshot.db')
+    plainSnapshot(r.store.db, snap)
+    expect(fileKind(snap)).toBe('plain')
+    const other = new DatabaseSync(snap)
+    expect(other.prepare('SELECT text FROM segments').all()).toEqual([{ text: LINE }])
+    other.close()
+  })
+})
