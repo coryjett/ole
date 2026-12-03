@@ -96,6 +96,16 @@ function searchRows(db: Db, table: string, word: string): string {
   return (db.prepare(`SELECT rowid FROM ${q(table)} WHERE ${q(table)} MATCH ? ORDER BY rowid`).all(`"${word}"`) as Row[]).map((r) => String(r.rowid)).join(',')
 }
 
+const sound = (db: Db) => (db.prepare('PRAGMA integrity_check').all() as Row[]).map((r) => String(Object.values(r)[0])).join() === 'ok'
+
+/** throws unless the encrypted database is sound and has exactly these row counts */
+function matches(encrypted: Db, expected: Map<string, number>) {
+  if (!sound(encrypted)) throw new Error('verify: the integrity check failed')
+  const now = counts(encrypted)
+  if (now.size !== expected.size) throw new Error('verify: the tables differ')
+  for (const [name, n] of expected) if (now.get(name) !== n) throw new Error('verify: a table has a different number of rows')
+}
+
 /** throws (with no data in the message) unless the copy has every row of the original, is sound, and searches the same */
 export function verifyCopy(plain: Db, encrypted: Db) {
   const a = counts(plain), b = counts(encrypted)
@@ -159,10 +169,7 @@ export function encryptDatabase(file: string, key: Uint8Array): { backupLeft?: s
   try {
     renameSync(tmp, file)
     const after = openDb(file, { key })
-    try {
-      const now = counts(after)
-      for (const [name, n] of before) if (now.get(name) !== n) throw new Error('verify: a table changed in the swap')
-    } finally { after.close() }
+    try { matches(after, before) } finally { after.close() }
   } catch (e) {
     removeAll(file)
     renameSync(backup, file)
@@ -175,12 +182,16 @@ export function encryptDatabase(file: string, key: Uint8Array): { backupLeft?: s
   return {}
 }
 
+/** a plain copy of the database is still on disk: why it was kept */
+export type PlainCopyLeft = { path: string; why: 'not-verified' | 'delete-failed' }
+
 /**
- * What a crash mid-swap left. No database but its plain backup: put the backup back. An encrypted database (only ever
- * swapped in after its copy verified) and a plain backup: the backup goes, whether or not the key can be read now.
- * Returns the backup's path when it should go but can't be deleted.
+ * What a crash mid-swap left. No database but its plain backup: put the backup back. An encrypted database and a plain
+ * backup: the backup goes only once the encrypted database opens with the key, passes integrity_check and has the
+ * backup's row count in every table. Otherwise (no readable key, a mismatch) it is kept and the person is told, never
+ * deleted silently.
  */
-function finishInterruptedSwap(file: string): string | undefined {
+function finishInterruptedSwap(file: string, key: Buffer | null): PlainCopyLeft | undefined {
   const backup = backupOf(file)
   if (!existsSync(backup)) return undefined
   const kind = fileKind(file)
@@ -190,9 +201,16 @@ function finishInterruptedSwap(file: string): string | undefined {
     for (const [from, to] of sidecars(backup).map((f, i) => [f, sidecars(file)[i]] as const)) moveIfThere(from, to)
     return undefined
   }
-  if (kind === 'encrypted') {
-    try { removeAll(backup) } catch { return backup }
-  }
+  if (kind !== 'encrypted') return undefined
+  if (!key) return { path: backup, why: 'not-verified' }
+  try {
+    const plain = openDb(backup)
+    let expected: Map<string, number>
+    try { expected = counts(plain) } finally { plain.close() }
+    const enc = openDb(file, { key })
+    try { matches(enc, expected) } finally { enc.close() }
+  } catch { return { path: backup, why: 'not-verified' } }
+  try { removeAll(backup) } catch { return { path: backup, why: 'delete-failed' } }
   return undefined
 }
 
@@ -210,8 +228,8 @@ export type OpenOptions = {
    * encrypting the existing database failed (never saved: asked again at the next start). Anything but plain is no.
    */
   askPlain: (why: 'no-keystore' | 'migration-failed') => PlainAnswer
-  /** a plain copy of the database is left on disk at path and couldn't be deleted */
-  warn: (what: 'plain-copy-left', path: string) => void
+  /** a plain copy of the database is still on disk (left.path): not verified against the encrypted one, or not deletable */
+  warn: (what: 'plain-copy-left', left: PlainCopyLeft) => void
   /** where a failure's details go: never the key, never data */
   log?: (message: string, error?: unknown) => void
 }
@@ -238,13 +256,15 @@ export function openDataStore(o: OpenOptions): DataStore {
     }
   }
 
-  if (!o.fake) {
-    const left = finishInterruptedSwap(o.file)
-    if (left) o.warn('plain-copy-left', left)
-  }
+  let checkedLeftover = false
   for (;;) {
     const k = readKeyFile(keyPath)
     const saved = o.fake ? 'missing' : savedKey(k, o.keystore)
+    if (!o.fake && !checkedLeftover) {
+      checkedLeftover = true
+      const left = finishInterruptedSwap(o.file, Buffer.isBuffer(saved) ? saved : null)
+      if (left) o.warn('plain-copy-left', left)
+    }
     const kind = fileKind(o.file)
 
     if (kind === 'encrypted') {
@@ -275,7 +295,7 @@ export function openDataStore(o: OpenOptions): DataStore {
         const r = tryOpen()
         return r.ok ? { ...r, migrationFailed: true } : r
       }
-      if (done.backupLeft) o.warn('plain-copy-left', done.backupLeft)
+      if (done.backupLeft) o.warn('plain-copy-left', { path: done.backupLeft, why: 'delete-failed' })
       const r = tryOpen(key)
       return r.ok ? { ...r, migrated: true } : r
     }

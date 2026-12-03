@@ -39,7 +39,7 @@ function open(o: Partial<OpenOptions> = {}) {
   const warned: string[] = [], logged: string[] = [], asks: string[] = []
   let asked = 0
   const r = openDataStore({
-    file, keystore: keystore(), askPlain: (why) => { asked++; asks.push(why); return 'plain' }, warn: (w, path) => warned.push(`${w} ${path}`),
+    file, keystore: keystore(), askPlain: (why) => { asked++; asks.push(why); return 'plain' }, warn: (w, left) => warned.push(`${w} ${JSON.stringify(left)}`),
     log: (m, e) => logged.push(`${m} ${e instanceof Error ? `${e.message} ${e.stack}` : String(e ?? '')}`), ...o,
   })
   if (r.ok) stores.push(r.store)
@@ -198,27 +198,38 @@ describe('an existing plain database', () => {
     expect(existsSync(backupOf(file))).toBe(false)
   })
 
-  it('a plain backup beside an encrypted database goes at start, even when the key can\'t be read', () => {
+  /** an encrypted database and, beside it, a plain backup as a crash after the swap leaves them */
+  function encryptedWithBackup(change?: (backup: DatabaseSync) => void) {
     const first = open()
     if (!first.r.ok) throw new Error('not opened')
     fill(first.r.store)
+    plainSnapshot(first.r.store.db, backupOf(file))
     first.r.store.close()
-    writeFileSync(backupOf(file), 'plain copy left by a crash after the swap')
-    const { r, warned } = open({ keystore: keystore(false) })
-    expect(r).toEqual({ ok: false, reason: 'locked', why: 'keystore' })
+    if (change) { const b = new DatabaseSync(backupOf(file)); change(b); b.close() }
+  }
+
+  it('a plain backup beside an encrypted database goes at start once the encrypted one verifies', () => {
+    encryptedWithBackup()
+    const { r, warned } = open()
+    expect(r.ok && r.encrypted).toBe(true)
     expect(existsSync(backupOf(file))).toBe(false)
     expect(warned).toEqual([])
   })
 
-  it('a plain backup that can\'t be deleted is reported with where it is', () => {
-    const first = open()
-    if (!first.r.ok) throw new Error('not opened')
-    first.r.store.close()
-    // a folder with something in it can't be removed as a file
-    mkdirSync(backupOf(file)); writeFileSync(join(backupOf(file), 'x'), 'x')
+  it('with the key unreadable the plain backup is kept, and the person is told where it is', () => {
+    encryptedWithBackup()
+    const { r, warned } = open({ keystore: keystore(false) })
+    expect(r).toEqual({ ok: false, reason: 'locked', why: 'keystore' })
+    expect(existsSync(backupOf(file))).toBe(true)
+    expect(warned).toEqual([`plain-copy-left ${JSON.stringify({ path: backupOf(file), why: 'not-verified' })}`])
+  })
+
+  it('when the counts don\'t match the plain backup is kept, and the person is told', () => {
+    encryptedWithBackup((b) => b.exec('DELETE FROM notes'))
     const { r, warned } = open()
-    expect(r.ok).toBe(true)
-    expect(warned).toEqual([`plain-copy-left ${backupOf(file)}`])
+    expect(r.ok && r.encrypted).toBe(true)
+    expect(existsSync(backupOf(file))).toBe(true)
+    expect(warned).toEqual([`plain-copy-left ${JSON.stringify({ path: backupOf(file), why: 'not-verified' })}`])
   })
 
   it('encryptDatabase leaves nothing readable behind', () => {

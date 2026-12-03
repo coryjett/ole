@@ -52,14 +52,16 @@ export function openOleDataStore(o: { file: string; fake: boolean }): Store | nu
       })
       return answer === 0 ? 'retry' : answer === 2 ? 'plain' : 'quit'
     },
-    warn: (_what, path) => {
+    warn: (_what, left) => {
       dialog.showMessageBoxSync({
-        type: 'warning', title: 'An unencrypted copy of your meetings is left',
-        message: 'Your meetings are encrypted now, but Ole couldn\'t delete the unencrypted copy it made while encrypting them.',
-        detail: `Delete this file yourself: ${path}`,
+        type: 'warning', title: 'An unencrypted copy of your meetings is still on disk',
+        message: left.why === 'delete-failed'
+          ? 'Your meetings are encrypted now, but Ole couldn\'t delete the unencrypted copy it made while encrypting them.'
+          : 'Ole kept an unencrypted copy of your meetings because it couldn\'t yet confirm the encrypted database holds everything in it.',
+        detail: `The copy is ${left.path}. Ole checks it again at the next start and deletes it once the encrypted database is confirmed. If Ole opens your meetings and everything is there, you can delete the copy yourself.`,
         buttons: ['OK'], noLink: true,
       })
-      shell.showItemInFolder(path)
+      shell.showItemInFolder(left.path)
     },
   })
   if (r.ok) {
