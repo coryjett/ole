@@ -2,14 +2,17 @@
 // oleAskTakesOver, the one seam in the host's Ask (components/Chat.tsx); everything here is Ole's.
 import type { OleAnswer } from '../../../main/ole/core/types'
 
+/** a bullet whose 📝 opened the chat (#185): the box is prefilled with "About '<bullet>': " and the message takes its note */
+export type ChatAbout = { id: string; text: string }
+
 /** focus functions of the docked panels on screen, by the meeting whose call they answer about */
-const docks = new Map<string, () => void>()
+const docks = new Map<string, (about?: ChatAbout) => void>()
 
 /**
  * A docked panel registers while it can answer (this note's call is live and not blocked); the returned function
  * unregisters it. A later panel for the same meeting replaces an earlier one.
  */
-export function registerOleAskDock(meetingId: string, focus: () => void): () => void {
+export function registerOleAskDock(meetingId: string, focus: (about?: ChatAbout) => void): () => void {
   docks.set(meetingId, focus)
   return () => { if (docks.get(meetingId) === focus) docks.delete(meetingId) }
 }
@@ -24,6 +27,17 @@ export function oleAskTakesOver(meetingId: string): boolean {
   focus()
   return true
 }
+
+/** 📝 on a live bullet (#185): the chat for that call is focused with the bullet prefilled; false when none is on screen */
+export function oleChatAbout(meetingId: string, about: ChatAbout): boolean {
+  const focus = docks.get(meetingId)
+  if (!focus) return false
+  focus(about)
+  return true
+}
+
+/** what the chat box is prefilled with for a bullet (#185) */
+export const aboutPrefix = (text: string) => `About '${text.replace(/\s+/g, ' ').trim()}': `
 
 /**
  * The answers the panel shows, oldest first so the newest sits nearest the box: only the latest unless expanded.

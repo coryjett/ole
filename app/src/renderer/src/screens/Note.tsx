@@ -1,8 +1,8 @@
 import { TranscriptionControl, TranscriptionNotice } from '../components/Transcription'
-import { OleCallSources, OleQuickNote, OleTabLabel, OleTabPanels, useOleNote } from '../ole/OleNoteTabs'
+import { OleCallSources, OleTabLabel, OleTabPanels, useOleNote } from '../ole/OleNoteTabs'
 import { OleAskColumn, OleAskPanel } from '../ole/OleAsk'
 import { askColumnShown, useAskColumnWide } from '../ole/oleAskColumn'
-import { appendQuickNote, callElapsedMs, fitTab, isOleTab, type NoteTab, type OleTab } from '../ole/oleTabs'
+import { appendQuickNote, callElapsedMs, fitTab, isOleTab, withoutQuickNote, type NoteTab, type OleTab } from '../ole/oleTabs'
 import { transcriptionBusy } from '../../../shared/transcription'
 import { citationTargetIndex } from '../../../shared/citations'
 import { NoteReadingPane } from '../components/NoteReadingPane'
@@ -317,14 +317,15 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
     buttons[next]?.focus({ preventScroll: true })
   }
   const saveAll = async () => (await Promise.all([mineSave.flush(), enhancedSave.flush()])).every(Boolean)
-  /** Ole's quick note (#108): a line at the end of My notes, through the same save path as typing there */
-  const addQuickNote = (text: string) => {
+  /** Ole's chat adds a note (#108, #185): a line at the end of My notes, through the same save path as typing there; Undo takes it out */
+  const changeMine = (change: (mine: string) => string | null) => {
     const base = current.current
-    const md = base ? appendQuickNote(base.mine, text, callElapsedMs(recorder, Date.now())) : null
+    const md = base ? change(base.mine) : null
     if (!base || md === null) return false
     const next = { ...base, mine: md }; current.current = next; setNotes(next); mineSave.change(md); void mineSave.flush()
     return true
   }
+  const oleNotes = { add: (text: string) => changeMine(mine => appendQuickNote(mine, text, callElapsedMs(recorder, Date.now()))), remove: (text: string) => changeMine(mine => withoutQuickNote(mine, text)) }
   const startPrepared = async () => {
     if (starting) return
     setStarting(true); setStartFailed(false)
@@ -468,13 +469,12 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
             <Transcript notice={<>{(hasAudio&&(m.transcriptionPending||!hasTranscript)||m.transcriptionState==='waiting-model'||m.transcriptionState==='waiting-recording')&&<TranscriptionNotice state={m.transcriptionState} hasLines={hasTranscript} onContinue={()=>void runTranscript()} disabled={recording||!!m.stopSavePending}/>}
             {!hasAudio&&m.transcriptionState==='error'&&<InlineError testId="upload-preparation-failed"><span>{t("Yogurt couldn't read this audio file.")}</span><button className="text-action" onClick={()=>void openAudioUpload()}>{t('Upload a file')}</button></InlineError>}</>} id={id} processing={transcribing} replacing={!!m.transcriptionAgain} recording={recording} active={primary === 'transcript'} inline toolbar={transcriptToolbar} focus={at?.ms != null ? { ...at, ms: at.ms } : undefined} />
           </section>}
-          {ole.tabs.length > 0 && <OleTabPanels tab={isOleTab(primary) ? primary : null} meetingId={id} recording={recording} ole={ole} askColumn={askColumn} addNote={addQuickNote} />}
+          {ole.tabs.length > 0 && <OleTabPanels tab={isOleTab(primary) ? primary : null} meetingId={id} recording={recording} ole={ole} askColumn={askColumn} />}
           </div>
-          {askColumn && ole.state && <OleAskColumn meetingId={id} state={ole.state} />}
+          {askColumn && ole.state && <OleAskColumn meetingId={id} state={ole.state} notes={oleNotes} />}
         </div>
         <footer ref={setFooter} className="note-footer">
-          {recording && ole.state && !askColumn && <OleAskPanel docked meetingId={id} state={ole.state} />}
-          {recording && primary !== 'notes' && <OleQuickNote onAdd={addQuickNote} />}
+          {recording && ole.state && !askColumn && <OleAskPanel docked meetingId={id} state={ole.state} notes={oleNotes} />}
             {m.stopSavePending && (
               <div data-testid="note-stop-unsaved" role="alert" className="mt-5 flex flex-wrap items-start gap-3 rounded-xl border border-line bg-card px-4 py-3 text-[13px] leading-relaxed">
                 <TriangleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-danger" />

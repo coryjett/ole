@@ -87,6 +87,8 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
   ipcMain.handle('ole:bullet:note', (_e, id: unknown, text: unknown, meetingId: unknown) => h.noteBullet(id, text, meetingId))
   ipcMain.handle('ole:steer', (_e, text: unknown) => h.steer(text))
   ipcMain.handle('ole:ask', (_e, q: unknown, requestId: unknown, meetingId: unknown) => h.ask(q, requestId, meetingId))
+  ipcMain.handle('ole:chat', (_e, text: unknown, requestId: unknown, meetingId: unknown, about: unknown) => h.chat(text, requestId, meetingId, about))
+  ipcMain.handle('ole:chat:undo', (_e, entryId: unknown, actionId: unknown, meetingId: unknown) => h.undo(entryId, actionId, meetingId))
   ipcMain.handle('ole:ask:cancel', (_e, requestId: unknown) => h.cancelAsk(requestId))
   ipcMain.handle('ole:call', (_e, id: unknown) => h.call(id))
   ipcMain.handle('ole:answers', (_e, id: unknown) => h.answers(id))

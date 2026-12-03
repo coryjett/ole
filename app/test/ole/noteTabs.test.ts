@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { Note } from '../../src/renderer/src/screens/Note'
-import { OleCallSources, OleQuickNote, OleTabLabel, OleTabPanels } from '../../src/renderer/src/ole/OleNoteTabs'
+import { OleCallSources, OleTabLabel, OleTabPanels } from '../../src/renderer/src/ole/OleNoteTabs'
 import { OleAskColumn, OleAskPanel } from '../../src/renderer/src/ole/OleAsk'
-import { appendQuickNote, callElapsedMs, callTime, fitTab, oleTabs, quickNoteKey, unseenCount } from '../../src/renderer/src/ole/oleTabs'
+import { appendQuickNote, callElapsedMs, callTime, fitTab, oleTabs, unseenCount, withoutQuickNote } from '../../src/renderer/src/ole/oleTabs'
 import type { MeetingView, NoteView, OleLiveState } from '../../src/shared/types'
 
 describe("Ole's tabs, pure parts (#108)", () => {
@@ -43,13 +43,15 @@ describe("Ole's tabs, pure parts (#108)", () => {
     expect(appendQuickNote('kept', '', 0)).toBeNull()
     expect(appendQuickNote('kept', '   \n ', 0)).toBeNull()
   })
-  it('Enter adds; Shift+Enter and composing never do; Esc leaves the field', () => {
-    expect(quickNoteKey({ key: 'Enter' })).toBe('add')
-    expect(quickNoteKey({ key: 'Enter', shiftKey: true })).toBeNull()
-    expect(quickNoteKey({ key: 'Enter', isComposing: true })).toBeNull()
-    expect(quickNoteKey({ key: 'Escape' })).toBe('leave')
-    expect(quickNoteKey({ key: 'a' })).toBeNull()
+  it('Undo on a chat note takes out the last line it added, and nothing else (#185)', () => {
+    expect(withoutQuickNote('Typed so far\n- [01:05] Send the deck', 'Send the deck')).toBe('Typed so far')
+    expect(withoutQuickNote('- [00:01] x\n- [00:02] y\n- [00:03] x', ' x ')).toBe('- [00:01] x\n- [00:02] y')
+    expect(withoutQuickNote('- [75:03] two lines', 'two\nlines')).toBe('')
+    expect(withoutQuickNote('Send the deck', 'Send the deck')).toBeNull()
+    expect(withoutQuickNote('- [01:05] Send the deck later', 'Send the deck')).toBeNull()
+    expect(withoutQuickNote('kept', '  ')).toBeNull()
   })
+
 })
 
 // The note page with its effects and handlers run, without a browser (the harness of resumeRequest.test.ts).
@@ -207,36 +209,48 @@ describe("Ole's tabs on the note page (#108)", () => {
   })
 })
 
-describe('the quick note (#108)', () => {
-  const add = (text: string) => (byType(OleQuickNote)!.props.onAdd as (t: string) => boolean)(text)
-  it('shows during a call on every tab but My notes', async () => {
+describe('notes from the chat; no quick-note bar (#108, #185)', () => {
+  const notesOf = (el: El | undefined) => el?.props.notes as { add: (t: string) => boolean; remove: (t: string) => boolean } | undefined
+  const quickBar = () => find(tree, el => typeof el.props['data-testid'] === 'string' && (el.props['data-testid'] as string).startsWith('ole-quick-note'))
+  it('the quick-note bar is gone from the Live view and every other tab during a call', async () => {
     await settle()
-    expect(byType(OleQuickNote)).toBeDefined()
-    await click('note-transcript-toggle')
-    expect(byType(OleQuickNote)).toBeDefined()
-    await click('note-notes-tab')
-    expect(byType(OleQuickNote)).toBeUndefined()
-    unmount(); meeting = { ...meeting, state: 'done', endedAt: 2 }; saved = { ...saved, briefing: 'x' }
-    await settle()
-    await click('note-transcript-toggle')
-    expect(byType(OleQuickNote)).toBeUndefined()
+    expect(selected('note-ole-live-tab')).toBe(true)
+    expect(quickBar()).toBeUndefined()
+    for (const tab of ['note-ole-briefing-tab', 'note-transcript-toggle', 'note-notes-tab']) {
+      await click(tab)
+      expect(quickBar()).toBeUndefined()
+    }
+    // the chat is the one place to type, and it writes My notes through the page's own notes
+    expect(notesOf(byType(OleAskPanel))).toBeDefined()
   })
-  it('appends to My notes through the notes save path, after what was typed, without leaving the tab', async () => {
+  it('a note from the chat appends `- [mm:ss] text` to My notes through the notes save path, after what was typed, without leaving the tab', async () => {
     await settle()
     await click('note-notes-tab')
     ;(byId('note-mine')!.props.onChange as (md: string) => void)('Typed so far')
     await render()
     await click('note-transcript-toggle')
-    expect(add('Send the deck')).toBe(true)
+    expect(notesOf(byType(OleAskPanel))!.add('Send the deck')).toBe(true)
     await render(); await render()
     expect(byId('note-mine')?.props.markdown).toBe('Typed so far\n- [01:05] Send the deck')
     expect(setMine).toHaveBeenLastCalledWith(mid, 'Typed so far\n- [01:05] Send the deck', expect.any(Number))
     expect(selected('note-transcript-toggle')).toBe(true)
+    // Undo takes it out the same way
+    expect(notesOf(byType(OleAskPanel))!.remove('Send the deck')).toBe(true)
+    await render(); await render()
+    expect(byId('note-mine')?.props.markdown).toBe('Typed so far')
+    expect(setMine).toHaveBeenLastCalledWith(mid, 'Typed so far', expect.any(Number))
+  })
+  it('the wide column writes notes the same way', async () => {
+    view.wide = true
+    await settle()
+    expect(notesOf(byType(OleAskColumn))!.add('Ship Tuesday')).toBe(true)
+    await render(); await render()
+    expect(byId('note-mine')?.props.markdown).toBe('- [01:05] Ship Tuesday')
   })
   it('does nothing with empty text', async () => {
     notes = { ...notes, mine: 'Kept' }
     await settle()
-    expect(add('   ')).toBe(false)
+    expect(notesOf(byType(OleAskPanel))!.add('   ')).toBe(false)
     await render()
     expect(setMine).not.toHaveBeenCalled()
     expect(byId('note-mine')?.props.markdown).toBe('Kept')

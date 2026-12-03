@@ -498,6 +498,13 @@ export type OleApi = import('../renderer/src/ole/OleSettings').OleSettingsApi & 
   ask(question: string, requestId?: string, meetingId?: string): Promise<OleLiveState>
   /** Stop on the Ask panel (#122): the pending answer is dropped */
   cancelAsk(requestId: string): Promise<OleLiveState>
+  /**
+   * a message in the call's chat box (#185): Ole answers, takes a note, corrects its record or follows a direction;
+   * requestId lets cancelAsk stop it; about: the bullet whose 📝 opened it
+   */
+  chat(text: string, requestId?: string, meetingId?: string, about?: string): Promise<import('../main/ole/core/types').OleChatResult>
+  /** Undo on one action of a chat message (#185) */
+  undoChat(entryId: string, actionId: string, meetingId?: string): Promise<OleLiveState>
   /** a meeting's summary, open questions and commitments from the call (#82); null when Ole kept none */
   call(meetingId: string): Promise<import('../main/ole/core/types').OleCallMemory | null>
   /** a meeting's questions and answers; [] when none */
