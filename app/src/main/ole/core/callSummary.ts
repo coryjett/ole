@@ -3,8 +3,9 @@
 // Structured (#82): the summary text, the questions raised and still open, and the commitments (who will do what),
 // each marked done once the call shows it carried out (#158).
 import { DIRECTIONS_MAX, steerLine } from './steer'
+import { cleanCorrections, correctionsPart, correctMemory } from './corrections'
 import type { ChatFn, TranscriptLine } from './bullets'
-import type { OleAnswer, OleCallMemory, OleCommitment, OleTopic } from './types'
+import type { OleAnswer, OleCallMemory, OleCommitment, OleCorrection, OleTopic } from './types'
 import { TOPIC_TITLE_MAX, TOPICS_MAX, topicId } from './topics'
 
 /** how much new conversation triggers an update */
@@ -146,6 +147,8 @@ export function savedCallMemory(v: unknown): OleCallMemory | null {
     openQuestions: Array.isArray(o.openQuestions) ? questions(o.openQuestions) : [],
     commitments: Array.isArray(o.commitments) ? commitments(o.commitments) : [],
     ...(Array.isArray(o.directions) ? { directions: o.directions.map(d => steerLine(d)).filter(Boolean).slice(-DIRECTIONS_MAX) } : {}),
+    // the person's fixes to the record (#185), so a later read and the after-call summary keep them
+    ...(Array.isArray(o.corrections) ? { corrections: cleanCorrections(o.corrections) } : {}),
     ...(Array.isArray(o.topics) && savedTopics(o.topics).length ? { topics: savedTopics(o.topics) } : {}),
   }
 }
@@ -165,7 +168,7 @@ function savedTopics(v: unknown[]): OleTopic[] {
   return out
 }
 
-export const isEmptyMemory = (m: OleCallMemory) => !m.summary.trim() && !m.openQuestions.length && !m.commitments.length && !m.directions?.length && !m.topics?.length
+export const isEmptyMemory = (m: OleCallMemory) => !m.summary.trim() && !m.openQuestions.length && !m.commitments.length && !m.directions?.length && !m.corrections?.length && !m.topics?.length
 
 const commitmentLine = (c: OleCommitment) => c.who ? `${c.who}: ${c.what}` : c.what
 const open = (m: OleCallMemory) => m.commitments.filter(c => !c.done)
@@ -225,14 +228,23 @@ export function fromOleNotes(m: OleCallMemory, answers: OleAnswer[] = []): strin
   // what the person told Ole during the call (#176)
   const told = (m.directions ?? []).map(d => noteItem(d)).filter(Boolean)
   if (told.length) parts.push(`**Direction given during the call**\n${told.map(d => `- ${d}`).join('\n')}`)
+  // the person's fixes to Ole's record (#185): the transcript may still carry the wrong words, so the writer is told
+  const fixed = (m.corrections ?? []).map(c => ({ find: noteItem(c.find), replace: noteItem(c.replace) })).filter(c => c.find && c.replace)
+  if (fixed.length) parts.push(`**Corrections from the user (always apply)**\n${fixed.map(c => `- ${c.replace}, not ${c.find}`).join('\n')}`)
   return parts.length ? `## From Ole\n${parts.join('\n\n')}` : ''
 }
 
-export function createCallSummarizer(o: { chat: ChatFn; now?: () => number; everyMs?: number; onChange?: (m: OleCallMemory) => void }): {
+export function createCallSummarizer(o: { chat: ChatFn; now?: () => number; everyMs?: number; onChange?: (m: OleCallMemory) => void
+  /** the person's corrections this call (#185): in the prompt, and applied to every reply so a wrong name never comes back */
+  corrections?: () => readonly OleCorrection[] }): {
   push(line: TranscriptLine): void
   /** the summary text with the open questions and commitments, for the prompts (#82) */
   summary(): string
   memory(): OleCallMemory
+  /** replaces the record: a correction or its Undo (#185) */
+  set(m: OleCallMemory): void
+  /** lines not summarized yet that carry this speaker name take the corrected one (#185) */
+  renameSpeaker(from: string, to: string): void
   stop(): void
 } {
   const now = o.now ?? Date.now
@@ -257,11 +269,14 @@ export function createCallSummarizer(o: { chat: ChatFn; now?: () => number; ever
           // as JSON with the flag (#158), so the reply can carry each one back in the same words and shape
           `Commitments so far:\n${before.commitments.length ? JSON.stringify(before.commitments.map(c => ({ who: c.who, what: c.what, done: !!c.done }))) : '(none)'}`,
           `Newest part of the call:\n${lines.map(l => `[${clock(l.startMs)}] ${l.speaker}: ${l.text}`).join('\n')}`,
-        ].join('\n\n') },
+          correctionsPart(o.corrections?.()),
+        ].filter(Boolean).join('\n\n') },
       ], response_format: { type: 'json_object' } })
-      const next = parseCallMemory(reply.content, before)
+      const parsed = parseCallMemory(reply.content, before)
       // not a record: keep the last one, and these lines go into the next update
-      if (!next) throw new Error('unreadable summary')
+      if (!parsed) throw new Error('unreadable summary')
+      // the person's corrections win over the model, which may keep the old words from the transcript (#185)
+      const next = correctMemory(parsed, o.corrections?.() ?? []).memory
       if (!stopped) { current = next; o.onChange?.(current) }
     } catch {
       // a failed update keeps the last record; these lines are folded into the next one
@@ -280,6 +295,8 @@ export function createCallSummarizer(o: { chat: ChatFn; now?: () => number; ever
     },
     summary: () => callMemoryText(current),
     memory: () => current,
+    set(m) { if (stopped) return; current = m; o.onChange?.(current) },
+    renameSpeaker(from, to) { pending = pending.map(l => l.speaker === from ? { ...l, speaker: to } : l) },
     stop() { stopped = true },
   }
 }

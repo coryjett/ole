@@ -74,7 +74,7 @@ describe('the Ask panel (#122)', () => {
   it('says where answers come from, shows only the latest answer by default, and offers the earlier ones', () => {
     const html = renderToStaticMarkup(createElement(OleAskPanel, { state: live(three), docked: true, meetingId: ID }))
     expect(html).toContain(OLE_ASK_LABEL)
-    expect(OLE_ASK_LABEL).toBe('Answers from this call and your servers')
+    expect(OLE_ASK_LABEL).toBe('Ask, take notes, or correct Ole')
     expect(html).toContain('data-testid="ole-ask-dock"')
     expect(html).toContain('Three.')
     expect(html).not.toContain('Two.')

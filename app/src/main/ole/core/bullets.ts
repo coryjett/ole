@@ -1,6 +1,7 @@
 // Ole: live context bullets. Throttled model calls over the recent transcript and the prepared context.
 import { directionsPart } from './steer'
-import type { OleBullet, OleTool, PreparedContext } from './types'
+import { correctBullet, correctionsPart } from './corrections'
+import type { OleBullet, OleCorrection, OleTool, PreparedContext } from './types'
 import { noteLine } from './meetingSource'
 import { toOpenAiTools } from './tools'
 import { createBulletStream } from './bulletStream'
@@ -23,6 +24,10 @@ export type BulletsEngine = {
   update(id: string, patch: { pinned?: boolean; rating?: 'up' | 'down' | null; note?: string }): OleBullet | null
   /** the last part of the call, for Ask (#53) */
   recent(): TranscriptLine[]
+  /** every bullet through fn, in place (#185: a correction or its Undo); the list after it */
+  edit(fn: (b: OleBullet) => OleBullet): OleBullet[]
+  /** lines kept for the next turns that carry this speaker name take the corrected one (#185) */
+  renameSpeaker(from: string, to: string): void
   /** a bullets turn is running now (#86: background lookups wait for it) */
   busy(): boolean
   /** what this call's lookups returned so far (#109: the enricher tells products from names with it) */
@@ -145,6 +150,8 @@ export function latestNotes(notes: string, max = NOTES_IN_PROMPT): string {
 export function buildBulletsPrompt(args: { context: PreparedContext | null; lines: TranscriptLine[]; previous: OleBullet[]; feedback?: BulletFeedback; summary?: string; notes?: string
   /** what the person told Ole this call (#176) */
   directions?: string[]
+  /** the person's corrections to Ole's record this call (#185) */
+  corrections?: readonly OleCorrection[]
   /** the enricher added sections to the briefing this call (#86); from the session, never from the text */
   mentioned?: boolean }): ChatMessage[] {
   const { context, lines, previous, feedback, summary, notes } = args
@@ -163,6 +170,8 @@ export function buildBulletsPrompt(args: { context: PreparedContext | null; line
   if (notes?.trim()) parts.push(`The user's notes so far:\n${latestNotes(notes)}`)
   const steer = directionsPart(args.directions)
   if (steer) parts.push(steer)
+  const fixed = correctionsPart(args.corrections)
+  if (fixed) parts.push(fixed)
   const earlier = previous.slice(0, PREVIOUS_IN_PROMPT)
   // ratings (#55; thumbs down also mutes the topic for this call, #175) and the person's note on a bullet (#174)
   const mark = (b: OleBullet) => (b.rating === 'down' ? ' (the user marked this not useful: give nothing more on its topic this call)' : b.rating === 'up' ? ' (the user marked this useful)' : '')
@@ -433,6 +442,8 @@ export function createBulletsEngine(opts: {
   notes?: () => string
   /** the directions the person gave this call (#176) */
   directions?: () => string[]
+  /** the person's corrections this call (#185): in the prompt, and applied to every new bullet */
+  corrections?: () => readonly OleCorrection[]
   /** the enricher added sections to the briefing (#86), from the session's own state */
   mentioned?: () => boolean
   /** one line per turn, counts only, never transcript or bullet text (#59) */
@@ -518,7 +529,7 @@ export function createBulletsEngine(opts: {
     const fast = urgent && now() - lastRun < minIntervalMs
     running = true; dirty = false; urgent = false; lastRun = now()
     try {
-      const messages = buildBulletsPrompt({ context: opts.context(), lines: recentWindow(lines, windowMs), previous: list, feedback: opts.feedback?.(), summary: opts.summary?.(), notes: opts.notes?.(), directions: opts.directions?.(), mentioned: opts.mentioned?.() })
+      const messages = buildBulletsPrompt({ context: opts.context(), lines: recentWindow(lines, windowMs), previous: list, feedback: opts.feedback?.(), summary: opts.summary?.(), notes: opts.notes?.(), directions: opts.directions?.(), corrections: opts.corrections?.(), mentioned: opts.mentioned?.() })
       const offered = opts.tools()
       const allowed = new Set(offered.map(t => t.name))
       const tools = offered.length ? { tools: toOpenAiTools(offered) } : {}
@@ -550,7 +561,8 @@ export function createBulletsEngine(opts: {
         const shown = anonymizeSourceLink(linked.source ?? b.source, linked.url, anonymityFor(opts.context(), [opts.context()?.text ?? '', ...looked]))
         const url = shown.url
         const source = shown.source
-        fresh.push({ id: `b${++seq}`, text: b.text, source, at: now(), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(b.act ? { act: true as const } : {}) })
+        // the person's corrections (#185) apply to new bullets too, after the checks against what was actually said
+        fresh.push(correctBullet({ id: `b${++seq}`, text: b.text, source, at: now(), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(b.act ? { act: true as const } : {}) }, opts.corrections?.() ?? []))
       }
       /** this turn's bullets on top, in the model's order; a pin or rating made meanwhile is kept */
       const show = () => {
@@ -645,6 +657,14 @@ export function createBulletsEngine(opts: {
       return next
     },
     recent: () => recentWindow(lines, windowMs),
+    edit(fn) {
+      const next = list.map(fn)
+      if (next.some((b, i) => b !== list[i])) { list = next; opts.onBullets([...list]) }
+      return [...list]
+    },
+    renameSpeaker(from, to) {
+      for (let i = 0; i < lines.length; i++) if (lines[i].speaker === from) lines[i] = { ...lines[i], speaker: to }
+    },
     busy: () => running,
     lookedUp: () => [...results.values()].join('\n'),
   }

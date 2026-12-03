@@ -42,10 +42,11 @@ const live = (o: Partial<OleLiveState> = {}): OleLiveState => ({
 })
 function rig(stored: Record<string, string> = {}, state = live()) {
   const data = new Map(Object.entries(stored))
+  // the chat box sends through ole:chat (#185)
   const ask = vi.fn(() => new Promise(() => {}))
   const cancelAsk = vi.fn(async () => live())
   vi.stubGlobal('localStorage', { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v) } })
-  vi.stubGlobal('window', { matchMedia: () => ({ matches: true }), yogurt: { ole: { ask, cancelAsk } } })
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: true }), yogurt: { ole: { chat: ask, cancelAsk } } })
   const r = renderer(() => OleAskColumn({ state, meetingId: 'm1' }))
   return { ...r, data, ask, cancelAsk }
 }
@@ -107,14 +108,14 @@ it('does not register for another meeting, or while live context is blocked', ()
   expect(oleAskTakesOver('m1')).toBe(false)
 })
 
-it('Ask sends with a request id and this meeting; Stop cancels that request', () => {
+it('Send sends through the chat with a request id and this meeting; Stop cancels that request (#185)', () => {
   const r = rig()
   let tree = r.render()
   find(tree, 'ole-ask-input')!.props.onChange({ target: { value: ' who signs? ' } })
   tree = r.render()
   find(tree, 'ole-ask-send')!.props.onClick()
   tree = r.render()
-  expect(r.ask).toHaveBeenCalledWith('who signs?', expect.stringMatching(/^[A-Za-z0-9_-]{1,64}$/), 'm1')
+  expect(r.ask).toHaveBeenCalledWith('who signs?', expect.stringMatching(/^[A-Za-z0-9_-]{1,64}$/), 'm1', undefined)
   find(tree, 'ole-ask-stop')!.props.onClick()
   expect(r.cancelAsk).toHaveBeenCalledWith((r.ask.mock.calls[0] as unknown[])[1])
   tree = r.render()

@@ -47,7 +47,6 @@ import { buildBulletsPrompt } from '../../src/main/ole/core/bullets'
 import { EMPTY_MEMORY, fromOleNotes, savedCallMemory } from '../../src/main/ole/core/callSummary'
 import { loudBullets, spotlight } from '../../src/main/ole/core/spotlight'
 import { DIRECTIONS_MAX, DIRECTION_MAX, steerLine } from '../../src/main/ole/core/steer'
-import { quickNoteTarget } from '../../src/renderer/src/ole/oleTabs'
 import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
 
 const live = () => handlers.get('ole:state')!() as { bullets: Array<{ id: string; note?: string; rating?: string }>; directions: string[] }
@@ -111,12 +110,6 @@ describe('steering a call (#174, #175, #176)', () => {
     expect(fromOleNotes({ ...EMPTY_MEMORY, directions: ['focus on pricing'] })).toContain('**Direction given during the call**\n- focus on pricing')
   })
 
-  it('a quick-note line starting with > goes to Ole, anything else to My notes', () => {
-    expect(quickNoteTarget('> focus on pricing')).toEqual({ steer: 'focus on pricing' })
-    expect(quickNoteTarget('>focus')).toEqual({ steer: 'focus' })
-    expect(quickNoteTarget('>   ')).toBeNull()
-    expect(quickNoteTarget('send the deck')).toEqual({ note: 'send the deck' })
-  })
 
   it('a live bullet offers a note; there is no separate Not this, thumbs down is it', () => {
     const html = renderToStaticMarkup(createElement(OleBullets, { bullets: [{ id: 'a', text: 'A', source: 's', at: 1, note: 'they have this' }], prepared: null,

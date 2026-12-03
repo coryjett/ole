@@ -49,7 +49,21 @@ export type OleBullet = { id: string; text: string; source: string; at: number; 
 
 /** a question asked during the call and Ole's answer (#53); pending while it is being answered */
 /** ok: true only for a real answer, false for "couldn't find it" or a failure; absent on answers saved before it existed */
-export type OleAnswer = { id: string; question: string; text: string; source?: string; url?: string; at: number; pending?: boolean; ok?: boolean };
+/** actions: what a chat message did besides answering (#185), each with Undo; absent on answers saved before it */
+export type OleAnswer = { id: string; question: string; text: string; source?: string; url?: string; at: number; pending?: boolean; ok?: boolean; actions?: OleChatAction[] };
+
+/**
+ * One thing a chat message did (#185): a note for My notes, a fix to Ole's record of the call, or a direction.
+ * text: the reply line ("Added to your notes"); note: the note's text, which the window showing the chat adds to My
+ * notes at callMs (the call time when it was sent); undone: Undo was used on it.
+ */
+export type OleChatAction = { id: string; kind: 'note' | 'correct' | 'direct'; text: string; note?: string; callMs?: number; undone?: true };
+
+/** where a correction applies (#185); absent: everywhere */
+export type OleCorrectionScope = 'summary' | 'commitments' | 'questions' | 'bullets';
+
+/** the person fixed something Ole got wrong (#185): every whole-word `find` reads `replace` from now on */
+export type OleCorrection = { find: string; replace: string; scope?: OleCorrectionScope };
 
 /** someone on the call said they will do something (#82); who: as the call names them, '' when unclear */
 /** done: the call later showed it carried out (#158); present only when true, absent (open) on records saved before it */
@@ -63,8 +77,9 @@ export type OleTopic = { id: string; title: string; at: number; bulletIds: strin
 
 /** the call's running record (#75, #82): summary text, questions still open, commitments */
 /** directions: what the person told Ole during the call (#176), added when the call ends */
+/** corrections: the person's fixes to Ole's record (#185), added when the call ends */
 /** topics: the call's main topics as they stood when it ended (#184); absent when there were none */
-export type OleCallMemory = { summary: string; openQuestions: string[]; commitments: OleCommitment[]; directions?: string[]; topics?: OleTopic[] };
+export type OleCallMemory = { summary: string; openQuestions: string[]; commitments: OleCommitment[]; directions?: string[]; corrections?: OleCorrection[]; topics?: OleTopic[] };
 
 /** a tool offered to the model: name is the OpenAI function name (`<serverId>__<tool>`, [A-Za-z0-9_-], max 64) */
 /** openWorld: the server's openWorldHint, when it gave one (#86: names only go to tools marked closed-world, or record lookups) */
@@ -101,6 +116,8 @@ export type OleLiveState = {
   commitments: OleCommitment[]
   /** directions the person gave Ole this call, oldest first (#176) */
   directions?: string[]
+  /** the person's corrections to Ole's record this call, oldest first (#185) */
+  corrections?: OleCorrection[]
   /** the call's main topics, newest last (#184); [] (or absent) until the first refresh, and when the assistant can't make them */
   topics?: OleTopic[]
   /** why Prepare and live context are off (Assistant on Local, or no OpenAI key); null when they can run */
@@ -124,3 +141,6 @@ export type OleLiveState = {
 
 /** how an Export for replay went; turns: the recorded bullets turns in the file (0 for a call from before they were kept) */
 export type OleExportResult = { status: 'saved' | 'cancelled'; turns: number } | { status: 'failed'; error: string }
+
+/** what a chat message gives back (#185): the live state and the message's entry in the chat; null when it was refused */
+export type OleChatResult = { state: OleLiveState; entry: OleAnswer | null }

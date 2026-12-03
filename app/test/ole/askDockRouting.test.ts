@@ -108,7 +108,7 @@ it('an open host Ask still closes on ⌘J when a call starts on the note', () =>
 })
 
 it('the docked panel registers while the call can answer, and not while live context is blocked', () => {
-  vi.stubGlobal('window', { yogurt: { ole: { ask: vi.fn(), cancelAsk: vi.fn() } } })
+  vi.stubGlobal('window', { yogurt: { ole: { chat: vi.fn(), cancelAsk: vi.fn() } } })
   const panel = renderer(() => OleAskPanel({ state: live(), docked: true, meetingId: 'm1' }))
   panel()
   const off = vi.mocked(useEffect).mock.calls[0][0]() as () => void
@@ -121,11 +121,12 @@ it('the docked panel registers while the call can answer, and not while live con
   expect(oleAskTakesOver('m1')).toBe(false)
 })
 
-it('Ask sends the question with a request id; Stop cancels that request and shows Ask again', async () => {
+it('Send sends the message through the chat with a request id; Stop cancels that request and shows Send again (#185)', async () => {
   let finish: (v: unknown) => void = () => {}
   const ask = vi.fn(() => new Promise(r => { finish = r }))
   const cancelAsk = vi.fn(async () => live())
-  vi.stubGlobal('window', { yogurt: { ole: { ask, cancelAsk } } })
+  // the chat box sends through ole:chat (#185)
+  vi.stubGlobal('window', { yogurt: { ole: { chat: ask, cancelAsk } } })
   const panel = renderer(() => OleAskPanel({ state: live(), docked: true, meetingId: 'm1' }))
   let tree = panel()
   expect(() => find(tree, 'ole-ask-stop')).toThrow('Missing')
@@ -134,7 +135,7 @@ it('Ask sends the question with a request id; Stop cancels that request and show
   expect(find(tree, 'ole-ask-clear')).toBeDefined()
   find(tree, 'ole-ask-send').props.onClick()
   tree = panel()
-  expect(ask).toHaveBeenCalledWith('when is the renewal?', expect.stringMatching(/^[A-Za-z0-9_-]{1,64}$/), 'm1')
+  expect(ask).toHaveBeenCalledWith('when is the renewal?', expect.stringMatching(/^[A-Za-z0-9_-]{1,64}$/), 'm1', undefined)
   const rid = (ask.mock.calls[0] as unknown[])[1]
   expect(find(tree, 'ole-ask-input').props.value).toBe('')
   find(tree, 'ole-ask-stop').props.onClick()

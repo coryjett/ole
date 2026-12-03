@@ -1,7 +1,9 @@
 // Ole: the live call companion. Before the call, the model gathers a briefing from the MCP servers' read-only tools
 // (prepare.ts); during it, context bullets from the transcript, the briefing and throttled tool lookups (bullets.ts).
 import { DIRECTIONS_MAX, NOTE_MAX, steerLine } from './steer'
-import type { McpServerConfig, OleAnswer, OleBullet, OleCallMemory, OleExportResult, OleLiveState, OleTool, PreparedContext } from './types'
+import type { McpServerConfig, OleAnswer, OleBullet, OleCallMemory, OleChatAction, OleChatResult, OleCorrection, OleExportResult, OleLiveState, OleTool, PreparedContext } from './types'
+import { correctBullet, correctionLine, correctMemory, withCorrection } from './corrections'
+import { CHAT_MAX, routeMessage, type Routed } from './chat'
 import type { OleHost } from './host'
 import { providersOf } from './providers'
 import { serversOf } from './servers'
@@ -21,7 +23,7 @@ import { matchedRecordName, mentions } from './anonymize'
 import { MEETING_CONTEXT_TOOL } from './tools'
 import { feedbackOf, recordRating } from './feedback'
 import { createTurnRecorder, type RecordedCall } from './turnRecorder'
-import { createCallSummarizer, EMPTY_MEMORY, fromOleNotes, isEmptyMemory } from './callSummary'
+import { callMemoryText, createCallSummarizer, EMPTY_MEMORY, fromOleNotes, isEmptyMemory } from './callSummary'
 import { createTopicTracker, type TopicTracker } from './topics'
 import { buildReplayFixture, exportFileName } from './replayExport'
 import { cleanOrg, matchedOrg, titleWithOrg } from './orgTitle'
@@ -117,6 +119,14 @@ export type OleHandlers = {
    */
   /** a question for the live call; forMeeting, when given, must be the live meeting (#125) */
   ask(question: unknown, requestId?: unknown, forMeeting?: unknown): Promise<OleLiveState>
+  /**
+   * ole:chat (#185): a message in the call's one chat box. One model turn decides what it is: a question (answered
+   * as ole:ask does), a note for My notes, a correction to Ole's record, a direction, or several of them. requestId
+   * and forMeeting as for ask; about: the id of the bullet whose 📝 opened the message, which takes the note
+   */
+  chat(text: unknown, requestId?: unknown, forMeeting?: unknown, about?: unknown): Promise<OleChatResult>
+  /** ole:chat:undo (#185): takes back one action of a chat message of the live call */
+  undo(entryId: unknown, actionId: unknown, forMeeting?: unknown): OleLiveState
   /** ole:ask:cancel: Stop on the Ask panel (#122); the pending answer is dropped, never saved */
   cancelAsk(requestId: unknown): OleLiveState
   /** ole:call: a saved meeting's summary, open questions and commitments (#82); null when Ole kept none */
@@ -189,6 +199,13 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   let answers: OleAnswer[] = []
   /** what the person told Ole this call, oldest first (#176) */
   let directions: string[] = []
+  /** the person's corrections to Ole's record this call, oldest first (#185) */
+  let corrections: OleCorrection[] = []
+  /** speaker names heard this call, and the ones a correction renamed (#185): old name to new */
+  let speakers = new Set<string>()
+  let renamed = new Map<string, string>()
+  /** Undo for each chat action of this call, by `${entryId}/${actionId}` (#185) */
+  let undos = new Map<string, () => void>()
   let answerSeq = 0
   const finishedAnswers = new Map<string, OleAnswer[]>()
   const finished = new Map<string, OleBullet[]>()
@@ -222,7 +239,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     const memory = summarizer?.memory() ?? EMPTY_MEMORY
     return {
     meetingId, preparing, error, bullets, answers, blocked: blocked(), unavailable,
-    openQuestions: memory.openQuestions, commitments: memory.commitments, directions,
+    openQuestions: memory.openQuestions, commitments: memory.commitments, directions, corrections,
     topics: topics?.topics() ?? [],
     prepared: prepared ? { meetingTitle: prepared.meetingTitle, focus: prepared.focus, preparedAt: prepared.preparedAt, text: prepared.text } : null,
     matched: hasMatchedRecord(prepared),
@@ -452,44 +469,170 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   const asking = new Map<string, AbortController>()
   const REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/
 
+  /** resolves with p, or rejects at once when the signal stops it (#122), even when a request ignores the signal */
+  function untilStopped<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+    p.catch(() => {})
+    if (!signal) return p
+    const stopped = new Promise<never>((_, reject) => {
+      if (signal.aborted) reject(signal.reason)
+      else signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+    stopped.catch(() => {})
+    return Promise.race([p, stopped])
+  }
+
   /**
-   * A question about the call on now (#53): a pending answer at once, then the call Ask. A failure is an answer saying
-   * so, logged by its kind only, never its message (#122). Stopped (signal aborted): the pending answer is taken out
-   * again and nothing is saved. The call ended while answering: the answer belongs to it, not to the next call.
+   * The call Ask for one question (#53): null when stopped. A failure is an answer saying so, logged by its kind only,
+   * never its message (#122).
+   */
+  async function answerFor(question: string, id: string, forMeeting: string, signal?: AbortSignal): Promise<Omit<OleAnswer, 'id' | 'question' | 'at'> | null> {
+    try {
+      // the call's memory: running summary (#75), the user's notes (#77), earlier questions oldest first (#76)
+      const earlier = answers.filter(a => !a.pending && a.id !== id && a.text).slice(0, 3).reverse().map(a => ({ question: a.question, text: a.text }))
+      return await untilStopped(answerQuestion({ chat, question, context: prepared, lines: engine?.recent() ?? [], tools: liveTools(),
+        call: (n, a, opts) => call(n, a, opts), summary: summarizer?.summary(), notes: notesNow(forMeeting), earlier, directions, corrections, mentioned: sections.length > 0,
+        ...(signal ? { signal } : {}) }), signal)
+    } catch (e) {
+      if (signal?.aborted) return null
+      const kind = askErrorKind(e)
+      host.log.warn(`the call Ask failed (${kind})`)
+      return { text: `Couldn't answer (${kind}). Try again.`, ok: false }
+    }
+  }
+
+  /** an entry of the chat settled: the live call's list, or the finished call's saved one when the call ended meanwhile */
+  function settleEntry(id: string, forMeeting: string, answer: OleAnswer | null): void {
+    const settle = (list: OleAnswer[]) => answer ? list.map(a => a.id === id ? answer : a) : list.filter(a => a.id !== id)
+    if (forMeeting === meetingId) answers = settle(answers)
+    else { const kept = settle(finishedAnswers.get(forMeeting) ?? []); finishedAnswers.set(forMeeting, kept); try { host.files.saveAnswers?.(forMeeting, kept) } catch { /* kept in memory */ } }
+    send()
+  }
+  const entryAt = (id: string, forMeeting: string) => (forMeeting === meetingId ? answers : finishedAnswers.get(forMeeting) ?? []).find(a => a.id === id)?.at ?? host.clock.now()
+
+  /**
+   * A question about the call on now (#53): a pending answer at once, then the call Ask. Stopped (signal aborted): the
+   * pending answer is taken out again and nothing is saved. The call ended while answering: the answer belongs to it,
+   * not to the next call.
    */
   async function askCall(question: string, forMeeting: string, signal?: AbortSignal): Promise<void> {
     const id = `a${++answerSeq}`
     answers = [{ id, question, text: '', at: host.clock.now(), pending: true }, ...answers]
     send()
-    let got: Omit<OleAnswer, 'id' | 'question' | 'at'> | null
-    try {
-      // the call's memory: running summary (#75), the user's notes (#77), earlier questions oldest first (#76)
-      const earlier = answers.filter(a => !a.pending && a.id !== id).slice(0, 3).reverse().map(a => ({ question: a.question, text: a.text }))
-      const answering = answerQuestion({ chat, question, context: prepared, lines: engine?.recent() ?? [], tools: liveTools(),
-        call: (n, a, opts) => call(n, a, opts), summary: summarizer?.summary(), notes: notesNow(forMeeting), earlier, directions, mentioned: sections.length > 0,
-        ...(signal ? { signal } : {}) })
-      // Stop answers at once, even when a request ignores the signal; its late result is dropped
-      answering.catch(() => {})
-      const stopped = signal && new Promise<never>((_, reject) => {
-        if (signal.aborted) reject(signal.reason)
-        else signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    const got = await answerFor(question, id, forMeeting, signal)
+    settleEntry(id, forMeeting, got && { id, question, at: entryAt(id, forMeeting), ...got })
+  }
+
+  /**
+   * A correction (#185) applied to the call memory, the live bullets and, when it names a speaker heard on the call,
+   * that speaker: the chat's line for it and its Undo. Undo puts back exactly what the correction changed while
+   * nothing else changed it since; a part changed since (a summary pass, say) gets the words swapped back instead.
+   */
+  function applyCorrection(c: OleCorrection): { line: string; undo: () => void } {
+    const listBefore = corrections
+    corrections = withCorrection(corrections, c)
+    const listAfter = corrections
+    const memoryBefore = summarizer?.memory() ?? EMPTY_MEMORY
+    const { memory: memoryAfter, counts } = correctMemory(memoryBefore, [c])
+    if (memoryAfter !== memoryBefore) summarizer?.set(memoryAfter)
+    const before = new Map<string, OleBullet>(), after = new Map<string, OleBullet>()
+    engine?.edit(b => { const n = correctBullet(b, [c]); if (n !== b) { before.set(b.id, b); after.set(b.id, n) } return n })
+    // a name the call's name attribution gave a speaker: that speaker takes the corrected name from now on
+    const speaker = c.scope ? undefined : [...speakers].find(n => n.toLowerCase() === c.find.toLowerCase())
+    if (speaker) {
+      renamed.set(speaker, c.replace); speakers.add(c.replace)
+      engine?.renameSpeaker(speaker, c.replace); summarizer?.renameSpeaker(speaker, c.replace)
+    }
+    send()
+    const undo = () => {
+      corrections = corrections === listAfter ? listBefore : corrections.filter(x => x !== c)
+      const now = summarizer?.memory()
+      if (summarizer && now && memoryAfter !== memoryBefore) {
+        summarizer.set(now === memoryAfter ? memoryBefore : correctMemory(now, [{ find: c.replace, replace: c.find, ...(c.scope ? { scope: c.scope } : {}) }]).memory)
+      }
+      engine?.edit(b => {
+        const was = before.get(b.id), fixed = after.get(b.id)
+        if (!was || !fixed) return b
+        if (b === fixed) return was
+        // pinned or rated since: only the words go back
+        if (b.text !== fixed.text || b.heard !== fixed.heard) return b
+        const back: OleBullet = { ...b, text: was.text }
+        if (was.heard === undefined) delete back.heard; else back.heard = was.heard
+        return back
       })
-      if (stopped) stopped.catch(() => {})
-      got = await (stopped ? Promise.race([answering, stopped]) : answering)
-    } catch (e) {
-      if (signal?.aborted) got = null
-      else {
-        const kind = askErrorKind(e)
-        host.log.warn(`the call Ask failed (${kind})`)
-        got = { text: `Couldn't answer (${kind}). Try again.`, ok: false }
+      if (speaker && renamed.get(speaker) === c.replace) {
+        renamed.delete(speaker)
+        engine?.renameSpeaker(c.replace, speaker); summarizer?.renameSpeaker(c.replace, speaker)
       }
     }
-    const at = (forMeeting === meetingId ? answers : finishedAnswers.get(forMeeting) ?? []).find(a => a.id === id)?.at ?? host.clock.now()
-    const answer: OleAnswer | null = got && { id, question, at, ...got }
-    const settle = (list: OleAnswer[]) => answer ? list.map(a => a.id === id ? answer : a) : list.filter(a => a.id !== id)
-    if (forMeeting === meetingId) answers = settle(answers)
-    else { const kept = settle(finishedAnswers.get(forMeeting) ?? []); finishedAnswers.set(forMeeting, kept); try { host.files.saveAnswers?.(forMeeting, kept) } catch { /* kept in memory */ } }
+    return { line: correctionLine(c, { ...counts, bullets: after.size }, !!speaker), undo }
+  }
+
+  /**
+   * A chat message (#185): the routing turn, then each action at once (the chat shows them with Undo while the answer,
+   * if any, is still coming), then the answer. Actions apply to the live call only: a call that ended meanwhile keeps
+   * its record as it was saved. Stopped: an entry with actions stays (they happened); one without is taken out.
+   */
+  async function chatCall(message: string, forMeeting: string, signal?: AbortSignal, about?: string): Promise<OleAnswer | null> {
+    const id = `a${++answerSeq}`
+    const at = host.clock.now()
+    answers = [{ id, question: message, text: '', at, pending: true }, ...answers]
     send()
+    let routed: Routed
+    try {
+      const memory = summarizer?.memory() ?? EMPTY_MEMORY
+      routed = await untilStopped(routeMessage({ chat, message, record: callMemoryText(memory), bullets: engine?.bullets() ?? [], speakers: [...speakers],
+        corrections, directions, ...(signal ? { signal } : {}) }), signal)
+    } catch (e) {
+      if (!signal?.aborted) host.log.warn(`the chat turn failed (${askErrorKind(e)})`)
+      if (signal?.aborted) { settleEntry(id, forMeeting, null); return null }
+      routed = { answer: message, notes: [], corrections: [], directions: [] }
+    }
+    const actions: OleChatAction[] = []
+    if (forMeeting === meetingId) {
+      let n = 0
+      const add = (a: Omit<OleChatAction, 'id'>, undo: () => void) => { const action = { id: `x${++n}`, ...a }; actions.push(action); undos.set(`${id}/${action.id}`, undo) }
+      // the bullet whose 📝 opened the message takes the note or direction (#174), as its own note did before
+      let noted = false
+      const noteBullet = (text: string): (() => void) => {
+        if (noted || typeof about !== 'string' || !engine) return () => {}
+        const b = engine.bullets().find(x => x.id === about)
+        if (!b) return () => {}
+        noted = true
+        const was = b.note ?? ''
+        const note = steerLine(text, NOTE_MAX)
+        engine.update(about, { note })
+        return () => { if ((engine?.bullets().find(x => x.id === about)?.note ?? '') === note) engine?.update(about, { note: was }) }
+      }
+      const callMs = Math.max(0, host.clock.now() - (callStartedAt ?? host.clock.now()))
+      for (const note of routed.notes) {
+        const back = noteBullet(note)
+        // the window showing the chat adds it to My notes, through the quick-note path (`- [mm:ss] text`)
+        add({ kind: 'note', text: 'Added to your notes', note, callMs }, back)
+      }
+      for (const c of routed.corrections) { const done = applyCorrection(c); add({ kind: 'correct', text: done.line }, done.undo) }
+      for (const d of routed.directions) {
+        directions = [...directions, d.text].slice(-DIRECTIONS_MAX)
+        const back = noteBullet(d.text)
+        add({ kind: 'direct', text: d.reply ? `Got it, ${d.reply}` : `Got it: ${d.text}` }, () => {
+          const i = directions.lastIndexOf(d.text)
+          if (i >= 0) directions = [...directions.slice(0, i), ...directions.slice(i + 1)]
+          back()
+        })
+      }
+    }
+    const withActions = actions.length ? { actions } : {}
+    if (!routed.answer) {
+      const entry: OleAnswer = { id, question: message, text: '', at, ok: true, ...withActions }
+      settleEntry(id, forMeeting, entry)
+      return entry
+    }
+    // the actions show while the answer comes
+    if (actions.length && forMeeting === meetingId) { answers = answers.map(a => a.id === id ? { ...a, ...withActions } : a); send() }
+    const got = await answerFor(routed.answer, id, forMeeting, signal)
+    const entry: OleAnswer | null = got ? { id, question: message, at: entryAt(id, forMeeting), ...got, ...withActions }
+      : actions.length ? { id, question: message, text: '', at, ok: true, ...withActions } : null
+    settleEntry(id, forMeeting, entry)
+    return entry
   }
 
   const handlers: OleHandlers = {
@@ -545,6 +688,31 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       try { await askCall(question, meetingId, ac?.signal) } finally { if (rid) asking.delete(rid) }
       return state()
     },
+    chat: async (t: unknown, requestId?: unknown, forMeeting?: unknown, about?: unknown): Promise<OleChatResult> => {
+      // the message goes into prompts: through the line cleaner (#182)
+      const message = steerLine(t, CHAT_MAX)
+      if (!message || !meetingId || liveBlocked()) return { state: state(), entry: null }
+      // a message from another meeting's note never reaches this call (#125)
+      if (forMeeting !== undefined && forMeeting !== meetingId) return { state: state(), entry: null }
+      const rid = typeof requestId === 'string' && REQUEST_ID.test(requestId) && !asking.has(requestId) ? requestId : null
+      const ac = rid ? new AbortController() : null
+      if (rid && ac) asking.set(rid, ac)
+      let entry: OleAnswer | null
+      try { entry = await chatCall(message, meetingId, ac?.signal, typeof about === 'string' ? about : undefined) } finally { if (rid) asking.delete(rid) }
+      return { state: state(), entry }
+    },
+    undo: (entryId: unknown, actionId: unknown, forMeeting?: unknown) => {
+      if (typeof entryId !== 'string' || typeof actionId !== 'string' || !meetingId) return state()
+      if (forMeeting !== undefined && forMeeting !== meetingId) return state()
+      const key = `${entryId}/${actionId}`
+      const undo = undos.get(key)
+      if (!undo) return state()
+      undos.delete(key)
+      undo()
+      answers = answers.map(a => a.id === entryId && a.actions ? { ...a, actions: a.actions.map(x => x.id === actionId ? { ...x, undone: true as const } : x) } : a)
+      send()
+      return state()
+    },
     cancelAsk: (requestId: unknown) => {
       if (typeof requestId === 'string') asking.get(requestId)?.abort()
       return state()
@@ -552,7 +720,10 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     // a saved meeting's summary, open questions and commitments (#82); null when Ole kept none
     call: (id: unknown) => {
       if (typeof id !== 'string' || !ID.test(id)) return null
-      if (id === meetingId) { const m = summarizer?.memory(); const t = topics?.topics() ?? []; return m ? (t.length ? { ...m, topics: t } : m) : null }
+      if (id === meetingId) {
+        const m = summarizer?.memory(); const t = topics?.topics() ?? []
+        return m ? { ...m, ...(corrections.length ? { corrections } : {}), ...(t.length ? { topics: t } : {}) } : null
+      }
       const found = finishedCalls.get(id)
       if (found) return found
       try { return host.files.loadCall?.(id) ?? null } catch { return null }
@@ -622,6 +793,10 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       bullets = []
       answers = []
       directions = []
+      corrections = []
+      speakers = new Set()
+      renamed = new Map()
+      undos = new Map()
       const local = providersOf(host.settings.get()).prepareOn === 'local'
       const named = host.genericTitle(m.title) ? null : m.title
       // the subject picked up from the conversation starts over with each call (#126)
@@ -696,11 +871,12 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         summary: () => summarizer?.summary() ?? '',
         notes: () => notesNow(m.id),
         directions: () => directions,
+        corrections: () => corrections,
         mentioned: () => sections.length > 0,
       }) : null
       // the running summary updates in the background from the live model (#75)
       // open questions and commitments show in the panel as they change (#82)
-      summarizer = engine ? createCallSummarizer({ chat, everyMs: o.summaryEveryMs, onChange: () => { if (meetingId === m.id) send() } }) : null
+      summarizer = engine ? createCallSummarizer({ chat, everyMs: o.summaryEveryMs, onChange: () => { if (meetingId === m.id) send() }, corrections: () => corrections }) : null
       // the call's main topics (#184): the same assistant as the bullets, at most every few minutes of call time and only
       // with new bullets; a failure keeps the list as it was and is never shown as an error
       topics = engine ? createTopicTracker({ chat, bullets: () => bullets, summary: () => summarizer?.summary() ?? '', now: () => host.clock.now(),
@@ -750,7 +926,10 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     },
     segment(seg) {
       if (seg.meetingId !== meetingId || !engine || !seg.text.trim()) return
-      const line = { speaker: seg.speaker || (seg.track === 'me' ? 'Me' : 'Them'), text: seg.text, startMs: seg.startMs }
+      const heard = seg.speaker || (seg.track === 'me' ? 'Me' : 'Them')
+      if (seg.speaker) speakers.add(seg.speaker)
+      // a speaker a correction renamed keeps the corrected name (#185)
+      const line = { speaker: renamed.get(heard) ?? heard, text: seg.text, startMs: seg.startMs }
       engine.push(line)
       summarizer?.push(line)
       topics?.push(line)
@@ -769,10 +948,14 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       pickToken++
       subject = null
       // the directions given this call go with its record, so the summary sees them (#176)
+      // the corrections, so the after-call summary and a later ole:call keep them (#185),
       // and its main topics as they stood at the end, so the finished note has the final list (#184)
       const finalTopics = topics?.topics() ?? []
-      const memory = { ...(summarizer?.memory() ?? EMPTY_MEMORY), ...(directions.length ? { directions } : {}), ...(finalTopics.length ? { topics: finalTopics } : {}) }
+      const memory = { ...(summarizer?.memory() ?? EMPTY_MEMORY), ...(directions.length ? { directions } : {}),
+        ...(corrections.length ? { corrections } : {}), ...(finalTopics.length ? { topics: finalTopics } : {}) }
       directions = []
+      corrections = []
+      undos = new Map()
       summarizer = null
       topics = null
       // the call's open questions and commitments stay with the meeting (#82)

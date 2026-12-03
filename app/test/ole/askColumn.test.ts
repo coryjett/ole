@@ -75,7 +75,10 @@ describe('the column (#148)', () => {
     const html = column(live({ answers: three }))
     expect(html).toContain('data-testid="ole-ask-column"')
     expect(html).toContain('width:320px')
-    expect(html).toContain('Answers from this call and your servers')
+    // one chat box during a call (#185): Chat, and what it is for
+    expect(html).toContain('>Chat</h2>')
+    expect(html).toContain('Ask, take notes, or correct Ole')
+    expect(html).toContain('placeholder="Chat with Ole about this call…"')
     expect(html.indexOf('One.')).toBeLessThan(html.indexOf('Two.'))
     expect(html.indexOf('Two.')).toBeLessThan(html.indexOf('Three.'))
     expect(html.indexOf('Three.')).toBeLessThan(html.indexOf('ole-ask-input'))
@@ -89,12 +92,12 @@ describe('the column (#148)', () => {
     vi.stubGlobal('localStorage', memory())
     expect(column(live({ answers: [{ id: 'p', question: 'Q?', text: '', at: 4, pending: true }, ...three] }))).toMatch(/Three\.[\s\S]*Looking…/)
   })
-  it('collapsed (remembered): a slim Ask strip with the count of answers, no box', () => {
+  it('collapsed (remembered): a slim Chat strip with the count of messages, no box', () => {
     vi.stubGlobal('localStorage', memory({ [ASK_COLUMN_KEY]: '1' }))
     const html = column(live({ answers: three }))
     expect(html).toContain('data-testid="ole-ask-strip"')
     expect(html).toContain('data-testid="ole-ask-expand"')
-    expect(html).toContain('aria-label="Open Ask, 3 answers"')
+    expect(html).toContain('aria-label="Open Chat, 3 messages"')
     expect(html).toMatch(/data-testid="ole-ask-strip-count"[^>]*>3</)
     expect(html).not.toContain('ole-ask-input')
     expect(html).not.toContain('ole-ask-column"')

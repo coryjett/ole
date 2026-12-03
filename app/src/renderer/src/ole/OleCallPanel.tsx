@@ -3,8 +3,9 @@
 // collapses to one "Transcript" line remembered on this Mac. The Ask column shows it above its answers; the bottom
 // dock of a narrow note shows Right now and Main topics only.
 import { useEffect, useState } from 'react'
-import type { OleBullet, OleTopic } from '../../../main/ole/core/types'
+import type { OleTopic } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
+import { oleChatAbout } from './oleAskDock'
 import { OleBullets } from './OleBullets'
 import { OleCallLists } from './OleCallLists'
 import { callTime } from './oleTabs'
@@ -69,17 +70,16 @@ export function OleLiveTranscript({ meetingId, initial = [] }: { meetingId: stri
 /**
  * What the call's side panel shows above Ask (#184), for this note's call only: Right now, Main topics, open
  * questions, the transcript. compact (the bottom dock of a narrow note): Right now and Main topics only.
- * addNote: a note on a bullet also goes to My notes, as on the Live tab (#174).
+ * 📝 on a Right now card focuses the chat about that bullet (#185), exactly as on the Live tab.
  */
-export function OleCallInsights({ state, meetingId, compact = false, addNote, transcript }: { state: OleLiveState; meetingId: string; compact?: boolean
-  addNote?: (text: string) => boolean
+export function OleCallInsights({ state, meetingId, compact = false, transcript }: { state: OleLiveState; meetingId: string; compact?: boolean
   /** transcript lines to start from (tests) */
   transcript?: PanelLine[] }) {
   if (state.meetingId !== meetingId) return null
   return <div data-testid={compact ? 'ole-dock-insights' : 'ole-call-insights'} className="flex flex-col gap-3">
     <OleBullets bullets={state.bullets} prepared={state.prepared} maxHeight="none" header={false} spotlight earlier={false}
       onPin={(id, on) => void window.yogurt.ole.pinBullet(id, on)} onRate={(id, r) => void window.yogurt.ole.rateBullet(id, r)}
-      onNote={(b: OleBullet, text) => { void window.yogurt.ole.noteBullet(b.id, text); addNote?.(`${text} (re: ${b.text})`) }} />
+      onNote={b => { oleChatAbout(meetingId, { id: b.id, text: b.text }) }} />
     <OleMainTopics topics={state.topics} />
     {!compact && <OleCallLists openQuestions={state.openQuestions} />}
     {!compact && <OleLiveTranscript meetingId={meetingId} initial={transcript} />}

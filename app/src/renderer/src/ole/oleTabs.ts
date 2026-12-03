@@ -1,4 +1,4 @@
-// Ole's tabs on the note page (#108): which exist, which one shows, the Live badge and the quick note. Pure, so it is
+// Ole's tabs on the note page (#108): which exist, which one shows, the Live badge and the notes the chat adds (#185). Pure, so it is
 // tested without a DOM.
 import type { WidgetView } from '../../../shared/types'
 
@@ -64,18 +64,19 @@ export function appendQuickNote(mine: string, text: string, elapsedMs: number): 
   return `${mine.replace(/\n+$/, '')}\n${line}`
 }
 
-/** the quick-note bar's keys: Enter adds (never Shift+Enter or mid-composition), Esc leaves the field */
-export function quickNoteKey(e: { key: string; shiftKey?: boolean; isComposing?: boolean }): 'add' | 'leave' | null {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) return 'add'
-  if (e.key === 'Escape') return 'leave'
+/**
+ * My notes without the line appendQuickNote added for this text (#185, Undo on a note from the chat): the last
+ * `- [mm:ss] text` line for it goes. null when there is none (the person already removed or changed it).
+ */
+export function withoutQuickNote(mine: string, text: string): string | null {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (!clean) return null
+  const lines = mine.split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /^- \[\d{2,}:\d{2}\] (.*)$/.exec(lines[i])
+    if (m && m[1] === clean) return [...lines.slice(0, i), ...lines.slice(i + 1)].join('\n').replace(/\n+$/, '')
+  }
   return null
-}
-
-/** a quick-note line: one starting with ">" is a direction for Ole (#176), anything else goes to My notes; null when empty */
-export function quickNoteTarget(text: string): { steer: string } | { note: string } | null {
-  const t = text.trim()
-  if (t.startsWith('>')) { const d = t.slice(1).trim(); return d ? { steer: d } : null }
-  return t ? { note: t } : null
 }
 
 /** what Ask stays under: the session cuts a question at this many characters */
