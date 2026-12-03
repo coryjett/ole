@@ -164,6 +164,11 @@ describe('the shared knowledge cache (#198)', () => {
     expect(hits[0]).toMatchObject({ tool: 'get_doc', args: { id: 'okta' } })
     expect(index.search('kubernetes')).toEqual([])
     expect(index.search('"; DROP TABLE')).toEqual([])
+    // the capitalized words the docs use at least twice are its product terms
+    k.put({ name: 'd__get_doc', server: 'Docs', tool: 'get_doc', args: { id: 'okta2' }, result: 'Okta SCIM provisioning', kind: 'docs' })
+    index.rebuild(k.mostUsed(500))
+    expect(index.terms().has('okta')).toBe(true)
+    expect(index.terms().has('rate')).toBe(false)
   })
 
   it('in memory only while the keystore is unavailable', () => {

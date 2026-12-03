@@ -48,20 +48,26 @@ const FILLER = new Set(('a an the and or but of to in on at by for with from int
   + 'where why how if about as so not no yes any some all more most very just also than then go deeper detail behind').split(' '))
 
 /**
- * The query cut down to product and feature terms, for a docs search (the rule every prompt states: never an
- * organization's or person's name in a search of documentation): every capitalized word goes, at the start of a
- * sentence too (a name or not), and so does every word of a name Ole knows for this call (`names`: the matched record,
- * the people heard, the focus). What stays: lower-case words, and terms that look like a product or feature
- * (CamelCase, ALLCAPS, anything with a digit or a version). '' when nothing is left.
+ * The query cut down to an allowlist of terms, for a docs search (never an organization's or person's name in a search
+ * of documentation): a version or anything with a digit, ALLCAPS, CamelCase, a product or feature term the docs index
+ * knows (`productTerms`, lower case), and plain lower-case words. Never a capitalized word the index doesn't know (a
+ * name or not, at a sentence start too), anything with '@' or the shape of a domain, or any word of a name Ole knows
+ * for this call (`names`: the matched record, the people heard and the attendees, the focus), in any case. '' when
+ * nothing is left.
  */
-export function docsQuery(query: string, names: readonly string[]): string {
+export function docsQuery(query: string, names: readonly string[], productTerms: ReadonlySet<string> = new Set()): string {
   const known = new Set(names.flatMap(n => n.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []))
-  const kept = query.split(/\s+/).map(raw => raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+#]+$/gu, '').replace(/['’]s$/, '')).filter(tok => {
-    if (!tok || known.has(tok.toLowerCase()) || FILLER.has(tok.toLowerCase())) return false
-    const product = /\d/.test(tok) || /^[A-Z0-9]{2,}s?$/.test(tok) || /^[a-z]+[A-Z][A-Za-z0-9]*$|^[A-Z][a-z0-9]*[A-Z][A-Za-z0-9]*$/.test(tok)
-    if (product) return true
-    // a capitalized word may be a name: never sent
-    return !/^\p{Lu}/u.test(tok)
+  const kept = query.split(/\s+/).filter(raw => !raw.includes('@')).map(raw => raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+#]+$/gu, '').replace(/['’]s$/, '')).filter(tok => {
+    if (!tok) return false
+    const low = tok.toLowerCase()
+    if (known.has(low) || FILLER.has(low)) return false
+    // a domain or host name: letters on both sides of a dot (example.com, api.example.io)
+    if (/\p{L}[\p{L}\p{N}-]*\.[\p{L}]{2,}/u.test(tok) || /[/\\:]/.test(tok)) return false
+    if (/^v?\d+(?:\.\d+)*[a-z]?$/i.test(tok) || /\d/.test(tok)) return true
+    if (/^[A-Z]{2,}\d*s?$/.test(tok)) return true
+    if (/^[a-z]+[A-Z][A-Za-z0-9]*$|^[A-Z][a-z0-9]*[A-Z][A-Za-z0-9]*$/.test(tok)) return true
+    if (productTerms.has(low)) return true
+    return /^[\p{Ll}]+(?:-[\p{Ll}]+)*$/u.test(tok)
   })
   return clean(kept.join(' '))
 }
@@ -78,6 +84,8 @@ export function createFinder(o: {
   store: () => LocalStore | null | undefined
   /** names Ole knows for this call (the matched record, the people heard, the focus): never sent to a docs search */
   names: () => readonly string[]
+  /** product and feature terms the docs index knows (lower case): the only capitalized words a docs query may keep */
+  productTerms?: () => ReadonlySet<string>
   /** the servers the person marked as knowledge: the docs tier asks and shares only their tools (knowledge.ts) */
   knowledgeServers?: () => ReadonlySet<string>
   now?: () => number
@@ -134,7 +142,7 @@ export function createFinder(o: {
           hits = (o.index?.()?.search(q, HITS_MAX) ?? []).map(h => ({ from: 'index' as const, name: h.name, argsJson: JSON.stringify(h.args), server: h.server, tool: h.tool, result: h.text }))
         } catch { hits = [] }
       }
-      const answerKey = { name: `finder__${kind}`, args: { query: docsQuery(q, o.names()) } }
+      const answerKey = { name: `finder__${kind}`, args: { query: docsQuery(q, o.names(), o.productTerms?.() ?? new Set()) } }
       if (!hits.length && shared && answerKey.args.query) {
         let before: string | undefined
         try { before = o.knowledge?.()?.get(answerKey.name, answerKey.args) } catch { before = undefined }

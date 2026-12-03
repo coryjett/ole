@@ -146,12 +146,19 @@ export type KnowledgeIndex = {
   /** replaces the index with these documents, in one transaction */
   rebuild(docs: readonly KnowledgeEntry[]): void
   search(query: string, limit?: number): IndexHit[]
+  /** capitalized product and feature words the indexed docs use at least twice, lower case (finder.ts docsQuery) */
+  terms(): ReadonlySet<string>
 }
 
 /** the search index (#198): an FTS5 table in the same database, rebuilt from the most used docs and release notes */
 export function createKnowledgeIndex(o: { db: ContextDb }): KnowledgeIndex {
+  let terms = new Set<string>()
   return {
+    terms: () => terms,
     rebuild(docs) {
+      const counts = new Map<string, number>()
+      for (const e of docs.slice(0, INDEX_DOCS_MAX)) for (const w of e.result.match(/\b[A-Z][A-Za-z0-9]{2,}\b/g) ?? []) counts.set(w.toLowerCase(), (counts.get(w.toLowerCase()) ?? 0) + 1)
+      terms = new Set([...counts].filter(([, n]) => n >= 2).map(([w]) => w))
       const { db: d } = o.db.get()
       inTransaction(d, () => {
         d.exec('DELETE FROM ole_docs_index')

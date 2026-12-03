@@ -1,7 +1,7 @@
 // The call's local store (#198): Prepare's own lookups, then narrow reads of the matched record's data, fetched with
 // the briefing; as a prompt section; and read through before any server.
 import { describe, expect, it, vi } from 'vitest'
-import { buildLocalStore, fromStore, knownIds, localRecordsText, planPrefetch, recordKindOf, LOCAL_CAP } from '../../src/main/ole/core/prefetch'
+import { buildLocalStore, capturing, fromStore, knownIds, localRecordsText, planPrefetch, recordKindOf, LOCAL_CAP } from '../../src/main/ole/core/prefetch'
 import { exactKey } from '../../src/main/ole/core/callKey'
 import type { LocalEntry, OleTool } from '../../src/main/ole/core/types'
 
@@ -30,9 +30,9 @@ const seed: LocalEntry[] = [
 describe('prefetch (#198)', () => {
   it('reads the record ids from what Prepare passed and got back', () => {
     const known = knownIds(seed)
-    expect(known.get('orgid')).toBe('O1')
+    expect(known.get('orgid')).toEqual([{ value: 'O1', server: 'Source' }])
     // a nested { lastThread: { id } } reads as lastthreadid
-    expect(known.get('lastthreadid')).toBe('T9')
+    expect(known.get('lastthreadid')).toEqual([{ value: 'T9', server: 'Source' }])
     // a plain "name" is not an id
     expect(known.has('name')).toBe(false)
   })
@@ -56,7 +56,7 @@ describe('prefetch (#198)', () => {
       { name: 'src__search_orgs', server: 'Source', tool: 'search_orgs', args: { company_name: 'Acme Corp' }, result: JSON.stringify({ other: { company: 'Globex' } }), at: 0 },
     ]
     const known = knownIds(entries)
-    expect(known.get('companyname')).toBe('Acme Corp')
+    expect(known.get('companyname')?.[0].value).toBe('Acme Corp')
     // a name in a result is never taken: it may be any organization's
     expect(known.has('company')).toBe(false)
     const tools = [byName('list_people', { openWorld: false }), byName('get_project_status', { openWorld: true }), byName('get_doc_page', { description: 'Search the public documentation' })]
@@ -64,6 +64,37 @@ describe('prefetch (#198)', () => {
     // not the call's record: nothing carries it
     expect(planPrefetch(tools, known, new Set(), 10, ['Initech'])).toEqual([])
     expect(planPrefetch(tools, known, new Set(), 10)).toEqual([])
+  })
+
+  it('an id one server gave is only ever sent back to that server', () => {
+    const fromA: LocalEntry[] = [{ name: 'a__search_orgs', server: 'A', tool: 'search_orgs', args: { query: 'x' }, result: JSON.stringify({ org: { id: 'A-7' } }), at: 0 }]
+    const onA = { ...tool('get_org_profile', { org_id: { type: 'string' } }, ['org_id']), name: 'a__get_org_profile', serverId: 'a', serverName: 'A' }
+    const onB = { ...tool('get_org_profile', { org_id: { type: 'string' } }, ['org_id']), name: 'b__get_org_profile', serverId: 'b', serverName: 'B' }
+    const plan = planPrefetch([onA, onB], knownIds(fromA), new Set())
+    expect(plan.map(p => [p.tool.name, p.args])).toEqual([['a__get_org_profile', { org_id: 'A-7' }]])
+    // the same name with its own id on B: each server gets its own
+    const both = knownIds([...fromA, { name: 'b__search_orgs', server: 'B', tool: 'search_orgs', args: { query: 'x' }, result: JSON.stringify({ org: { id: 'B-1' } }), at: 0 }])
+    expect(planPrefetch([onA, onB], both, new Set()).map(p => p.args.org_id)).toEqual(['A-7', 'B-1'])
+  })
+
+  it('a slow result from one Prepare never lands in a later one\'s store', async () => {
+    let release!: (v: string) => void
+    const call = vi.fn((name: string) => name === 'src__slow' ? new Promise<string>(r => { release = r }) : Promise.resolve(`${name} result`))
+    let current: LocalEntry[] | null = []
+    const first = current
+    const wrapped = capturing(call, () => current, n => ({ serverName: 'Source', tool: n.replace('src__', '') }), () => 0)
+    const slow = wrapped('src__slow', '{}')
+    // a new Prepare starts before the slow result comes back
+    const second: LocalEntry[] = []
+    current = second
+    await wrapped('src__fast', '{}')
+    release('slow result')
+    await slow
+    expect(second.map(e => e.tool)).toEqual(['fast'])
+    expect(first.map(e => e.tool)).toEqual(['slow'])
+    current = null
+    await wrapped('src__fast', '{}')
+    expect(second).toHaveLength(1)
   })
 
   it('builds the store from the seed and the prefetch, in parallel, leaving out failures and empty results', async () => {

@@ -46,12 +46,20 @@ const primitive = (v: unknown): v is string | number => (typeof v === 'string' &
 /**
  * The record ids the briefing's lookups used or returned (#198), by normalized name (accountid, opportunityid): the
  * arguments Prepare passed first, then fields of the results (a nested `account: { id }` reads as accountid; only the
- * first element of a list, the record a result leads with). The first value seen for a name wins.
+ * first element of a list, the record a result leads with). The first value seen for a name on a server wins. Each
+ * value keeps the server it came from: an id is only ever sent back to that server (planPrefetch).
  */
-export function knownIds(entries: ReadonlyArray<Pick<LocalEntry, 'args' | 'result'>>): Map<string, string | number> {
-  const known = new Map<string, string | number>()
-  const put = (key: string, v: unknown) => { const k = norm(key); if (ID_LIKE(key) && primitive(v) && !known.has(k)) known.set(k, v) }
-  for (const e of entries) for (const [k, v] of Object.entries(e.args ?? {})) put(k, v)
+export type KnownIds = Map<string, Array<{ value: string | number; server: string }>>
+export function knownIds(entries: ReadonlyArray<Pick<LocalEntry, 'args' | 'result' | 'server'>>): KnownIds {
+  const known: KnownIds = new Map()
+  let server = ''
+  const put = (key: string, v: unknown) => {
+    const k = norm(key)
+    if (!ID_LIKE(key) || !primitive(v)) return
+    const list = known.get(k) ?? []
+    if (!list.some(x => x.server === server)) { list.push({ value: v, server }); known.set(k, list) }
+  }
+  for (const e of entries) { server = e.server; for (const [k, v] of Object.entries(e.args ?? {})) put(k, v) }
   // from results only ids: a name or domain in a result may be any organization's (a competitor, a partner)
   const putId = (key: string, v: unknown) => { if (ID_ARG(key)) put(key, v) }
   const walk = (v: unknown, parent: string, depth: number) => {
@@ -67,6 +75,7 @@ export function knownIds(entries: ReadonlyArray<Pick<LocalEntry, 'args' | 'resul
   for (const e of entries) {
     let parsed: unknown
     try { parsed = JSON.parse(e.result) } catch { continue }
+    server = e.server
     walk(parsed, '', 0)
   }
   return known
@@ -82,7 +91,7 @@ type Schema = { properties?: Record<string, { type?: unknown }>; required?: unkn
  * only when it is the call's matched record (`allowedNames`, the anonymity allowlist, #109): never another
  * organization's name. Without that, the argument is left out, and a tool that requires it is not asked.
  */
-export function planPrefetch(tools: readonly OleTool[], known: ReadonlyMap<string, string | number>, have: ReadonlySet<string>, max = PREFETCH_MAX, allowedNames: readonly string[] = [],
+export function planPrefetch(tools: readonly OleTool[], known: KnownIds, have: ReadonlySet<string>, max = PREFETCH_MAX, allowedNames: readonly string[] = [],
   /** tools the servers' warm-up prompts name (narrowForPrepare's first list when a prompt names any): asked first */
   preferred: ReadonlySet<string> = new Set()): Array<{ tool: OleTool; args: Record<string, unknown> }> {
   const out: Array<{ tool: OleTool; args: Record<string, unknown>; order: number }> = []
@@ -94,7 +103,9 @@ export function planPrefetch(tools: readonly OleTool[], known: ReadonlyMap<strin
     const required = Array.isArray(schema.required) ? schema.required.filter((r): r is string => typeof r === 'string') : []
     const args: Record<string, unknown> = {}
     const fill = (name: string): boolean => {
-      const v = known.get(norm(name))
+      const values = known.get(norm(name)) ?? []
+      // an id only goes back to the server that gave it; a name may go to any, through the names gate below
+      const v = NAME_ARG(name) ? values[0]?.value : values.find(x => x.server === tool.serverName)?.value
       if (v === undefined) return false
       if (NAME_ARG(name) && !(mayGetNames(tool) && namesRecord(String(v), allowedNames))) return false
       const type = props[name]?.type
@@ -185,3 +196,21 @@ export function localRecordsText(store: LocalStore | null | undefined, cap = LOC
 
 /** the heading the local records go under in a prompt; their facts are cited by the record named in each block */
 export const LOCAL_HEADING = 'Local records for this call (fetched with the briefing; cite the record each fact came from, never this heading)'
+
+/**
+ * A tool call that also hands every usable result to the run that asked for it (#198): the receiving buffer is read
+ * when the call starts, never when it ends, so a slow result from one Prepare never lands in a later one's store.
+ */
+export function capturing(call: SourceCall, current: () => LocalEntry[] | null, toolOf: (name: string) => Pick<OleTool, 'serverName' | 'tool'> | undefined, now: () => number): SourceCall {
+  return async (name, argsJson, opts) => {
+    const into = current()
+    const result = await call(name, argsJson, opts)
+    if (into && usable(result)) {
+      const t = toolOf(name)
+      let args: unknown = null
+      try { args = argsJson?.trim() ? JSON.parse(argsJson) : {} } catch { args = null }
+      if (t && args && typeof args === 'object' && !Array.isArray(args)) into.push({ name, server: t.serverName, tool: t.tool, args: args as Record<string, unknown>, result, at: now() })
+    }
+    return result
+  }
+}

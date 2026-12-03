@@ -28,7 +28,7 @@ import { createTopicTracker, type TopicTracker } from './topics'
 import { buildReplayFixture, exportFileName } from './replayExport'
 import { cleanOrg, matchedOrg, titleWithOrg } from './orgTitle'
 import { createLiveLookup, liveTimeoutOf } from './liveLookup'
-import { buildLocalStore, usable } from './prefetch'
+import { buildLocalStore, capturing, usable } from './prefetch'
 import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
 import { createAccountStore, freshMsOf, retentionDaysOf, type StoredEntry } from './accountStore'
 import { createKnowledgeCache, createKnowledgeIndex, INDEX_DOCS_MAX, knowledgeKindOf, knowledgeMbOf, knowledgeServers } from './knowledge'
@@ -324,18 +324,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     tools = servers.length ? await collectTools(servers, u => failed.push(u)) : []
     unavailable = failed
     const runner = createToolRunner(servers, tools)
-    call = async (name, argsJson, opts) => {
-      const result = await runner.call(name, argsJson, opts)
-      // while Prepare runs, what its lookups return seeds the call's local store (#198)
-      const into = capture
-      if (into && usable(result)) {
-        const t = tools.find(x => x.name === name)
-        let args: unknown = null
-        try { args = argsJson?.trim() ? JSON.parse(argsJson) : {} } catch { args = null }
-        if (t && args && typeof args === 'object' && !Array.isArray(args)) into.push({ name, server: t.serverName, tool: t.tool, args: args as Record<string, unknown>, result, at: host.clock.now() })
-      }
-      return result
-    }
+    // while Prepare runs, what its lookups return seeds the call's local store (#198); the run is fixed when a call starts
+    call = capturing((name, argsJson, opts) => runner.call(name, argsJson, opts), () => capture, name => tools.find(x => x.name === name), () => host.clock.now())
     toolsLoadedAt = host.clock.now()
   }
 
@@ -381,6 +371,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     live, tools: () => liveTools(), store: () => hasMatchedRecord(prepared) ? prepared?.local : null,
     names: () => [...(prepared?.records ?? []), ...speakers, ...(prepared?.focus ? [prepared.focus] : []), ...(prepared?.meetingTitle ? [prepared.meetingTitle] : [])],
     knowledgeServers: () => knowledgeServers(serversOf(host.settings.get())),
+    productTerms: () => docsIndex?.terms() ?? new Set(),
     now: () => host.clock.now(), recorder: () => latency, index: () => docsIndex, knowledge: () => knowledge,
   })
 

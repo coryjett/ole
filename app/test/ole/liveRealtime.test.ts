@@ -200,6 +200,12 @@ describe('the one lookup entry point (#198)', () => {
     const q = docsQuery('Dana asked whether Example Org can use SAML with Gateway 2.3 and OpenShift', ['Dana Whitfield', 'Example Org'])
     expect(q).toBe('asked whether use SAML 2.3 OpenShift')
     expect(docsQuery('Sam Ortiz', [])).toBe('')
+    // emails and domains never go; a lower-case name Ole knows doesn't either, in any case
+    expect(docsQuery('mail dana@example.com about api.example.io sso', ['Dana Whitfield'])).toBe('mail sso')
+    expect(docsQuery('can ortiz see the SAML page', ['Sam ORTIZ'])).toBe('see SAML page')
+    // a capitalized product word goes only when the docs index knows it
+    expect(docsQuery('Okta groups with Gateway', [])).toBe('groups')
+    expect(docsQuery('Okta groups with Gateway', [], new Set(['okta']))).toBe('Okta groups')
     expect(docsQuery('how does sso work for dana', ['Dana Whitfield'])).toBe('sso work')
   })
 
