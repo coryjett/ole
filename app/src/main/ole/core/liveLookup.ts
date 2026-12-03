@@ -8,8 +8,9 @@ import type { LocalStore, OleTool } from './types'
 import type { CallToolFn } from './bullets'
 import type { SourceCall } from './meetingSource'
 import type { LatencyRecorder } from './latency'
-import { callKey } from './callKey'
+import { exactKey } from './callKey'
 import { fromStore, usable } from './prefetch'
+import { knowledgeKindOf, type KnowledgeCache } from './knowledge'
 
 /** the per-request timeout during a call when the settings name none */
 export const LIVE_TIMEOUT_MS = 2_500
@@ -61,11 +62,17 @@ export function createLiveLookup(o: {
   recorder?: () => LatencyRecorder | null
   callTtlMs?: number
   accountTtlMs?: number
+  /** the shared cache of docs, release notes and issues (knowledge.ts): asked before the server, filled after it */
+  knowledge?: () => KnowledgeCache | null
+  /** the servers the person marked as knowledge: only their tools may share results across accounts */
+  knowledgeServers?: () => ReadonlySet<string>
 }): LiveLookup {
   const now = o.now ?? Date.now
   const after = o.after ?? ((ms: number, fn: () => void) => { setTimeout(fn, ms) })
   const callTtl = o.callTtlMs ?? CALL_TTL_MS, accountTtl = o.accountTtlMs ?? ACCOUNT_TTL_MS
   let callCache = new Map<string, Cached>()
+  /** bumped on every new call: a request from an earlier call never writes into this one's caches */
+  let generation = 0
   const accounts = new Map<string, Map<string, Cached>>()
   /** requests running now, by key: an identical lookup waits on the same one */
   const inflight = new Map<string, Promise<string>>()
@@ -78,8 +85,8 @@ export function createLiveLookup(o: {
     if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!)
   }
   const fresh = (c: Cached | undefined, ttl: number) => c && now() - c.at <= ttl ? c.result : undefined
-  const accountCache = (create: boolean): Map<string, Cached> | null => {
-    const a = o.account()?.trim().toLowerCase()
+  const accountOf = () => o.account()?.trim().toLowerCase() || null
+  const accountCache = (a: string | null, create: boolean): Map<string, Cached> | null => {
     if (!a) return null
     let m = accounts.get(a)
     if (!m && create) {
@@ -102,12 +109,16 @@ export function createLiveLookup(o: {
     const running = inflight.get(key)
     if (running) return running
     const started = now()
+    // where its result may go is decided now: the call and the account it was asked for, never the ones current when it ends
+    const gen = generation, cache = callCache, account = accountOf()
     let p: Promise<string>
     try { p = Promise.resolve(o.call(name, argsJson, { timeoutMs: LATE_TIMEOUT_MS })) } catch (e) { p = Promise.reject(e) }
     const done = p.then(result => {
       const ok = usable(result)
       record(name, ok || !/^error:/i.test(result.trim()) ? 'ok' : 'error', now() - started)
-      if (ok) { put(callCache, key, result); const a = accountCache(true); if (a) put(a, key, result) }
+      if (ok && gen === generation) { put(cache, key, result); const a = accountCache(account, true); if (a) put(a, key, result) }
+      // not about a customer: shared with every later call, whatever its account (a dropped call's result too)
+      if (ok) shareKnowledge(name, argsJson, result)
       return result
     }, e => { record(name, 'error', now() - started); throw e })
     const tracked = done.finally(() => { inflight.delete(key); lateOnes.delete(key) })
@@ -116,15 +127,35 @@ export function createLiveLookup(o: {
     return tracked
   }
 
+  const knowledgeOf = (name: string) => {
+    const t = o.tools().find(x => x.name === name)
+    const kind = t && o.knowledge ? knowledgeKindOf(t, o.knowledgeServers?.() ?? new Set()) : null
+    return kind && t ? { t, kind } : null
+  }
+  const shareKnowledge = (name: string, argsJson: string, result: string) => {
+    const k = knowledgeOf(name)
+    if (!k) return
+    try {
+      const args = argsJson?.trim() ? JSON.parse(argsJson) as Record<string, unknown> : {}
+      o.knowledge?.()?.put({ name, server: k.t.serverName, tool: k.t.tool, args, result, kind: k.kind })
+    } catch { /* a cache that can't take it never breaks a lookup */ }
+  }
+
   return {
     async call(name, argsJson, opts) {
       let args: unknown
       try { args = argsJson?.trim() ? JSON.parse(argsJson) : {} } catch { return o.call(name, argsJson, opts) }
-      const key = callKey(name, args)
+      // the account is part of every cache key: a call that switches record mid-call never reads the other's answers
+      const key = `${accountOf() ?? ''}\0${exactKey(name, args)}`
       const local = fromStore(o.store(), name, args)
       if (local !== undefined) { record(name, 'store'); return local }
-      const cached = fresh(callCache.get(key), callTtl) ?? fresh(accountCache(false)?.get(key), accountTtl)
+      const cached = fresh(callCache.get(key), callTtl) ?? fresh(accountCache(accountOf(), false)?.get(key), accountTtl)
       if (cached !== undefined) { record(name, 'cache'); return cached }
+      if (knowledgeOf(name) && args && typeof args === 'object' && !Array.isArray(args)) {
+        let shared: string | undefined
+        try { shared = o.knowledge?.()?.get(name, args as Record<string, unknown>) } catch { shared = undefined }
+        if (shared !== undefined) { record(name, 'cache'); put(callCache, key, shared); return shared }
+      }
       opts?.signal?.throwIfAborted()
       const req = request(name, argsJson, key)
       const ms = o.timeoutMs?.() ?? LIVE_TIMEOUT_MS
@@ -143,8 +174,9 @@ export function createLiveLookup(o: {
     late(name, argsJson) {
       let args: unknown
       try { args = argsJson?.trim() ? JSON.parse(argsJson) : {} } catch { return undefined }
-      return lateOnes.get(callKey(name, args))
+      return lateOnes.get(`${accountOf() ?? ''}\0${exactKey(name, args)}`)
     },
-    newCall() { callCache = new Map() },
+    // requests of the call before keep running but are never shared with, cached in or handed to this one
+    newCall() { generation++; callCache = new Map(); inflight.clear(); lateOnes.clear() },
   }
 }

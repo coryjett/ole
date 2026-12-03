@@ -7,6 +7,7 @@ import type { Upcoming } from './calendarMatch'
 import type { RecordedCall } from './turnRecorder'
 import type { ExportSegment } from './replayExport'
 import type { GenericTitle } from './titles'
+import type { ContextDb } from './contextDb'
 
 /** Ole's fields in the host's settings. The host stores them as it likes (Yogurt: settings.json) */
 export type OleSettings = {
@@ -30,6 +31,14 @@ export type OleSettings = {
   oleAutoPrepare?: boolean
   oleAutoPrepareLead?: number
   oleFeedback?: { useful: string[]; notUseful: string[] }
+  /** a live lookup's timeout in ms during a call (#198); 2500 unless set, clamped to 500..10000 (liveLookup.ts) */
+  oleLiveLookupTimeoutMs?: number
+  /** prefetched records are reused this many hours (#198); 4 unless set (accountStore.ts) */
+  olePrefetchFreshHours?: number
+  /** an account's prefetched records go after this many days unused (#198); 90 unless set (accountStore.ts) */
+  olePrefetchRetentionDays?: number
+  /** the shared knowledge cache's size in MB (#198); 200 unless set (knowledge.ts) */
+  oleKnowledgeCacheMb?: number
 }
 
 /** the host's settings, read fresh on each call so a change applies at once */
@@ -90,6 +99,11 @@ export type OleHost = {
   /** the clock and the session's background timers (server checks, auto-prepare); timers must not keep the process alive */
   clock: { now(): number; after(ms: number, fn: () => void): void; every(ms: number, fn: () => void): void }
   log: { warn(message: string, error?: unknown): void }
+  /**
+   * Ole's own database for prefetched records and the knowledge cache (#198, contextDb.ts); absent: nothing is kept
+   * beyond the call. The host decides whether it may write to disk (the OS keystore is available).
+   */
+  contextDb?: ContextDb
 }
 
 /** the host's own model, handed over once it exists (Prepare on this computer, #5) */

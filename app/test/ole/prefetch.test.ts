@@ -1,51 +1,69 @@
 // The call's local store (#198): Prepare's own lookups, then narrow reads of the matched record's data, fetched with
 // the briefing; as a prompt section; and read through before any server.
 import { describe, expect, it, vi } from 'vitest'
-import { buildLocalStore, fromStore, kindOf, knownIds, localRecordsText, planPrefetch, LOCAL_CAP } from '../../src/main/ole/core/prefetch'
+import { buildLocalStore, fromStore, knownIds, localRecordsText, planPrefetch, recordKindOf, LOCAL_CAP } from '../../src/main/ole/core/prefetch'
+import { exactKey } from '../../src/main/ole/core/callKey'
 import type { LocalEntry, OleTool } from '../../src/main/ole/core/types'
 
+// a neutral fake server: an organization's profile, its people, its projects, open items, files; nothing any real
+// server is known to offer
 const tool = (name: string, properties: Record<string, { type: string }> = {}, required: string[] = []): OleTool =>
-  ({ name: `crm__${name}`, serverId: 'crm', serverName: 'CRM', tool: name, description: '', parameters: { type: 'object', properties, required } })
-const byAccount = (name: string, required = true) => tool(name, { account_id: { type: 'string' } }, required ? ['account_id'] : [])
+  ({ name: `src__${name}`, serverId: 'src', serverName: 'Source', tool: name, description: '', parameters: { type: 'object', properties, required } })
+const byOrg = (name: string, required = true) => tool(name, { org_id: { type: 'string' } }, required ? ['org_id'] : [])
 
 const TOOLS = [
-  tool('search_accounts', { query: { type: 'string' } }, ['query']),
-  byAccount('get_account_summary'),
-  byAccount('get_contacts'),
-  byAccount('get_opportunities'),
-  byAccount('get_poc_tracker'),
-  byAccount('get_action_items', false),
-  byAccount('get_competitive_analysis'),
-  byAccount('list_account_documents'),
-  byAccount('get_call_transcript'),
-  tool('get_call_brief', { call_id: { type: 'string' } }, ['call_id']),
-  tool('list_accounts'),
-  tool('create_note', { account_id: { type: 'string' } }, ['account_id']),
+  tool('search_orgs', { query: { type: 'string' } }, ['query']),
+  byOrg('get_org_profile'),
+  byOrg('list_people'),
+  byOrg('get_project_status'),
+  byOrg('list_open_items', false),
+  byOrg('get_org_transcript'),
+  tool('get_thread', { thread_id: { type: 'string' } }, ['thread_id']),
+  tool('list_orgs'),
+  tool('create_item', { org_id: { type: 'string' } }, ['org_id']),
 ]
 const seed: LocalEntry[] = [
-  { name: 'crm__search_accounts', server: 'CRM', tool: 'search_accounts', args: { query: 'Acme' }, result: JSON.stringify([{ name: 'Acme', id: 'A1' }]), at: 0 },
-  { name: 'crm__get_account_summary', server: 'CRM', tool: 'get_account_summary', args: { account_id: 'A1' }, result: JSON.stringify({ account: { id: 'A1', name: 'Acme' }, lastCall: { id: 'C9' } }), at: 0 },
+  { name: 'src__search_orgs', server: 'Source', tool: 'search_orgs', args: { query: 'Example Org' }, result: JSON.stringify([{ name: 'Example Org', id: 'O1' }]), at: 0 },
+  { name: 'src__get_org_profile', server: 'Source', tool: 'get_org_profile', args: { org_id: 'O1' }, result: JSON.stringify({ org: { id: 'O1', name: 'Example Org' }, lastThread: { id: 'T9' } }), at: 0 },
 ]
 
 describe('prefetch (#198)', () => {
   it('reads the record ids from what Prepare passed and got back', () => {
     const known = knownIds(seed)
-    expect(known.get('accountid')).toBe('A1')
-    // a nested { lastCall: { id } } reads as lastcallid
-    expect(known.get('lastcallid')).toBe('C9')
+    expect(known.get('orgid')).toBe('O1')
+    // a nested { lastThread: { id } } reads as lastthreadid
+    expect(known.get('lastthreadid')).toBe('T9')
     // a plain "name" is not an id
     expect(known.has('name')).toBe(false)
   })
 
-  it('plans one narrow read per kind: never a search, a list of everything, a transcript, a write or a repeat', () => {
-    const have = new Set(['crm__get_account_summary {"account_id":"a1"}'])
+  it('plans narrow reads from the ids alone: never a search, a read of everything, a transcript, a write or a repeat', () => {
+    const have = new Set([exactKey('src__get_org_profile', { org_id: 'O1' })])
     const plan = planPrefetch(TOOLS, knownIds(seed), have)
-    expect(plan.map(p => p.tool.tool)).toEqual(['get_contacts', 'get_opportunities', 'get_poc_tracker', 'get_action_items', 'get_competitive_analysis', 'list_account_documents'])
+    expect(plan.map(p => p.tool.tool)).toEqual(['list_people', 'get_project_status', 'list_open_items'])
     // an optional id argument is filled, so the read is about this record only
-    expect(plan.find(p => p.tool.tool === 'get_action_items')!.args).toEqual({ account_id: 'A1' })
-    // get_call_brief needs call_id, which nothing gave: not asked
-    expect(plan.some(p => p.tool.tool === 'get_call_brief')).toBe(false)
+    expect(plan.find(p => p.tool.tool === 'list_open_items')!.args).toEqual({ org_id: 'O1' })
+    // get_thread needs thread_id, which nothing gave as such: not asked
+    expect(plan.some(p => p.tool.tool === 'get_thread')).toBe(false)
     expect(planPrefetch(TOOLS, knownIds(seed), have, 2)).toHaveLength(2)
+    // the tools a server's warm-up prompt names go first
+    expect(planPrefetch(TOOLS, knownIds(seed), have, 10, [], new Set(['src__list_open_items']))[0].tool.tool).toBe('list_open_items')
+  })
+
+  it('a name or domain goes only to a tool allowed to get names, and only when it is the matched record', () => {
+    const byName = (name: string, extra: Partial<OleTool> = {}) => ({ ...tool(name, { company_name: { type: 'string' } }, ['company_name']), ...extra })
+    const entries: LocalEntry[] = [
+      { name: 'src__search_orgs', server: 'Source', tool: 'search_orgs', args: { company_name: 'Acme Corp' }, result: JSON.stringify({ other: { company: 'Globex' } }), at: 0 },
+    ]
+    const known = knownIds(entries)
+    expect(known.get('companyname')).toBe('Acme Corp')
+    // a name in a result is never taken: it may be any organization's
+    expect(known.has('company')).toBe(false)
+    const tools = [byName('list_people', { openWorld: false }), byName('get_project_status', { openWorld: true }), byName('get_doc_page', { description: 'Search the public documentation' })]
+    expect(planPrefetch(tools, known, new Set(), 10, ['Acme Corp']).map(p => p.tool.tool)).toEqual(['list_people'])
+    // not the call's record: nothing carries it
+    expect(planPrefetch(tools, known, new Set(), 10, ['Initech'])).toEqual([])
+    expect(planPrefetch(tools, known, new Set(), 10)).toEqual([])
   })
 
   it('builds the store from the seed and the prefetch, in parallel, leaving out failures and empty results', async () => {
@@ -55,34 +73,37 @@ describe('prefetch (#198)', () => {
       running.push(name); expect(opts?.timeoutMs).toBeGreaterThan(0)
       await Promise.resolve()
       t += 10
-      if (name.endsWith('get_contacts')) return 'error: the server timed out'
-      if (name.endsWith('get_poc_tracker')) return ''
+      if (name.endsWith('list_people')) return 'error: the server timed out'
+      if (name.endsWith('list_open_items')) return ''
       return `${name} data`
     })
     const store = await buildLocalStore({ tools: TOOLS, call, seed, now: () => t })
     // all requests started before any finished
-    expect(running).toHaveLength(6)
-    expect(store.entries.map(e => e.tool)).toEqual(['search_accounts', 'get_account_summary', 'get_opportunities', 'get_action_items', 'get_competitive_analysis', 'list_account_documents'])
-    expect(store.prefetch).toEqual({ calls: 6, kept: 4, ms: 60 })
-    expect(fromStore(store, 'crm__get_opportunities', { account_id: 'a1' })).toBe('crm__get_opportunities data')
-    expect(fromStore(store, 'crm__get_opportunities', { account_id: 'B2' })).toBeUndefined()
+    expect(running).toHaveLength(3)
+    expect(store.entries.map(e => e.tool)).toEqual(['search_orgs', 'get_org_profile', 'get_project_status'])
+    expect(store.prefetch).toEqual({ calls: 3, kept: 1, ms: 30 })
+    expect(fromStore(store, 'src__get_project_status', { org_id: ' O1 ' })).toBe('src__get_project_status data')
+    // case is kept: o1 is another record
+    expect(fromStore(store, 'src__get_project_status', { org_id: 'o1' })).toBeUndefined()
+    expect(fromStore(store, 'src__get_project_status', { org_id: 'B2' })).toBeUndefined()
   })
 
-  it('a prompt section of the known kinds, in order, capped', () => {
+  it('a prompt section of every kept read but searches, record lookups first, capped', () => {
     const store = { builtAt: 0, prefetch: { calls: 0, kept: 0, ms: 0 }, entries: [
-      { name: 'crm__get_opportunities', server: 'CRM', tool: 'get_opportunities', args: { account_id: 'A1' }, result: 'Renewal in March', at: 0 },
-      { name: 'crm__search_accounts', server: 'CRM', tool: 'search_accounts', args: { query: 'Acme' }, result: 'Acme', at: 0 },
-      { name: 'crm__get_account_summary', server: 'CRM', tool: 'get_account_summary', args: { account_id: 'A1' }, result: 'x'.repeat(5000), at: 0 },
+      { name: 'src__get_release_info', server: 'Source', tool: 'get_release_info', args: { v: '2' }, result: 'Release 2', at: 0 },
+      { name: 'src__search_orgs', server: 'Source', tool: 'search_orgs', args: { query: 'Example' }, result: 'Example', at: 0 },
+      { name: 'src__get_customer_profile', server: 'Source', tool: 'get_customer_profile', args: { org_id: 'O1' }, result: 'x'.repeat(5000), at: 0 },
     ] }
     const text = localRecordsText(store)
-    expect(text.indexOf('### Account')).toBeLessThan(text.indexOf('### Opportunity'))
-    expect(text).toContain('get opportunities from CRM (account_id: A1)')
-    expect(text).not.toContain('search accounts')
+    // a record lookup (#57's own rule) before reference reads
+    expect(recordKindOf('get_customer_profile')).toBe('record')
+    expect(recordKindOf('get_release_info')).toBe('reference')
+    expect(text.indexOf('get customer profile')).toBeLessThan(text.indexOf('get release info'))
+    expect(text).toContain('get customer profile from Source (org_id: O1)')
+    expect(text).not.toContain('search orgs')
     expect(text).toContain('[truncated]')
     expect(localRecordsText(store, 200)).toBe('')
     expect(localRecordsText(null)).toBe('')
     expect(text.length).toBeLessThanOrEqual(LOCAL_CAP)
-    expect(kindOf('get_poc_tracker')).toBe('poc')
-    expect(kindOf('list_account_documents')).toBe('docs')
   })
 })

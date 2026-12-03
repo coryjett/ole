@@ -1,6 +1,6 @@
 // Ole on Yogurt: the live call companion (core/session.ts) wired to Yogurt. Builds the OleHost from Yogurt's settings
 // file, keychain, notifications and meeting store (passed in by index.ts), and maps the session's handlers to IPC.
-import { ipcMain } from 'electron'
+import { ipcMain, safeStorage } from 'electron'
 import type { OleAnswer, OleBullet, OleCallMemory, OleLiveState } from '../core/types'
 import type { OleHost } from '../core/host'
 import type { Upcoming } from '../core/calendarMatch'
@@ -8,8 +8,10 @@ import type { RecordedCall } from '../core/turnRecorder'
 import type { ExportSegment } from '../core/replayExport'
 import { createOleSession, type OleSession } from '../core/session'
 import { errorForLog } from '../core/logSafe'
+import { dirname, join } from 'node:path'
 import { genericTitle } from '../../titles'
 import { fileSecrets, fileSettings } from './settingsFile'
+import { createContextDb } from '../core/contextDb'
 
 export { testServer, TEST_TIMEOUT_MS } from '../core/serverTest'
 
@@ -50,6 +52,21 @@ type Deps = {
   meetingForExport?: (meetingId: string) => { title: string; startedAt: number; attendees: Array<{ name: string; email?: string | null }>; segments: ExportSegment[] } | null
   /** shows the save panel with this file name and writes the content where the person picks */
   saveExport?: (defaultName: string, content: string) => Promise<'saved' | 'cancelled' | 'failed'>
+  /** Ole's context database (#198); default ole-context.db beside the settings file (the data folder), null for none */
+  contextFile?: string | null
+}
+
+/**
+ * Whether Ole may keep fetched data on disk (#198): only while the OS keystore really protects secrets. On Linux
+ * without a secret service safeStorage falls back to a fixed key ('basic_text'), which protects nothing; then nothing
+ * is written. Encryption of the data itself is #201.
+ */
+export function keystoreAvailable(): boolean {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return false
+    const backend = (safeStorage as { getSelectedStorageBackend?: () => string }).getSelectedStorageBackend?.()
+    return backend !== 'basic_text' && backend !== 'unknown'
+  } catch { return false }
 }
 
 export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
@@ -77,6 +94,8 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
     },
     // an error's kind, never its message (#201): messages can carry what was said or a server's values
     log: { warn: (message, error) => { if (error === undefined) console.warn(message); else console.warn(message, errorForLog(error)) } },
+    // prefetched records and the knowledge cache (#198): Ole's own file beside yogurt.db, written only while the keystore works
+    contextDb: d.contextFile === null ? undefined : createContextDb({ file: d.contextFile ?? join(dirname(d.file), 'ole-context.db'), persist: keystoreAvailable }),
   }
   const { handlers: h, ...session } = createOleSession(host, { checkEveryMs: d.checkEveryMs, summaryEveryMs: d.summaryEveryMs, autoEveryMs: d.autoEveryMs })
 

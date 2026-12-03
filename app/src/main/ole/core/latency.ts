@@ -36,6 +36,8 @@ export type LatencyRecorder = {
   topics(ms: number): void
   mcp(server: string, tool: string, event: McpEvent, ms?: number): void
   prefetch(p: { calls: number; kept: number; ms: number }): void
+  /** one lookup through the lookup entry point (finder.ts) */
+  lookup(event: 'made' | 'cached' | 'empty' | 'dropped'): void
   /** what was measured so far; undefined when nothing was */
   timing(): OleCallTiming | undefined
 }
@@ -49,6 +51,7 @@ export function createLatencyRecorder(): LatencyRecorder {
   const cards: number[] = [], cardsArrival: number[] = [], bullets: number[] = [], summary: number[] = [], topics: number[] = []
   const mcp = new Map<string, { server: string; tool: string; ms: number[]; timeouts: number; errors: number; cacheHits: number; storeHits: number }>()
   let prefetch: OleCallTiming['prefetch']
+  const lookups = { made: 0, cacheHits: 0, empty: 0, dropped: 0 }
   return {
     card(ms, fromArrivalMs, now) {
       push(bullets, ms)
@@ -71,6 +74,12 @@ export function createLatencyRecorder(): LatencyRecorder {
       }
     },
     prefetch(p) { prefetch = { calls: p.calls, kept: p.kept, ms: Math.round(p.ms) } },
+    lookup(event) {
+      if (event === 'made') lookups.made++
+      else if (event === 'cached') lookups.cacheHits++
+      else if (event === 'empty') lookups.empty++
+      else lookups.dropped++
+    },
     timing() {
       const t: OleCallTiming = {}
       const c = stat(cards)
@@ -82,6 +91,7 @@ export function createLatencyRecorder(): LatencyRecorder {
         p50Ms: Math.round(percentile(m.ms, 0.5)), p95Ms: Math.round(percentile(m.ms, 0.95)), timeouts: m.timeouts, errors: m.errors, cacheHits: m.cacheHits, storeHits: m.storeHits }))
       if (list.length) t.mcp = list
       if (prefetch) t.prefetch = prefetch
+      if (lookups.made + lookups.cacheHits + lookups.dropped) t.lookups = { ...lookups }
       return Object.keys(t).length ? t : undefined
     },
   }
@@ -120,6 +130,8 @@ export function savedTiming(v: unknown): OleCallTiming | undefined {
   }
   const p = o.prefetch && typeof o.prefetch === 'object' ? o.prefetch as Record<string, unknown> : null
   if (p && num(p.calls) !== null && num(p.kept) !== null && num(p.ms) !== null) t.prefetch = { calls: num(p.calls)!, kept: num(p.kept)!, ms: num(p.ms)! }
+  const l = o.lookups && typeof o.lookups === 'object' ? o.lookups as Record<string, unknown> : null
+  if (l) t.lookups = { made: num(l.made) ?? 0, cacheHits: num(l.cacheHits) ?? 0, empty: num(l.empty) ?? 0, dropped: num(l.dropped) ?? 0 }
   return Object.keys(t).length ? t : undefined
 }
 
@@ -139,5 +151,6 @@ export function timingLine(t: OleCallTiming | undefined): string {
     parts.push(`mcp ${calls} requests, worst p95 ${secs(worst)}, ${timeouts} timeouts, ${hits} local hits`)
   }
   if (t.prefetch) parts.push(`prefetch ${t.prefetch.kept}/${t.prefetch.calls} in ${secs(t.prefetch.ms)}`)
+  if (t.lookups) parts.push(`lookups ${t.lookups.made} made, ${t.lookups.cacheHits} cached, ${t.lookups.empty} empty, ${t.lookups.dropped} dropped`)
   return `ole timing: ${parts.join('; ') || 'nothing measured'}`
 }

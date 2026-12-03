@@ -39,7 +39,12 @@ export type OleProviders = {
 };
 
 /** an MCP server the person added in Settings; its key is the secret `mcp:<id>` */
-export type McpServerConfig = { id: string; name: string; url: string; enabled: boolean };
+/**
+ * knowledge (#198): the person marked this server as public or company-internal knowledge (product docs, release notes,
+ * GitHub issues, runbooks, FAQs), never customer data, so its lookups may go into the cache shared by every call and
+ * account. Absent: per account only.
+ */
+export type McpServerConfig = { id: string; name: string; url: string; enabled: boolean; knowledge?: true };
 
 /** heard: the words from the call it answers; quote: a short excerpt of its source (#39). Both checked against what Ole has. */
 /** act: the model marked it as changing what the user says next (#172); absent is background, as on bullets saved before */
@@ -111,6 +116,12 @@ export type OleCallTiming = {
   topics?: OleLatencyStat
   mcp?: OleMcpTiming[]
   prefetch?: { calls: number; kept: number; ms: number }
+  /**
+   * lookups by kind through the one lookup entry point (finder.ts; Go deeper today, proactive lookups later): made
+   * (it went to the store, docs or a server), cacheHits (the call had already looked it up), empty (nothing useful
+   * found), dropped (refused by the per-minute cap)
+   */
+  lookups?: { made: number; cacheHits: number; empty: number; dropped: number }
 };
 
 /** a tool offered to the model: name is the OpenAI function name (`<serverId>__<tool>`, [A-Za-z0-9_-], max 64) */

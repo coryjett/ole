@@ -8,6 +8,7 @@ import { toOpenAiTools } from './tools'
 import { createBulletStream } from './bulletStream'
 import { linkAndLabel, receivedUrls } from './links'
 import { anonymizeSourceLink, knownOrganisations, type AnonymityRules } from './anonymize'
+import { LOCAL_HEADING, localRecordsText } from './prefetch'
 
 export type TranscriptLine = { speaker: string; text: string; startMs: number }
 export type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } }
@@ -38,6 +39,9 @@ export type BulletsEngine = {
 export type BulletFeedback = { useful: string[]; notUseful: string[] }
 
 const WINDOW_MS = 180_000
+/** lines already covered by an earlier turn that go with the new ones, for context (#198): at most this far back and this many */
+export const CONTEXT_MS = 60_000
+export const CONTEXT_LINES = 12
 const TOOL_ROUNDS = 2
 const PREVIOUS_IN_PROMPT = 30
 const MAX_LINES = 2000
@@ -93,6 +97,21 @@ export function preparedPart(text: string): string {
 export function hasMatchedRecord(context: PreparedContext | null): boolean {
   const first = preparedPart(context?.text ?? '').trim().split('\n')[0]?.trim() ?? ''
   return !!first && !NO_RECORD_LINES.some(r => r.test(first))
+}
+
+/**
+ * What Ole has for a call (#198): the briefing and the local records fetched with it. Quotes, links and the
+ * organizations a source may not name are checked against this.
+ */
+export function contextMaterial(context: PreparedContext | null): string {
+  return [context?.text ?? '', localRecordsText(context?.local)].filter(Boolean).join('\n')
+}
+
+/** the local records as a prompt section (#198), only on a call that matched a record; '' when there are none */
+export function localPart(context: PreparedContext | null): string {
+  if (!hasMatchedRecord(context)) return ''
+  const text = localRecordsText(context?.local)
+  return text ? `${LOCAL_HEADING}:\n${text}` : ''
 }
 
 export const NO_RECORD_RULE = 'Nothing in the tools matches this call. Give general facts only: documentation, known issues, how something works, and patterns seen across many records, generalized and anonymized (for example "a common pattern among fintech startups"). Never details from one organization\'s or person\'s records.'
@@ -154,13 +173,21 @@ export function buildBulletsPrompt(args: { context: PreparedContext | null; line
   /** the person's corrections to Ole's record this call (#185) */
   corrections?: readonly OleCorrection[]
   /** the enricher added sections to the briefing this call (#86); from the session, never from the text */
-  mentioned?: boolean }): ChatMessage[] {
+  mentioned?: boolean
+  /**
+   * lines an earlier turn already covered, just before `lines` (#198). Given (even empty): `lines` are only the new
+   * ones since the last turn, and the transcript is sent as those two parts. Absent: `lines` is the last few minutes.
+   */
+  earlier?: TranscriptLine[] }): ChatMessage[] {
   const { context, lines, previous, feedback, summary, notes } = args
   const parts: string[] = []
   if (context?.text) {
     const about = [context.meetingTitle ? `meeting: ${context.meetingTitle}` : null, context.focus ? `focus: ${context.focus}` : null].filter(Boolean).join(', ')
     parts.push(`Prepared context${about ? ` (${about})` : ''}:\n${context.text}`)
   } else parts.push(`No context prepared.${context?.meetingTitle ? ` Meeting: ${context.meetingTitle}` : ''}${context?.focus ? ` Focus: ${context.focus}` : ''}`)
+  // the records fetched with the briefing (#198): they change only when the briefing does, so caching covers them
+  const local = localPart(context)
+  if (local) parts.push(local)
   // a server's one-line note on the meeting (#98): short extra context, capped where it was read
   if (context?.note?.text) parts.push(noteLine(context.note))
   if (!hasMatchedRecord(context)) parts.push(noRecordRule(args.mentioned))
@@ -178,7 +205,13 @@ export function buildBulletsPrompt(args: { context: PreparedContext | null; line
   const mark = (b: OleBullet) => (b.rating === 'down' ? ' (the user marked this not useful: give nothing more on its topic this call)' : b.rating === 'up' ? ' (the user marked this useful)' : '')
     + (b.note ? ` (the user noted: "${b.note}")` : '')
   parts.push(earlier.length ? `Earlier bullets (do not repeat):\n${earlier.map(b => `- ${b.text}${mark(b)}`).join('\n')}` : 'Earlier bullets: none')
-  parts.push(`Transcript (last few minutes):\n${lines.map(l => `[${clock(l.startMs)}] ${l.speaker}: ${l.text}`).join('\n')}`)
+  const said = (ls: TranscriptLine[]) => ls.map(l => `[${clock(l.startMs)}] ${l.speaker}: ${l.text}`).join('\n')
+  if (!args.earlier) parts.push(`Transcript (last few minutes):\n${said(lines)}`)
+  else {
+    // only what is new since the last turn is to be answered; a little of what came before is there to read it by (#198)
+    if (args.earlier.length) parts.push(`Transcript just before (already covered, for context only):\n${said(args.earlier)}`)
+    parts.push(`Transcript, new since the last update (give bullets for this part):\n${said(lines)}`)
+  }
   return [{ role: 'system', content: BULLETS_SYSTEM }, { role: 'user', content: parts.join('\n\n') }]
 }
 
@@ -217,6 +250,16 @@ export function overlap(span: string, material: string): number {
   const have = material.toLowerCase()
   return words.filter(w => have.includes(w)).length / words.length
 }
+
+/** a slow card's detail (#198): one short line from the late lookup result */
+export const DETAIL_MAX = 160
+/** share of the detail's words that must appear in the late result */
+export const DETAIL_MATCH = 0.5
+export const DETAIL_SYSTEM = [
+  'A card was shown to the user during a live call before a slow lookup answered. Given the card and the lookup result, reply with JSON only: {"detail":"..."}.',
+  '"detail": one short line (under 20 words) taken from the result that adds to the card, the fact first; "" when the result adds nothing to it.',
+  'Never invent facts. Other organizations and people the result mentions stay anonymous unless the card names them.',
+].join('\n')
 
 /** share of an excerpt's words that must appear in what Ole has for it to be shown */
 export const EXCERPT_MATCH = 0.7
@@ -450,6 +493,20 @@ export function createBulletsEngine(opts: {
   fastMinMs?: number
   maxLookupsPerMinute?: number
   windowMs?: number
+  /**
+   * the lookup that timed out and still runs (#198, liveLookup.ts), undefined when there is none: the turn's cards are
+   * marked slow, and its result fills them in (or brings a turn forward when the turn showed nothing)
+   */
+  late?: (name: string, argsJson: string) => Promise<string> | undefined
+  /** the chat that fills in a slow card's detail (#198); not the turn recorder's, so a replay keeps bullets turns only */
+  detailChat?: ChatFn
+  /**
+   * a bullet on screen (#198), once, with the line it is about: the one its "heard" matches, else the line that
+   * brought the turn forward, else the newest line the turn took
+   */
+  onCard?: (b: OleBullet, about: TranscriptLine | null) => void
+  /** each new part of the transcript, once, as a turn takes it (#198): other modules follow the call in increments */
+  onIncrement?: (lines: TranscriptLine[]) => void
 }): BulletsEngine {
   const now = opts.now ?? Date.now
   const timers = opts.timers ?? { set: (fn: () => void, ms: number): unknown => setTimeout(fn, ms), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) }
@@ -464,6 +521,14 @@ export function createBulletsEngine(opts: {
   const results = new Map<string, string>()
   let lookups: number[] = []
   let stopped = false, running = false, dirty = false, lastRun = -Infinity, seq = 0
+  /** lines a turn has taken (#198): each turn sends only the lines since, plus a little context before them */
+  const covered = new WeakSet<TranscriptLine>()
+  /** lines handed to onIncrement already: a failed turn takes its lines again but never hands them out twice */
+  const published = new WeakSet<TranscriptLine>()
+  /** the line that brought the next turn forward (#79), for time-to-card (#198) */
+  let triggerLine: TranscriptLine | null = null
+  /** a slow lookup answered after its turn showed nothing (#198): the next turn reads that turn's lines again */
+  let lateRetry: TranscriptLine[] | null = null
   let timer: unknown = null
   // a question or a new term from the other side brings the next turn forward to fastMinMs (#79), never slower
   const fastMinMs = Math.min(Math.max(0, opts.fastMinMs ?? FAST_MIN_MS), minIntervalMs)
@@ -491,7 +556,7 @@ export function createBulletsEngine(opts: {
    * Everything up to the server request runs synchronously, so a round's lookups started together (#80) still take
    * the per-minute slots in order and an identical call in the same round never reaches the server twice.
    */
-  const lookup = (call: ToolCall, allowed: Set<string>): Promise<string> => {
+  const lookup = (call: ToolCall, allowed: Set<string>, lates: Array<Promise<string>> = []): Promise<string> => {
     const name = call.function.name
     if (!allowed.has(name)) return Promise.resolve('not allowed: unknown tool')
     let args: unknown
@@ -510,6 +575,9 @@ export function createBulletsEngine(opts: {
     try { request = Promise.resolve(opts.callTool(name, JSON.stringify(args))) } catch (e) { request = Promise.reject(e) }
     const done = request.catch(() => 'lookup failed').then(result => {
       inflight.delete(key)
+      // the server was slow (#198): not kept, so a later turn gets the real result from the live lookup's cache
+      const late = opts.late?.(name, JSON.stringify(args))
+      if (late) { lates.push(late); return result }
       if (results.size >= MAX_KEPT_RESULTS) results.delete(results.keys().next().value!)
       results.set(key, result)
       return result
@@ -518,12 +586,60 @@ export function createBulletsEngine(opts: {
     return done
   }
 
+  /** one line of detail from a slow lookup's late result for a card already shown (#198); null when it adds nothing */
+  const detailFor = async (b: OleBullet, late: string): Promise<string | null> => {
+    try {
+      const reply = await (opts.detailChat ?? opts.chat)({ messages: [
+        { role: 'system', content: DETAIL_SYSTEM },
+        { role: 'user', content: `Card: ${b.text}\nIts source: ${b.source}\n\nThe lookup's result:\n${late.slice(0, 8000)}` },
+      ], response_format: { type: 'json_object' } })
+      const parsed = JSON.parse((reply.content ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) as { detail?: unknown }
+      const detail = typeof parsed?.detail === 'string' ? clip(parsed.detail.replace(/\s+/g, ' ').trim(), DETAIL_MAX) : ''
+      // a detail is only kept when its words come from the result, never the model's own (#39)
+      return detail && overlap(detail, late) >= DETAIL_MATCH ? detail : null
+    } catch { return null }
+  }
+
+  /** a turn's slow lookups answered (#198): its cards get their detail, or, when it showed none, a turn reads them now */
+  const fillLate = async (ids: string[], part: TranscriptLine[], results: string[]) => {
+    const got = results.filter(r => r.trim() && !/^(?:error:|lookup failed)/i.test(r.trim()))
+    if (stopped || !got.length) return
+    const shown = ids.filter(id => list.some(b => b.id === id))
+    if (!shown.length) { lateRetry = part; dirty = true; urgent = true; if (timer !== null) { timers.clear(timer); timer = null } schedule(); return }
+    const late = got.join('\n\n')
+    for (const id of shown) {
+      const b = list.find(x => x.id === id)
+      if (!b) continue
+      const detail = await detailFor(b, late)
+      if (stopped || !detail) continue
+      list = list.map(x => { if (x.id !== id) return x; const n: OleBullet = { ...x, detail }; delete n.slow; return n })
+      opts.onBullets([...list])
+    }
+  }
+
   const run = async () => {
     // fast: brought forward by a trigger, earlier than the usual rhythm would have run it (#79)
     const fast = urgent && now() - lastRun < minIntervalMs
+    // only the lines no turn has taken yet (#198); a late result re-reads the turn that waited on it
+    const retry = lateRetry
+    lateRetry = null
+    const incoming = lines.filter(l => !covered.has(l))
+    const part = incoming.length ? incoming : retry ?? []
+    if (!part.length) { dirty = false; urgent = false; return }
     running = true; dirty = false; urgent = false; lastRun = now()
+    const trigger = triggerLine && part.includes(triggerLine) ? triggerLine : null
+    triggerLine = null
+    for (const l of incoming) covered.add(l)
+    const increment = incoming.filter(l => !published.has(l))
+    for (const l of increment) published.add(l)
+    if (increment.length) try { opts.onIncrement?.(increment) } catch { /* a listener never breaks a turn */ }
+    const first = part[0]
+    const earlier = lines.filter(l => covered.has(l) && !part.includes(l) && l.startMs <= first.startMs && l.startMs >= first.startMs - CONTEXT_MS).slice(-CONTEXT_LINES)
+    /** slow lookups of this turn (#198) */
+    const lates: Array<Promise<string>> = []
+    let ok = false
     try {
-      const messages = buildBulletsPrompt({ context: opts.context(), lines: recentWindow(lines, windowMs), previous: list, feedback: opts.feedback?.(), summary: opts.summary?.(), notes: opts.notes?.(), directions: opts.directions?.(), corrections: opts.corrections?.(), mentioned: opts.mentioned?.() })
+      const messages = buildBulletsPrompt({ context: opts.context(), lines: part, earlier, previous: list, feedback: opts.feedback?.(), summary: opts.summary?.(), notes: opts.notes?.(), directions: opts.directions?.(), corrections: opts.corrections?.(), mentioned: opts.mentioned?.() })
       const offered = opts.tools()
       const allowed = new Set(offered.map(t => t.name))
       const tools = offered.length ? { tools: toOpenAiTools(offered) } : {}
@@ -531,6 +647,16 @@ export function createBulletsEngine(opts: {
       const shownTexts = list.map(b => b.text)
       const fresh: OleBullet[] = []
       let dropped = 0, repeated = 0, shownCount = 0
+      /** bullets already handed to onCard (#198) */
+      const reported = new Set<string>()
+      /** the line a bullet is about (#198): what its "heard" matches, else the trigger, else the newest line taken */
+      const aboutOf = (b: OleBullet): TranscriptLine | null => {
+        if (b.heard) {
+          const said = [...earlier, ...part].reverse().find(l => overlap(b.heard!, l.text) >= EXCERPT_MATCH)
+          if (said) return said
+        }
+        return trigger ?? part.at(-1) ?? null
+      }
       /** the bullets taken from the stream this turn, as parsed (#84) */
       const streamed: string[] = []
       /** each bullet gets exactly the same checks, streamed or not */
@@ -543,7 +669,7 @@ export function createBulletsEngine(opts: {
         seen.add(key)
         shownTexts.push(b.text)
         // the excerpts are checked against what Ole actually has; one that doesn't match is left out, never shown (#39)
-        const sources = `${opts.context()?.text ?? ''}\n${messages.filter(m => m.role === 'tool').map(m => m.content ?? '').join('\n')}`
+        const sources = `${contextMaterial(opts.context())}\n${messages.filter(m => m.role === 'tool').map(m => m.content ?? '').join('\n')}`
         const spoken = recentWindow(lines, windowMs).map(l => l.text).join(' ')
         const heard = b.heard && overlap(b.heard, spoken) >= EXCERPT_MATCH ? b.heard : undefined
         const quote = b.quote && overlap(b.quote, sources) >= EXCERPT_MATCH ? b.quote : undefined
@@ -552,11 +678,12 @@ export function createBulletsEngine(opts: {
         const linked = linkAndLabel(b.url, b.source, receivedUrls(sources))
         // the source names no organization but the meeting's own (#109)
         const looked = messages.filter(m => m.role === 'tool').map(m => m.content ?? '')
-        const shown = anonymizeSourceLink(linked.source ?? b.source, linked.url, anonymityFor(opts.context(), [opts.context()?.text ?? '', ...looked]))
+        const shown = anonymizeSourceLink(linked.source ?? b.source, linked.url, anonymityFor(opts.context(), [contextMaterial(opts.context()), ...looked]))
         const url = shown.url
         const source = shown.source
         // the person's corrections (#185) apply to new bullets too, after the checks against what was actually said
-        fresh.push(correctBullet({ id: `b${++seq}`, text: b.text, source, at: now(), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(b.act ? { act: true as const } : {}) }, opts.corrections?.() ?? []))
+        // a lookup this turn waited on timed out (#198): the card says so until its detail arrives
+        fresh.push(correctBullet({ id: `b${++seq}`, text: b.text, source, at: now(), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(b.act ? { act: true as const } : {}), ...(lates.length ? { slow: true as const } : {}) }, opts.corrections?.() ?? []))
       }
       /** this turn's bullets on top, in the model's order; a pin or rating made meanwhile is kept */
       const show = () => {
@@ -564,6 +691,7 @@ export function createBulletsEngine(opts: {
         list = [...fresh, ...list.filter(b => !ids.has(b.id))]
         shownCount = fresh.length
         opts.onBullets([...list])
+        for (const b of fresh) if (!reported.has(b.id)) { reported.add(b.id); try { opts.onCard?.(b, aboutOf(b)) } catch { /* measuring never breaks a turn */ } }
       }
       /** a model request whose answer streams (#84): each complete bullet is checked and shown as it arrives */
       const ask = (req: Parameters<ChatFn>[0]) => {
@@ -585,7 +713,7 @@ export function createBulletsEngine(opts: {
         messages.push({ role: 'assistant', content: reply.content, tool_calls: reply.tool_calls })
         // a round's lookups are independent: they run together, answered in the order they were asked (#80)
         const calls = reply.tool_calls
-        const answered = await Promise.all(calls.map(call => lookup(call, allowed)))
+        const answered = await Promise.all(calls.map(call => lookup(call, allowed, lates)))
         calls.forEach((call, i) => messages.push({ role: 'tool', tool_call_id: call.id, content: answered[i] }))
         // The last round offers no tools, so the model has to answer.
         reply = await ask({ messages, ...(round < TOOL_ROUNDS ? tools : {}), response_format: { type: 'json_object' } })
@@ -605,12 +733,19 @@ export function createBulletsEngine(opts: {
       const lookupsMade = messages.filter(m => m.role === 'tool').length
       log(`ole bullets: ${back.length + left.length} back, ${fresh.length} shown, ${dropped} without a source, ${repeated} repeated, ${lookupsMade} lookups${fast ? ', fast' : ''}`)
       if (fresh.length > shownCount) show()
+      ok = true
+      if (lates.length) {
+        const ids = fresh.map(b => b.id)
+        void Promise.allSettled(lates).then(rs => fillLate(ids, part, rs.flatMap(r => r.status === 'fulfilled' ? [r.value] : [])))
+      }
     } catch (e) {
       // the panel stays quiet and the next interval tries again; the log says why (#59)
       // the kind only (#201): an error's message can quote the transcript or a tool's answer
       log(`ole bullets: turn failed: ${classifyFailure(e instanceof Error ? e.message : String(e))}`)
       dirty = true
     } finally {
+      // a failed turn leaves its lines for the next one
+      if (!ok) { for (const l of incoming) covered.delete(l); if (!incoming.length && retry) lateRetry = retry }
       running = false
       schedule()
     }
@@ -627,6 +762,7 @@ export function createBulletsEngine(opts: {
         const hit = fastTrigger(line.text, known(), triggered)
         if (hit) {
           urgent = true
+          triggerLine = line
           if (hit.kind === 'term') triggered.add(hit.term)
           // a turn already waiting for the usual rhythm is brought forward
           if (timer !== null) { timers.clear(timer); timer = null }
