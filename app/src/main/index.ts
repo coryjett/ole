@@ -42,6 +42,7 @@ import { hookOleSecrets, readSecret } from './ole/yogurt/secrets'
 import { hookOleProviders, providersOf } from './ole/yogurt/providers'
 import { createOpenAIModel } from './ole/yogurt/openaiModel'
 import { hookOle, testServer } from './ole/yogurt/session'
+import { hookChatShortcut } from './ole/yogurt/chatShortcutHook'
 import { createServerCalendar, type CalendarRead } from './ole/yogurt/serverCalendar'
 import type { OleSession } from './ole/core/session'
 import { parseRecordedCall } from './ole/core/turnRecorder'
@@ -650,6 +651,18 @@ app.whenReady().then(() => {
   // a Mac that slept may have missed a server going down (#33)
   powerMonitor.on('resume', () => void ole.checkServers())
   onMeetingStop((m) => ole.meetingStopped(m.id))
+  // Ole's chat shortcut (#178), held only while a call records: Ole comes forward on the recording call's note and the
+  // call's chat focuses its box (it claims the press through ole:chat:focus:take once it is on screen)
+  const chatShortcut = hookChatShortcut({
+    meeting: () => activeMeeting()?.id ?? null,
+    present: (id) => { if (win && !win.isDestroyed() && route === `/note/${id}`) showMain(); else goTo(`/note/${id}`) },
+    focus: (id) => { if (win && !win.isDestroyed()) win.webContents.send('ole:chat:focus', id) },
+    log: (message) => console.warn(message),
+  })
+  if (activeMeeting()) chatShortcut.setActive(true)
+  onMeetingStart(() => chatShortcut.setActive(true))
+  onMeetingStop(() => chatShortcut.setActive(false))
+  app.on('will-quit', () => chatShortcut.setActive(false))
   setCalendarSelection(() => loadSettings(settingsFile))
   setCalendarOwnEmail(email => {
     try { if (store.rememberOwnEmail(email)) win?.webContents.send('meetings:changed') }
