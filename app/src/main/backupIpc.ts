@@ -1,6 +1,6 @@
 import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { join } from 'node:path'
-import type { DatabaseSync } from 'node:sqlite'
+import type { Db as DatabaseSync } from './sqlite'
 import { exportBackup, importBackup } from './backup'
 import { isFake } from './paths'
 import { t } from '../shared/i18n'

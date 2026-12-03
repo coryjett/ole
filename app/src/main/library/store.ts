@@ -1,6 +1,6 @@
 import { attachContext, chipScope, contextKey, type ContextChip, type ContextTarget } from '../../shared/askContext'
 import { resolvePeople } from '../people'
-import type { DatabaseSync } from 'node:sqlite'
+import type { Db as DatabaseSync } from '../sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Chunk } from './chunks'
 import type { LibrarySource } from '../../shared/types'

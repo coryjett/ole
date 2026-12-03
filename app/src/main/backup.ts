@@ -6,7 +6,7 @@ import { constants, existsSync } from 'node:fs'
 import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { openDb, plainSnapshot, type Db as DatabaseSync } from './sqlite'
 import { isId } from './ipcArgs'
 import { pack, unpack } from './zip'
 
@@ -149,8 +149,9 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
   let staging: string | undefined
   try {
     const file = join(work, 'yogurt.db')
-    o.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`)
-    const snap = new DatabaseSync(file)
+    // plain, so the backup opens on another computer (Ole #201: a backup is an export the person chose)
+    plainSnapshot(o.db, file)
+    const snap = openDb(file)
     // meetings in the Trash are on their way out: not in the backup (their rows go with them by ON DELETE CASCADE)
     snap.exec('PRAGMA foreign_keys = ON')
     // and VACUUM so their words aren't left in the file's free pages
@@ -208,7 +209,7 @@ export async function importBackup(o: { db: DatabaseSync; meetingsDir: string; z
     try { raw = JSON.parse(manifest) } catch { return { ok: false, error: 'invalid' } }
     const ok = checkManifest(raw)
     if (ok !== 'ok') return { ok: false, error: ok }
-    from = new DatabaseSync(join(work, 'yogurt.db'), { readOnly: true })
+    from = openDb(join(work, 'yogurt.db'), { readonly: true })
     if (!tables(from).has('meetings') || !columns(from, 'meetings').some((c) => c.name === 'id')) return { ok: false, error: 'invalid' }
     for (const id of newIds(o.db, from).add) {
       const src = join(work, 'meetings', id), dest = join(o.meetingsDir, id)
