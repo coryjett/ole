@@ -37,19 +37,29 @@ export function openOleDataStore(o: { file: string; fake: boolean }): Store | nu
   const r = openDataStore({
     file: o.file, keystore: systemKeystore, fake: o.fake,
     log: (message, error) => console.warn('DATA', message, error instanceof Error ? error.message : ''),
-    askPlain: () => dialog.showMessageBoxSync({
-      type: 'warning', title: 'Ole can\'t encrypt your meetings',
-      message: 'This computer has no system keychain Ole can use, so your meetings can\'t be encrypted.',
-      detail: 'On Linux, Ole needs a secret service such as GNOME Keyring or KWallet. Without one, transcripts, notes and chats are stored unencrypted in Ole\'s data folder, and account details fetched before a call are kept in memory only. Ole remembers this answer and encrypts your meetings once a keychain is available.',
-      buttons: ['Run unencrypted', 'Quit'], defaultId: 1, cancelId: 1, noLink: true,
-    }) === 0,
-    warn: () => {
-      dialog.showMessageBoxSync({
+    askPlain: (why) => {
+      // Retry is the default; Escape quits; running unencrypted is never the default
+      const answer = dialog.showMessageBoxSync(why === 'no-keystore' ? {
+        type: 'warning', title: 'Ole can\'t encrypt your meetings',
+        message: 'This computer has no system keychain Ole can use, so your meetings can\'t be encrypted.',
+        detail: 'On Linux, Ole needs a secret service such as GNOME Keyring or KWallet: start or unlock it, then choose Retry. If you run unencrypted, transcripts, notes and chats are stored unencrypted in Ole\'s data folder, and account details fetched before a call are kept in memory only. Ole remembers that answer and encrypts your meetings once a keychain is available.',
+        buttons: ['Retry', 'Quit', 'Run unencrypted'], defaultId: 0, cancelId: 1, noLink: true,
+      } : {
         type: 'warning', title: 'Ole couldn\'t encrypt your meetings',
-        message: 'Ole couldn\'t encrypt your meetings database.',
-        detail: 'Nothing was changed: your meetings are as they were, unencrypted for now. Ole tries again the next time it starts. The log in Ole\'s data folder (logs/main.log) says what went wrong.',
+        message: 'Ole couldn\'t encrypt your meetings database. Nothing was changed.',
+        detail: 'Retry tries again (free some disk space first if the disk is full). Run unencrypted starts Ole with your meetings unencrypted for this time only; Ole asks again at the next start. The log in Ole\'s data folder (logs/main.log) says what went wrong.',
+        buttons: ['Retry', 'Quit', 'Run unencrypted this time'], defaultId: 0, cancelId: 1, noLink: true,
+      })
+      return answer === 0 ? 'retry' : answer === 2 ? 'plain' : 'quit'
+    },
+    warn: (_what, path) => {
+      dialog.showMessageBoxSync({
+        type: 'warning', title: 'An unencrypted copy of your meetings is left',
+        message: 'Your meetings are encrypted now, but Ole couldn\'t delete the unencrypted copy it made while encrypting them.',
+        detail: `Delete this file yourself: ${path}`,
         buttons: ['OK'], noLink: true,
       })
+      shell.showItemInFolder(path)
     },
   })
   if (r.ok) {

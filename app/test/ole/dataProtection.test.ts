@@ -1,13 +1,13 @@
 // Ole's data at rest (#201): the database is SQLCipher, keyed from the keystore; an old plain one is encrypted on first
 // launch; a database that can't be opened is never replaced by a new empty one.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { openStore, type Store } from '../../src/main/store'
 import { fileKind, openDb, plainSnapshot, LockedDatabaseError } from '../../src/main/sqlite'
-import { backupOf, dataEncrypted, encryptDatabase, KEY_FILE, openDataStore, verifyCopy, type Keystore, type OpenOptions } from '../../src/main/ole/yogurt/dataProtection'
+import { backupOf, clearEncrypting, dataEncrypted, encryptDatabase, KEY_FILE, openDataStore, verifyCopy, type Keystore, type OpenOptions } from '../../src/main/ole/yogurt/dataProtection'
 
 const LINE = 'Quarterly zanzibar forecast is confidential'
 const NOTE = 'Remember the xylophone budget review'
@@ -36,14 +36,14 @@ const keystore = (available = true): Keystore & { sealed: number } => {
 }
 
 function open(o: Partial<OpenOptions> = {}) {
-  const warned: string[] = [], logged: string[] = []
+  const warned: string[] = [], logged: string[] = [], asks: string[] = []
   let asked = 0
   const r = openDataStore({
-    file, keystore: keystore(), askPlain: () => { asked++; return true }, warn: (w) => warned.push(w),
+    file, keystore: keystore(), askPlain: (why) => { asked++; asks.push(why); return 'plain' }, warn: (w, path) => warned.push(`${w} ${path}`),
     log: (m, e) => logged.push(`${m} ${e instanceof Error ? `${e.message} ${e.stack}` : String(e ?? '')}`), ...o,
   })
   if (r.ok) stores.push(r.store)
-  return { r, warned, logged, asked: () => asked }
+  return { r, warned, logged, asked: () => asked, asks }
 }
 
 function fill(s: Store) {
@@ -114,30 +114,65 @@ describe('an existing plain database', () => {
     expect(logged).toEqual([])
   })
 
-  it('a failed encryption leaves the original as it was, says so, and opens it unencrypted', () => {
-    const id = plainWithData()
+  /** the encrypted copy can't be written: a folder with something in it stands where it goes */
+  const blockCopy = () => { mkdirSync(`${file}.encrypting`); writeFileSync(join(`${file}.encrypting`, 'x'), 'x') }
+
+  it('a failed encryption leaves the original as it was', () => {
+    plainWithData()
     const before = readFileSync(file)
-    // the encrypted copy can't be written: a folder with something in it stands where it goes
-    mkdirSync(`${file}.encrypting`)
-    writeFileSync(join(`${file}.encrypting`, 'x'), 'x')
+    blockCopy()
     expect(() => encryptDatabase(file, Buffer.alloc(32, 3))).toThrow()
     expect(readFileSync(file).equals(before)).toBe(true)
-    const { r, warned, logged } = open()
-    expect(warned).toEqual(['migration-failed'])
-    expect(r.ok && r.migrationFailed).toBe(true)
-    expect(r.ok && r.encrypted).toBe(false)
-    if (!r.ok) return
-    expect(r.store.segments(id).map((s) => s.text)).toEqual([LINE])
-    r.store.close()
-    expect(fileKind(file)).toBe('plain')
     expect(existsSync(backupOf(file))).toBe(false)
+  })
+
+  it('a failed encryption fails closed: Quit starts nothing, and nothing is remembered', () => {
+    const id = plainWithData()
+    blockCopy()
+    const answers: string[] = []
+    const first = open({ askPlain: (why) => { answers.push(why); return 'quit' } })
+    expect(first.r).toEqual({ ok: false, reason: 'declined' })
+    expect(answers).toEqual(['migration-failed'])
+    expect(fileKind(file)).toBe('plain')
+    // the next start asks again: the refusal isn't saved, nor is any answer
+    const second = open({ askPlain: (why) => { answers.push(why); return 'plain' } })
+    expect(answers).toEqual(['migration-failed', 'migration-failed'])
+    expect(second.r.ok && second.r.migrationFailed && !second.r.encrypted).toBe(true)
+    expect(second.r.ok && second.r.store.segments(id).map((s) => s.text)).toEqual([LINE])
     expect(dataEncrypted()).toBe(false)
+    expect(JSON.parse(readFileSync(join(dir, KEY_FILE), 'utf8'))).not.toHaveProperty('plainChosenAt')
     // the log says what failed, never the key
-    expect(logged.join('\n')).not.toContain(keyHex())
-    // and the next launch tries again, with the same key
-    rmSync(`${file}.encrypting`, { recursive: true })
-    const again = open()
-    expect(again.r.ok && again.r.migrated).toBe(true)
+    expect([...first.logged, ...second.logged].join('\n')).not.toContain(keyHex())
+  })
+
+  it('Retry tries again, and encrypts once the problem is gone', () => {
+    const id = plainWithData()
+    blockCopy()
+    const { r } = open({ askPlain: () => { rmSync(`${file}.encrypting`, { recursive: true }); return 'retry' } })
+    expect(r.ok && r.migrated && r.encrypted).toBe(true)
+    expect(r.ok && r.store.segments(id).map((s) => s.text)).toEqual([LINE])
+  })
+
+  it('a stale encrypted copy Ole wrote is cleared at start', () => {
+    plainWithData()
+    writeFileSync(`${file}.encrypting`, 'half a copy from a crash')
+    const { r } = open()
+    expect(r.ok && r.migrated).toBe(true)
+    expect(existsSync(`${file}.encrypting`)).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32')('a link where the copy goes is refused, not written through', () => {
+    plainWithData()
+    const target = join(dir, 'elsewhere.db')
+    writeFileSync(target, 'not Ole\'s')
+    symlinkSync(target, `${file}.encrypting`)
+    expect(clearEncrypting(file)).toBe('refused')
+    const asked: string[] = []
+    const { r } = open({ askPlain: (why) => { asked.push(why); return 'quit' } })
+    expect(r).toEqual({ ok: false, reason: 'declined' })
+    expect(asked).toEqual(['migration-failed'])
+    expect(readFileSync(target, 'utf8')).toBe('not Ole\'s')
+    expect(fileKind(file)).toBe('plain')
   })
 
   it('the check refuses a copy that lost rows', () => {
@@ -161,6 +196,29 @@ describe('an existing plain database', () => {
     if (!r.ok) return
     expect(r.store.search('zanzibar', 10)).toHaveLength(1)
     expect(existsSync(backupOf(file))).toBe(false)
+  })
+
+  it('a plain backup beside an encrypted database goes at start, even when the key can\'t be read', () => {
+    const first = open()
+    if (!first.r.ok) throw new Error('not opened')
+    fill(first.r.store)
+    first.r.store.close()
+    writeFileSync(backupOf(file), 'plain copy left by a crash after the swap')
+    const { r, warned } = open({ keystore: keystore(false) })
+    expect(r).toEqual({ ok: false, reason: 'locked', why: 'keystore' })
+    expect(existsSync(backupOf(file))).toBe(false)
+    expect(warned).toEqual([])
+  })
+
+  it('a plain backup that can\'t be deleted is reported with where it is', () => {
+    const first = open()
+    if (!first.r.ok) throw new Error('not opened')
+    first.r.store.close()
+    // a folder with something in it can't be removed as a file
+    mkdirSync(backupOf(file)); writeFileSync(join(backupOf(file), 'x'), 'x')
+    const { r, warned } = open()
+    expect(r.ok).toBe(true)
+    expect(warned).toEqual([`plain-copy-left ${backupOf(file)}`])
   })
 
   it('encryptDatabase leaves nothing readable behind', () => {
@@ -222,7 +280,7 @@ describe('a database Ole can\'t open', () => {
 
 describe('no keystore', () => {
   it('asks before running unencrypted; no: Ole doesn\'t start and nothing is written', () => {
-    const { r, asked } = open({ keystore: keystore(false), askPlain: () => false })
+    const { r, asked } = open({ keystore: keystore(false), askPlain: () => 'quit' })
     expect(r).toEqual({ ok: false, reason: 'declined' })
     expect(asked()).toBe(0)
     expect(existsSync(file)).toBe(false)
@@ -231,7 +289,7 @@ describe('no keystore', () => {
 
   it('yes: runs unencrypted, says so to #198 (encrypted false), and remembers the answer', () => {
     let asked = 0
-    const ask = () => { asked++; return true }
+    const ask = () => { asked++; return 'plain' as const }
     const first = open({ keystore: keystore(false), askPlain: ask })
     expect(first.r.ok && first.r.encrypted).toBe(false)
     expect(first.r.ok && first.r.store.encrypted).toBe(false)

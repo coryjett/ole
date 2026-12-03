@@ -3,7 +3,7 @@
 // plain database is encrypted on the first launch with a keystore, checked, and only then swapped in. No Electron here:
 // the keystore and the questions come in from index.ts (dataKeystore.ts), so tests run this on a stand-in.
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { openStore, type Store } from '../../store'
 import { DB_KEY_BYTES, encryptedCopy, fileKind, LockedDatabaseError, openDb, type Db } from '../../sqlite'
@@ -96,13 +96,35 @@ export function verifyCopy(plain: Db, encrypted: Db) {
 const moveIfThere = (from: string, to: string) => { if (existsSync(from)) renameSync(from, to) }
 const removeAll = (file: string) => { for (const f of [file, ...sidecars(file)]) rmSync(f, { force: true }) }
 
+/** where the encrypted copy is written before the swap */
+export const encryptingOf = (file: string) => `${file}.encrypting`
+
 /**
- * Encrypts a plain database in place: an encrypted copy beside it, checked against the original, then swapped in with
- * the original kept as a backup until the swapped-in file opens with the key and still has every row; then the backup
- * goes. Any failure leaves the original where it was and throws.
+ * A copy left by an earlier try is removed, but only when it is what Ole writes there: a plain file of this user's with
+ * one link. Anything else (a link to elsewhere, a folder, someone else's file) is refused: Ole won't write through it.
  */
-export function encryptDatabase(file: string, key: Uint8Array) {
-  const tmp = `${file}.encrypting`, backup = backupOf(file)
+export function clearEncrypting(file: string): 'clear' | 'refused' {
+  const tmp = encryptingOf(file)
+  let st
+  try { st = lstatSync(tmp) } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'clear'
+    throw e
+  }
+  const ours = st.isFile() && st.nlink === 1 && (typeof process.getuid !== 'function' || st.uid === process.getuid())
+  if (!ours) return 'refused'
+  removeAll(tmp)
+  return 'clear'
+}
+
+/**
+ * Encrypts a plain database in place: an encrypted copy beside it, checked against the original (rows per table,
+ * integrity, search), then swapped in. The original is kept as a backup only until the swapped-in file opens with the
+ * key and still has every row; then it goes. Any failure before that leaves the original where it was and throws.
+ * backupLeft: the swap worked but the plain backup could not be deleted; the person is told where it is.
+ */
+export function encryptDatabase(file: string, key: Uint8Array): { backupLeft?: string } {
+  const tmp = encryptingOf(file), backup = backupOf(file)
+  if (clearEncrypting(file) === 'refused') throw new Error(`refusing to encrypt: ${tmp} is not a file Ole wrote`)
   // everything in the WAL into the file first, so the copy and the backup are the whole database
   const plain = openDb(file)
   try { plain.exec('PRAGMA wal_checkpoint(TRUNCATE)') } finally { plain.close() }
@@ -129,27 +151,34 @@ export function encryptDatabase(file: string, key: Uint8Array) {
     removeAll(tmp)
     throw e
   }
-  removeAll(backup)
+  // verified: the encrypted file is the database now, and the plain copy goes at once
+  try { removeAll(backup) } catch { return { backupLeft: backup } }
+  return {}
 }
 
 /**
- * A crash mid-swap: no database but its plain backup (put it back), or an encrypted database that opens and a backup
- * left behind (the swap finished: drop it). Anything else keeps the backup.
+ * What a crash mid-swap left. No database but its plain backup: put the backup back. An encrypted database (only ever
+ * swapped in after its copy verified) and a plain backup: the backup goes, whether or not the key can be read now.
+ * Returns the backup's path when it should go but can't be deleted.
  */
-function finishInterruptedSwap(file: string, key: Buffer | null) {
+function finishInterruptedSwap(file: string): string | undefined {
   const backup = backupOf(file)
-  if (!existsSync(backup)) return
+  if (!existsSync(backup)) return undefined
   const kind = fileKind(file)
   if (kind === 'missing') {
     removeAll(file)
     renameSync(backup, file)
     for (const [from, to] of sidecars(backup).map((f, i) => [f, sidecars(file)[i]] as const)) moveIfThere(from, to)
-    return
+    return undefined
   }
-  if (kind === 'encrypted' && key) {
-    try { openDb(file, { key }).close(); removeAll(backup) } catch { /* keep the backup: the encrypted file doesn't open */ }
+  if (kind === 'encrypted') {
+    try { removeAll(backup) } catch { return backup }
   }
+  return undefined
 }
+
+/** plain: run unencrypted (this time); retry: try again (a keychain unlocked, a disk freed); quit */
+export type PlainAnswer = 'plain' | 'retry' | 'quit'
 
 export type OpenOptions = {
   /** yogurt.db */
@@ -157,17 +186,21 @@ export type OpenOptions = {
   keystore: Keystore
   /** test mode (YOGURT_FAKE): plain, never asks, never touches the key file; an encrypted database still refuses to open */
   fake?: boolean
-  /** no keystore and no choice saved yet: may Ole run unencrypted? Asked once; the answer is saved */
-  askPlain: () => boolean
-  /** something to tell the person (an encryption that failed and was undone) */
-  warn: (what: 'migration-failed') => void
+  /**
+   * May Ole run unencrypted? Asked when there is no keystore (the answer plain is saved, so it is asked once) and when
+   * encrypting the existing database failed (never saved: asked again at the next start). Anything but plain is no.
+   */
+  askPlain: (why: 'no-keystore' | 'migration-failed') => PlainAnswer
+  /** a plain copy of the database is left on disk at path and couldn't be deleted */
+  warn: (what: 'plain-copy-left', path: string) => void
   /** where a failure's details go: never the key, never data */
   log?: (message: string, error?: unknown) => void
 }
 
 /**
- * Opens Yogurt's store encrypted whenever the computer has a keystore. Never makes a new empty database where an
- * encrypted one can't be opened: that returns locked, and index.ts says why and quits.
+ * Opens Yogurt's store encrypted whenever the computer has a keystore. Fails closed: never makes a new empty database
+ * where an encrypted one can't be opened (locked: index.ts says why and quits), and runs unencrypted only when the
+ * person says so.
  */
 export function openDataStore(o: OpenOptions): DataStore {
   const keyPath = join(dirname(o.file), KEY_FILE)
@@ -183,42 +216,55 @@ export function openDataStore(o: OpenOptions): DataStore {
     }
   }
 
-  const k = readKeyFile(keyPath)
-  const saved = o.fake ? 'missing' : savedKey(k, o.keystore)
-  if (!o.fake) finishInterruptedSwap(o.file, Buffer.isBuffer(saved) ? saved : null)
-  const kind = fileKind(o.file)
-
-  if (kind === 'encrypted') {
-    if (Buffer.isBuffer(saved)) return tryOpen(saved)
-    // never a new database over it, never the plain path
-    return locked(saved === 'unreadable' ? 'keystore' : 'no-key')
+  if (!o.fake) {
+    const left = finishInterruptedSwap(o.file)
+    if (left) o.warn('plain-copy-left', left)
   }
-  if (o.fake) return tryOpen()
+  for (;;) {
+    const k = readKeyFile(keyPath)
+    const saved = o.fake ? 'missing' : savedKey(k, o.keystore)
+    const kind = fileKind(o.file)
 
-  if (o.keystore.available()) {
-    let key = Buffer.isBuffer(saved) ? saved : null
-    if (!key) {
-      // nothing is encrypted with an unreadable key here (the database is plain or new), so a fresh one replaces it
-      key = randomBytes(DB_KEY_BYTES)
-      writeKeyFile(keyPath, { sealedKey: o.keystore.seal(key.toString('hex')) })
+    if (kind === 'encrypted') {
+      if (clearEncrypting(o.file) === 'refused') o.log?.('a leftover encrypted copy is not a file Ole wrote; left as it is')
+      if (Buffer.isBuffer(saved)) return tryOpen(saved)
+      // never a new database over it, never the plain path
+      return locked(saved === 'unreadable' ? 'keystore' : 'no-key')
     }
-    if (kind === 'missing') return tryOpen(key)
-    try {
-      encryptDatabase(o.file, key)
-    } catch (e) {
-      o.log?.('encrypting the database failed; it is unchanged and stays unencrypted for now', e)
-      o.warn('migration-failed')
-      const r = tryOpen()
-      return r.ok ? { ...r, migrationFailed: true } : r
-    }
-    const r = tryOpen(key)
-    return r.ok ? { ...r, migrated: true } : r
-  }
+    if (o.fake) return tryOpen()
 
-  // no keystore: ask once, then keep the answer
-  if (k.plainChosenAt == null) {
-    if (!o.askPlain()) return { ok: false, reason: 'declined' }
-    writeKeyFile(keyPath, { ...k, plainChosenAt: Date.now() })
+    if (o.keystore.available()) {
+      let key = Buffer.isBuffer(saved) ? saved : null
+      if (!key) {
+        // nothing is encrypted with an unreadable key here (the database is plain or new), so a fresh one replaces it
+        key = randomBytes(DB_KEY_BYTES)
+        writeKeyFile(keyPath, { sealedKey: o.keystore.seal(key.toString('hex')) })
+      }
+      if (kind === 'missing') return tryOpen(key)
+      let done: { backupLeft?: string }
+      try {
+        done = encryptDatabase(o.file, key)
+      } catch (e) {
+        o.log?.('encrypting the database failed; it is unchanged', e)
+        // fail closed: unencrypted only when the person says so, for this run only
+        const answer = o.askPlain('migration-failed')
+        if (answer === 'retry') continue
+        if (answer !== 'plain') return { ok: false, reason: 'declined' }
+        const r = tryOpen()
+        return r.ok ? { ...r, migrationFailed: true } : r
+      }
+      if (done.backupLeft) o.warn('plain-copy-left', done.backupLeft)
+      const r = tryOpen(key)
+      return r.ok ? { ...r, migrated: true } : r
+    }
+
+    // no keystore: ask once, then keep the answer
+    if (k.plainChosenAt == null) {
+      const answer = o.askPlain('no-keystore')
+      if (answer === 'retry') continue
+      if (answer !== 'plain') return { ok: false, reason: 'declined' }
+      writeKeyFile(keyPath, { ...k, plainChosenAt: Date.now() })
+    }
+    return tryOpen()
   }
-  return tryOpen()
 }

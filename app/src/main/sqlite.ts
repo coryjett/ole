@@ -93,10 +93,12 @@ export function plainSnapshot(db: Db, file: string) {
   } finally { copy.close() }
 }
 
-/** An encrypted copy of a plain database file at out (replaced if there). The source's rows are only read. */
+/** An encrypted copy of a plain database file at out, which must not exist. The source's rows are only read. */
 export function encryptedCopy(plainFile: string, out: string, key: Uint8Array) {
   const hex = hexOf(key)
-  for (const f of [out, `${out}-wal`, `${out}-shm`, `${out}-journal`]) rmSync(f, { force: true })
+  // never through whatever is at out already: the caller clears it, and VACUUM INTO refuses a file that exists
+  if (existsSync(out)) throw new Error('the encrypted copy\'s path is taken')
+  for (const f of [`${out}-wal`, `${out}-shm`, `${out}-journal`]) rmSync(f, { force: true })
   const src = new Database(plainFile)
   try { src.exec(`VACUUM INTO '${out.replace(/'/g, "''")}'`) } finally { src.close() }
   const copy = new Database(out)
