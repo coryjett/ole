@@ -105,7 +105,7 @@ import type { McpDeps } from './mcp/server'
 import { deleteRecording } from './deleteRecording'
 import { AUDIO_SCHEME, audioExts, createAudioHandler, trackFile, type AudioExt } from './audio'
 import { helperDecode, wavDecode } from './asr/backfill'
-import { finishQuit, hookUpdates, isPreviewBuild, updatesOn } from './updates'
+import { finishQuit, hookUpdates, isPreviewBuild, onUpdateStatus, updateControls, updatesOn } from './updates'
 import type { NoteSaveResult, StartResult } from '../shared/types'
 import { APP_ID, APP_NAME, PRODUCT_NAME } from '../shared/brand'
 
@@ -137,6 +137,8 @@ let updateMainMenu = () => {}
 let setTrayVisible = (_on: boolean) => {}
 /** whether the tray icon is there to reopen Yogurt from (Windows and Linux minimise on close without it) */
 let trayShown = () => true
+/** Ole: the menu bar's menu and title again (Settings > Ole's meeting name, the updater's state) */
+let refreshTray = () => {}
 /** test runs: no window on screen, never takes focus from what the person is doing */
 const BACKGROUND = process.env.YOGURT_BACKGROUND === '1'
 // an AI app's yogurt-mcp starting Yogurt while it was still opening (--hidden) brings no window forward
@@ -448,6 +450,11 @@ function startDetection() {
     elapsed: widget.elapsed,
     os: platform,
     host: process.platform === 'linux' && !BACKGROUND ? linuxTrayHost : undefined,
+    // Ole: the meeting's name beside the icon unless Settings > Ole turned it off; call links (http or https, checked by
+    // the tray) open as other links do, never in fake mode; the menu's updater lines
+    showName: () => providersOf(loadSettings(join(userDataDir(), 'settings.json'))).trayMeetingName,
+    link: (url) => { if (!isFake() || process.env.YOGURT_FAKE_OPEN_LINKS === '1') void shell.openExternal(url) },
+    updates: updateControls,
     event: async (event, join) => {
       const current = (await comingUp()).find(e => matchesEvent(e, event.id))
       if (!current) return
@@ -460,6 +467,8 @@ function startDetection() {
   })
   refreshCalendarConsumers = () => { signals.invalidateCalendar(); void tray.refreshCalendar() }
   setTrayVisible = tray.setVisible
+  refreshTray = tray.refresh
+  onUpdateStatus(() => tray.refresh())
   trayShown = tray.shown
   // cheap, and only while Yogurt runs; more often while recording, so the end of a quiet call is noticed promptly
   let timer: NodeJS.Timeout | undefined
@@ -584,7 +593,7 @@ app.whenReady().then(() => {
   // only while a call records (#61): a protected window can't be screenshotted either
   const protectNow = () => shouldProtect(providersOf(loadSettings(settingsFile)).hideWhileSharing, !!activeMeeting())
   const protect = () => protectFromCapture(BrowserWindow.getAllWindows(), protectNow())
-  hookOleProviders({ file: settingsFile, onChange: () => protect() })
+  hookOleProviders({ file: settingsFile, onChange: () => { protect(); refreshTray() } })
   app.on('browser-window-created', (_e, w) => protectFromCapture([w], protectNow()))
   onMeetingStart(() => protect())
   onMeetingStop(() => protectFromCapture(BrowserWindow.getAllWindows(), false))

@@ -78,6 +78,8 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   oleHideWhileSharing?: boolean
   /** Ole: prepare before calendar meetings (#52); unset is on, and the lead time in minutes */
   oleAutoPrepare?: boolean
+  /** Ole: the meeting's name beside the menu bar icon (ole/yogurt/traySchedule.ts); unset is on */
+  oleTrayMeetingName?: boolean
   oleAutoPrepareLead?: number
   /** Ole: bullets the person rated, newest first, kept to tune later calls (#55) */
   oleFeedback?: { useful: string[]; notUseful: string[] }

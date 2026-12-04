@@ -30,6 +30,9 @@ const safeText = (t: string, max: number) => t.replace(/[\u0000-\u001f\u007f‪-
 /** a call link only when it is https and one Yogurt knows starts a call */
 const callLink = (text: string | null): string | null => { const l = meetingLink(text); return l && /^https:\/\//i.test(l) ? l : null }
 
+/** Google event types that are statuses, not meetings: never read as events */
+const SKIPPED_TYPES = new Set(['workingLocation', 'focusTime', 'outOfOffice'])
+
 /** Google's start or end: a time, or for an all-day event a date, taken as local midnight like the Mac calendar does */
 function when(v: unknown): number {
   const o = (v ?? {}) as { dateTime?: unknown; date?: unknown }
@@ -59,6 +62,8 @@ export function googleEvent(raw: unknown, calendar: CalendarSource, account?: st
   const r = raw as Record<string, unknown>
   const id = str(r.id)
   if (!id || r.status === 'cancelled') return null
+  // a working location ("Home", "Office"), focus time or out of office is a status, not a meeting
+  if (typeof r.eventType === 'string' && SKIPPED_TYPES.has(r.eventType)) return null
   const start = when(r.start), end = when(r.end)
   if (Number.isNaN(start) || Number.isNaN(end)) return null
   let ownEmail: string | null = null
@@ -72,9 +77,10 @@ export function googleEvent(raw: unknown, calendar: CalendarSource, account?: st
   }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || (a.email ?? '').localeCompare(b.email ?? ''))
   const own = ownEmail ?? ((r.organizer as { self?: unknown; email?: unknown } | undefined)?.self === true ? str((r.organizer as { email?: unknown }).email)?.toLowerCase() ?? null : null) ?? account ?? null
   const uid = str(r.iCalUID)
+  const allDay = typeof (r.start as { dateTime?: unknown } | undefined)?.dateTime !== 'string'
   return {
     id: `${GOOGLE_EVENT_PREFIX}${safeId(id)}`, title: safeText(str(r.summary) ?? '', 200), start, end, attendees,
-    url: googleCallLink(r), calendar, ...(own ? { ownEmail: own } : {}), ...(uid ? { uid } : {}),
+    url: googleCallLink(r), calendar, ...(own ? { ownEmail: own } : {}), ...(uid ? { uid } : {}), ...(allDay ? { allDay: true as const } : {}),
   }
 }
 

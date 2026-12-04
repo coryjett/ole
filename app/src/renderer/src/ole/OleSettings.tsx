@@ -253,9 +253,9 @@ function SwitchRow({ id, label, description, on, disabled, onChange }: { id: str
   </div>
 }
 
-/** during and before calls: hide while sharing (#51), and prepare before calendar meetings (#52) */
-export function CallRows({ hideWhileSharing, autoPrepare, autoPrepareLead, disabled, patch }: {
-  hideWhileSharing: boolean; autoPrepare: boolean; autoPrepareLead: number; disabled: boolean; patch: (p: Partial<OleProviders>) => void
+/** during and before calls: hide while sharing (#51), prepare before calendar meetings (#52), the meeting's name in the menu bar */
+export function CallRows({ hideWhileSharing, autoPrepare, autoPrepareLead, trayMeetingName = true, disabled, patch }: {
+  hideWhileSharing: boolean; autoPrepare: boolean; autoPrepareLead: number; trayMeetingName?: boolean; disabled: boolean; patch: (p: Partial<OleProviders>) => void
 }) {
   return <>
     <SwitchRow id="ole-hide-sharing" label="Hide Ole while sharing your screen" on={hideWhileSharing} disabled={disabled} onChange={(v) => patch({ hideWhileSharing: v })}
@@ -265,6 +265,8 @@ export function CallRows({ hideWhileSharing, autoPrepare, autoPrepareLead, disab
     {autoPrepare && <ChoiceRow id="ole-auto-prepare-lead" label="When" description="How long before the meeting starts."
       choices={[['5', '5 minutes before'], ['10', '10 minutes before'], ['15', '15 minutes before']]} value={String(autoPrepareLead)} disabled={disabled}
       onChange={(v) => patch({ autoPrepareLead: Number(v) })} />}
+    <SwitchRow id="ole-tray-meeting-name" label="Show the meeting name in the menu bar" on={trayMeetingName} disabled={disabled} onChange={(v) => patch({ trayMeetingName: v })}
+      description="The meeting on now, or the next one within the hour, shows beside Ole's icon with the time left (in the icon's tooltip on Windows and Linux). Screen sharing shows the menu bar too: turn this off to show only the time." />
   </>
 }
 
@@ -579,7 +581,7 @@ export function OleSettings({ api, initialProviders, initialStatus, initialServe
       </div>
       <h3 className="settings-section-heading">Calls</h3>
       <div data-testid="ole-call-settings" className="settings-group">
-        <CallRows hideWhileSharing={providers?.hideWhileSharing ?? false} autoPrepare={providers?.autoPrepare ?? true} autoPrepareLead={providers?.autoPrepareLead ?? 10} disabled={off} patch={patch} />
+        <CallRows hideWhileSharing={providers?.hideWhileSharing ?? false} autoPrepare={providers?.autoPrepare ?? true} autoPrepareLead={providers?.autoPrepareLead ?? 10} trayMeetingName={providers?.trayMeetingName ?? true} disabled={off} patch={patch} />
       </div>
       <h3 className="settings-section-heading">Google Calendar</h3>
       <OleGoogleCalendar api={api} />

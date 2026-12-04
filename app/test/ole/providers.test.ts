@@ -13,7 +13,7 @@ let file = ''
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ole-providers-')); file = join(dir, 'settings.json'); hookOleProviders({ file }) })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); handlers.clear() })
 
-const DEFAULTS = { transcription: 'local', assistant: 'local', openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null, openaiStreaming: true, openaiChatModel: 'gpt-5.6-luna', openaiPrepareModel: 'gpt-5.6-terra', customBaseUrl: '', customModel: '', prepareOn: 'assistant', warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, autoPrepareLead: 10, prefetchRetentionDays: 90, productTerms: [] as string[], competitorTerms: [] as string[] }
+const DEFAULTS = { transcription: 'local', assistant: 'local', openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null, openaiStreaming: true, openaiChatModel: 'gpt-5.6-luna', openaiPrepareModel: 'gpt-5.6-terra', customBaseUrl: '', customModel: '', prepareOn: 'assistant', warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, trayMeetingName: true, autoPrepareLead: 10, prefetchRetentionDays: 90, productTerms: [] as string[], competitorTerms: [] as string[] }
 
 it('defaults to local for both and the documented OpenAI models', () => {
   expect(providersOf({})).toEqual(DEFAULTS)
@@ -140,4 +140,16 @@ it('a saved change to the retention tells the session at once; other settings do
   handlers.get('ole:providers:set')!(null, { prefetchRetentionDays: 7 })
   handlers.get('ole:providers:set')!(null, { prefetchRetentionDays: 400 })
   expect(changed).toHaveBeenCalledTimes(1)
+})
+
+it('the meeting name in the menu bar: on by default, off saved as false, on again saved as no value', () => {
+  expect(providersOf({}).trayMeetingName).toBe(true)
+  const changed = vi.fn()
+  hookOleProviders({ file, onChange: changed })
+  expect(handlers.get('ole:providers:set')!(null, { trayMeetingName: false }).trayMeetingName).toBe(false)
+  expect(loadSettings(file).oleTrayMeetingName).toBe(false)
+  expect(changed).toHaveBeenCalled()
+  expect(handlers.get('ole:providers:set')!(null, { trayMeetingName: 'no' }).trayMeetingName).toBe(false)
+  expect(handlers.get('ole:providers:set')!(null, { trayMeetingName: true }).trayMeetingName).toBe(true)
+  expect(loadSettings(file)).not.toHaveProperty('oleTrayMeetingName')
 })

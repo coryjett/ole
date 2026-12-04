@@ -36,7 +36,8 @@ it('renders the last day and its people immediately on remount, refreshes quietl
   expect(cached).not.toContain('agenda-skeleton')
   expect(cached).toContain('data-loading-phase="ready"')
   const refreshCleanup = load()
-  expect(day).toHaveBeenCalledTimes(2)
+  // Ole: today, then tomorrow below it (the default view), then today again on the refresh
+  expect(day).toHaveBeenCalledTimes(3)
   expect(render()).toContain('Example meeting')
   refreshCleanup?.()
   for (const changed of listeners) changed()

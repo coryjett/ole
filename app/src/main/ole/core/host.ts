@@ -29,6 +29,8 @@ export type OleSettings = {
   oleMcpServers?: McpServerConfig[]
   oleHideWhileSharing?: boolean
   oleAutoPrepare?: boolean
+  /** the meeting's name in the menu bar; unset is on */
+  oleTrayMeetingName?: boolean
   oleAutoPrepareLead?: number
   oleFeedback?: { useful: string[]; notUseful: string[] }
   /** a live lookup's timeout in ms during a call (#198); 2500 unless set, clamped to 500..10000 (liveLookup.ts) */

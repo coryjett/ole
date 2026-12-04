@@ -253,6 +253,21 @@ Replacing the client later is safe: people connected with the old one see Reconn
 - **Backups** with a passphrase keep sealed files sealed: each file's key is rewrapped from this computer's files key to a key made for that backup (`files-key.json`, inside the sealed archive), and back to the importing computer's own (or opened plain if that run is unencrypted). An export without a passphrase carries them plain, like its database; an encrypted run seals plain files it imports. The backup format is 2, so older versions refuse these backups instead of copying in files they can't read.
 - **Test mode** (`YOGURT_FAKE`) stays plain so the end-to-end specs can read the database; it still refuses an encrypted one.
 
+## The menu bar schedule (#222)
+
+The menu bar shows the meeting on now or the next one, the way Granola does (`app/src/main/ole/yogurt/traySchedule.ts`, called by `main/tray.ts` and `main/trayMenu.ts`).
+
+- **Beside the icon** (macOS `Tray.setTitle`): "Standup • 7m left" while a meeting is on, "Standup in 12m" when one starts within 60 minutes, otherwise just the icon. Names over 28 characters are cut with an ellipsis. With several meetings on at once, the one ending soonest is the current one. While a call records, the recording timer stays as before.
+- **Updates:** every 30 seconds while a meeting is on or one is within the hour, and on every calendar refresh (once a minute, as before). With nothing near, the 30-second timer stops.
+- **The menu:** "Ends in 7m" and the meeting on now (marked Recording, with Open note, when it is the one recording; then "Next: <title> at 12:00"), or "Starts in 12m" and the next meeting; Join and record for that top meeting when it has a call link and nothing records; then Today and Tomorrow (six a day, then "N more"). Each meeting shows its name with the times as a sublabel on macOS, or beside the name elsewhere. Clicking one opens its call link (http or https only, `shell.openExternal`; never in fake mode), else brings Ole forward on its note. The usual items follow, then the version, Check for updates (the existing electron-updater check in `main/updates.ts`; "Checking for updates…", "Downloading version …", "Latest version", or "Restart to update to <version>", which takes the existing quit-and-install path and is disabled while recording) and Quit. A build that never updates, or updates turned off, shows the version only.
+- **What it reads:** the merged calendar the app already reads (`comingUp` in `index.ts`: Google Calendar first, then the Mac calendar and calendar links), so hidden calendars and Hide events without a call link apply. Only meeting-shaped events (someone else in it, or a call link); all-day events and blocks of 12 hours or more never count.
+- **Privacy:** Settings > Ole > Calls > *Show the meeting name in the menu bar* (on unless turned off, `oleTrayMeetingName`). Off, the title reads "7m left" or "in 12m". The menu bar shows in screen sharing, which the setting's help text says.
+- **Windows and Linux:** no text beside a tray icon, so the same text goes in the tooltip; the menu is the same.
+
+The sidebar Agenda follows the same idea: Today shows Tomorrow below it; another day picked in the strip shows that day alone.
+
+**All-day events and Google statuses.** Google's working location ("Home"), focus time and out-of-office events are skipped when read (`eventType`), and an all-day Google event carries `allDay` on its `CalEvent`. All-day events read "All day" in the Agenda (never 12:00 AM) and never count as on now: not in Take notes, not the Agenda's next meeting or its card's Take notes, not call detection's event match, not the menu bar. The Mac helper and calendar links already leave all-day events out. Google times were checked against Google Calendar for America/New_York, recurring instances and a moved exception included (`test/ole/googleCalendar.test.ts`).
+
 ## Layout and porting (#97)
 
 Ole is a host-agnostic core behind a host interface, so it can move to another host app (one that runs on Windows, say) by writing a new adapter instead of rewriting Ole.
@@ -306,7 +321,9 @@ Every change to a Yogurt-owned file is also recorded in [docs/UPSTREAM.md](docs/
 - `app/src/main/settings.ts`: Ole settings fields
 - `app/src/main/calendar.ts`: `CalEvent.uid`, the iCalendar UID from the helper's `externalId`, for the Google merge (#200)
 - `app/src/main/store.ts`, `people.ts`, `library/store.ts`, `backup.ts`, `backupIpc.ts`, new `sqlite.ts` and `backupSeal.ts`: the database through the SQLCipher seam, sealed backups (#201)
-- `app/src/main/trayMenu.ts`: tooltip name
+- `app/src/main/trayMenu.ts`, `app/src/main/tray.ts`: tooltip name; the menu bar schedule and updater lines (`ole/yogurt/traySchedule.ts`)
+- `app/src/main/updates.ts`: `updateControls` and `onUpdateStatus` for the menu bar
+- `app/src/renderer/src/components/Agenda.tsx`: Today with Tomorrow below; all-day rows
 - `app/src/preload/index.ts`, `app/src/shared/types.ts`: `window.yogurt.ole` (`OleLiveState` and `OleExportResult` are aliases of `ole/core/types.ts`)
 - `app/src/renderer/src/screens/Settings.tsx`, `Home.tsx`, `Note.tsx`, `windows/Widget.tsx`: Ole settings, panel and bullets; the note's footer mounts the docked Ask (#122), or, on a wide note, the reading area mounts the Ask column beside the tab panels and the note's layout element is measured for it (#148)
 - `app/src/renderer/src/components/Chat.tsx`: the Ask button's handler asks `oleAskTakesOver(id)` first, so the button and ⌘J focus Ole's docked Ask during a call on that note (#122); the only Ole line in the host's Ask

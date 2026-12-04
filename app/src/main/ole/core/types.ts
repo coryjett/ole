@@ -34,6 +34,8 @@ export type OleProviders = {
   hideWhileSharing: boolean;
   /** prepare by itself shortly before calendar meetings (#52) */
   autoPrepare: boolean;
+  /** the meeting's name beside the menu bar icon ("Standup • 7m left"); off shows only the time, for screen sharing */
+  trayMeetingName: boolean;
   /** how many minutes before a meeting auto-prepare runs: 5, 10 or 15 */
   autoPrepareLead: number;
   /** an account's prefetched records go after this many days unused (#198, `olePrefetchRetentionDays`) */

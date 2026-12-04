@@ -34,6 +34,7 @@ export const PROVIDER_DEFAULTS: OleProviders = {
   warmupInstructions: '',
   hideWhileSharing: false,
   autoPrepare: true,
+  trayMeetingName: true,
   autoPrepareLead: 10,
   prefetchRetentionDays: RETENTION_DAYS,
   productTerms: [],
@@ -106,6 +107,7 @@ export function providersOf(s: OleSettings): OleProviders {
   const openaiStreaming = s.oleTranscribeStreaming !== false
   const hideWhileSharing = s.oleHideWhileSharing === true
   const autoPrepare = s.oleAutoPrepare !== false
+  const trayMeetingName = s.oleTrayMeetingName !== false
   const autoPrepareLead = (AUTO_PREPARE_LEADS as readonly number[]).includes(s.oleAutoPrepareLead ?? -1) ? s.oleAutoPrepareLead! : PROVIDER_DEFAULTS.autoPrepareLead
 
   // as the purge reads it: a hand-edited value outside Settings' range is shown as it applies
@@ -115,7 +117,7 @@ export function providersOf(s: OleSettings): OleProviders {
   const productTerms = cleanTerms(s.oleProductTerms, 'product')
   const competitorTerms = cleanTerms(s.oleCompetitorTerms, 'competitor')
 
-  return { transcription, assistant, openaiTranscribeModel, transcribeModelSwitched, openaiStreaming, openaiChatModel, openaiPrepareModel, warmupInstructions, customBaseUrl, customModel, prepareOn, hideWhileSharing, autoPrepare, autoPrepareLead, prefetchRetentionDays, productTerms, competitorTerms }
+  return { transcription, assistant, openaiTranscribeModel, transcribeModelSwitched, openaiStreaming, openaiChatModel, openaiPrepareModel, warmupInstructions, customBaseUrl, customModel, prepareOn, hideWhileSharing, autoPrepare, trayMeetingName, autoPrepareLead, prefetchRetentionDays, productTerms, competitorTerms }
 }
 
 export function setProviders(store: SettingsStore, patch: unknown): OleProviders {
@@ -175,6 +177,8 @@ export function setProviders(store: SettingsStore, patch: unknown): OleProviders
   if ('openaiStreaming' in p && typeof p.openaiStreaming === 'boolean') settingsPatch.oleTranscribeStreaming = p.openaiStreaming
   if ('hideWhileSharing' in p && typeof p.hideWhileSharing === 'boolean') settingsPatch.oleHideWhileSharing = p.hideWhileSharing
   if ('autoPrepare' in p && typeof p.autoPrepare === 'boolean') settingsPatch.oleAutoPrepare = p.autoPrepare
+  // on is the default, saved as no value
+  if ('trayMeetingName' in p && typeof p.trayMeetingName === 'boolean') settingsPatch.oleTrayMeetingName = p.trayMeetingName ? undefined : false
   if ('autoPrepareLead' in p && (AUTO_PREPARE_LEADS as readonly unknown[]).includes(p.autoPrepareLead)) settingsPatch.oleAutoPrepareLead = p.autoPrepareLead
   // a whole number of days from 1 to 365, else not saved; the default is saved as no value
   if ('prefetchRetentionDays' in p && inRange(p.prefetchRetentionDays, RETENTION_DAYS_RANGE)) settingsPatch.olePrefetchRetentionDays = p.prefetchRetentionDays === RETENTION_DAYS ? undefined : p.prefetchRetentionDays

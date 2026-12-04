@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({ meeting: null as null | { id: string; title: string }, paused: false, change: () => {}, recording: (_e: { t: string }) => {}, language: () => {}, trays: [] as any[] }))
+const state = vi.hoisted(() => ({ meeting: null as null | { id: string; title: string; eventId?: string }, paused: false, change: () => {}, recording: (_e: { t: string }) => {}, language: () => {}, trays: [] as any[] }))
 vi.mock('electron', () => ({
   app: { quit: vi.fn(), on: vi.fn() },
+  shell: { openExternal: vi.fn(async () => {}) },
   Menu: { buildFromTemplate: (items: unknown) => items },
   nativeImage: { createFromPath: (path: string) => ({ path, setTemplateImage: vi.fn() }) },
   Tray: class {
@@ -18,7 +19,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../src/main/meeting', () => ({ activeMeeting: () => state.meeting, onMeetingChange: (fn: () => void) => { state.change = fn } }))
 vi.mock('../src/main/capture', () => ({ recordingPaused: () => state.paused, onRecordingEvent: (fn: typeof state.recording) => { state.recording = fn } }))
-vi.mock('../src/shared/i18n', () => ({ language: () => 'en', t: (text: string, values?: Record<string, string>) => text.replace('{title}', values?.title ?? ''), onLanguage: (fn: () => void) => { state.language = fn } }))
+vi.mock('../src/shared/i18n', () => ({ language: () => 'en', t: (text: string, values?: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (_, k) => String(values?.[k] ?? '')), onLanguage: (fn: () => void) => { state.language = fn } }))
 const basename = (p: string) => p.split(/[\\/]/).at(-1)
 import { createTray } from '../src/main/tray'
 
@@ -92,11 +93,10 @@ it('refreshes calendar targets without letting an older read overwrite a newer o
   const old = tray.refreshCalendar()
   d.events.mockResolvedValueOnce([event]); await tray.refreshCalendar()
   finish([]); await old
-  expect(tray.items()[0]).toBe('Now · Next call')
-  tray.click('next'); expect(d.event).toHaveBeenLastCalledWith(event, false)
+  expect(tray.items().slice(0, 2)).toEqual(['Ends in 1h', 'Next call'])
   tray.click('join'); expect(d.event).toHaveBeenLastCalledWith(event, true)
   state.meeting = { id: 'm1', title: 'Standup' }; state.change()
-  tray.click('join'); expect(d.event).toHaveBeenCalledTimes(2)
+  tray.click('join'); expect(d.event).toHaveBeenCalledTimes(1)
 })
 
 it('Windows and Linux: a color icon that turns to the recording one, the time in the tooltip, and a click opens Yogurt', () => {
@@ -127,4 +127,101 @@ it('Linux without a tray host (GNOME without its extension) says no icon is show
   expect(mac.shown()).toBe(true)
   mac.setVisible(false)
   expect(mac.shown()).toBe(false)
+})
+
+describe('Ole: the schedule in the menu bar', () => {
+  const MIN = 60_000
+  const meeting = (id: string, start: number, end: number, url: string | null = null) =>
+    ({ id, title: id, start, end, url, attendees: [{ name: 'Dana', email: 'dana@example.com' }] })
+
+  it('the title shows the next meeting within the hour, then the time left, every 30 seconds; nothing when none is near', async () => {
+    const t0 = new Date(2026, 11, 4, 9, 48).getTime()
+    vi.setSystemTime(t0)
+    const d = actions()
+    d.events.mockResolvedValue([meeting('Standup', t0 + 12 * MIN, t0 + 42 * MIN)])
+    const tray = createTray({ show: true, ...d })
+    await tray.refreshCalendar()
+    const icon = state.trays[0]
+    expect(icon.setTitle).toHaveBeenLastCalledWith('Standup in 12m', { fontType: 'monospacedDigit' })
+    vi.advanceTimersByTime(12 * MIN)
+    expect(icon.setTitle).toHaveBeenLastCalledWith('Standup • 30m left', { fontType: 'monospacedDigit' })
+    vi.advanceTimersByTime(23 * MIN)
+    expect(icon.setTitle).toHaveBeenLastCalledWith('Standup • 7m left', { fontType: 'monospacedDigit' })
+    // over, and nothing else coming: just the icon, and the 30-second updates stop
+    d.events.mockResolvedValue([])
+    vi.advanceTimersByTime(8 * MIN)
+    await tray.refreshCalendar()
+    expect(icon.setTitle).toHaveBeenLastCalledWith('', { fontType: 'monospacedDigit' })
+    icon.setTitle.mockClear()
+    vi.advanceTimersByTime(59_000)
+    expect(icon.setTitle).not.toHaveBeenCalled()
+  })
+
+  it('privacy: with the name turned off, only the time shows', async () => {
+    const t0 = new Date(2026, 11, 4, 9, 48).getTime()
+    vi.setSystemTime(t0)
+    const d = actions()
+    let name = true
+    d.events.mockResolvedValue([meeting('Board review', t0 - 5 * MIN, t0 + 7 * MIN)])
+    const tray = createTray({ show: true, showName: () => name, ...d })
+    await tray.refreshCalendar()
+    expect(state.trays[0].setTitle).toHaveBeenLastCalledWith('Board review • 7m left', { fontType: 'monospacedDigit' })
+    name = false; tray.refresh()
+    expect(state.trays[0].setTitle).toHaveBeenLastCalledWith('7m left', { fontType: 'monospacedDigit' })
+    expect(state.trays[0].setToolTip).toHaveBeenLastCalledWith('¡ole! · 7m left')
+  })
+
+  it('recording keeps its timer beside the icon', async () => {
+    const t0 = new Date(2026, 11, 4, 9, 48).getTime()
+    vi.setSystemTime(t0)
+    const d = actions()
+    d.events.mockResolvedValue([meeting('Standup', t0 - 5 * MIN, t0 + 7 * MIN)])
+    const tray = createTray({ show: true, ...d })
+    await tray.refreshCalendar()
+    state.meeting = { id: 'm1', title: 'Standup' }; state.change()
+    expect(state.trays[0].setTitle).toHaveBeenLastCalledWith('● 12:03', { fontType: 'monospacedDigit' })
+    vi.advanceTimersByTime(30_000)
+    expect(state.trays[0].setTitle).toHaveBeenLastCalledWith('● 12:03', { fontType: 'monospacedDigit' })
+  })
+
+  it('a meeting opens its call link (http or https only); without one, its note; the recording meeting gets Open note', async () => {
+    const t0 = new Date(2026, 11, 4, 9, 48).getTime()
+    vi.setSystemTime(t0)
+    const d = actions(), link = vi.fn()
+    const call = meeting('Call', t0 - 5 * MIN, t0 + 30 * MIN, 'https://meet.example.com/abc')
+    const plain = meeting('Review', t0 + 60 * MIN, t0 + 90 * MIN)
+    const odd = meeting('Odd', t0 + 120 * MIN, t0 + 150 * MIN, 'javascript:alert(1)')
+    d.events.mockResolvedValue([call, plain, odd])
+    const tray = createTray({ show: false, link, ...d })
+    await tray.refreshCalendar()
+    tray.click('event:Call'); expect(link).toHaveBeenLastCalledWith('https://meet.example.com/abc')
+    tray.click('event:Review'); expect(d.event).toHaveBeenLastCalledWith(plain, false)
+    tray.click('event:Odd'); expect(d.event).toHaveBeenLastCalledWith(odd, false)
+    expect(link).toHaveBeenCalledTimes(1)
+    // recording the call on now: its item says so and Open note opens the recording's note
+    state.meeting = { id: 'm1', title: 'Call', eventId: 'Call' }; state.change()
+    const menu = tray.menu()
+    const item = menu.find(i => i.id === 'event:Call')!
+    expect(item.sublabel).toMatch(/Recording$/)
+    expect(menu.map(i => i.id)).toContain('recording-note')
+    expect(menu.map(i => i.label)).toContain('Next: Review at 10:48 AM')
+    tray.click('recording-note'); expect(d.openNote).toHaveBeenLastCalledWith('m1')
+    // while recording, another meeting without a link brings the app forward rather than starting a note
+    d.event.mockClear()
+    tray.click('event:Review'); expect(d.event).not.toHaveBeenCalled(); expect(d.open).toHaveBeenCalled()
+  })
+
+  it('the updater: Check for updates runs the existing check, Restart to update its install, never while recording', () => {
+    const d = actions()
+    const controls = { status: vi.fn(() => ({ version: '1.0.0', available: true, on: true, state: 'idle' as const })), check: vi.fn(), restart: vi.fn(() => true) }
+    const tray = createTray({ show: false, updates: () => controls, ...d })
+    expect(tray.items()).toEqual(expect.arrayContaining(['Yogurt 1.0.0', 'Check for updates']))
+    tray.click('check-updates'); expect(controls.check).toHaveBeenCalledOnce()
+    controls.status.mockReturnValue({ version: '1.0.0', available: true, on: true, state: 'ready', next: '1.0.1' } as never)
+    expect(tray.items()).toContain('Restart to update to 1.0.1')
+    tray.click('restart-update'); expect(controls.restart).toHaveBeenCalledOnce()
+    state.meeting = { id: 'm1', title: 'Standup' }; state.change()
+    tray.click('restart-update'); expect(controls.restart).toHaveBeenCalledOnce()
+    expect(tray.menu().find(i => i.id === 'restart-update')?.enabled).toBe(false)
+  })
 })
