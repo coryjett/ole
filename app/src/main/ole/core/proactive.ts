@@ -1,20 +1,23 @@
 // Ole: proactive lookups during a call (#198 part 4). Each new transcript line is read for a moment worth a lookup (a
-// question asked, a product or feature, a competitor, a ticket or bug, a person, a number) with string work only, no
-// model call. The lookup runs in the background through the one lookup entry point (finder.ts: the call's local store
-// first, then docs, then the servers, cached for the call, capped per minute). A Right now card is shown only when the
-// result says something useful now (They just asked, Worth saying, Watch, Ask next): one line taken from the result,
-// with its source. Otherwise nothing. A topic that keeps coming up gets its next likely lookups made ahead, so the
-// card is instant when the question lands. Nothing here knows a particular server, tool or record shape.
+// question asked, a product or feature, a competitor, a ticket or bug, a person, a number) with string work first. The
+// lookup runs in the background through the one lookup entry point (finder.ts: the call's local store first, then
+// docs, then the servers, cached for the call, capped per minute). A Right now card is shown only when the result says
+// something useful now (They just asked, Worth saying, Watch, Ask next): a line from the result, rewritten into a short
+// headline by one cheap model call when that call stays grounded in the result and answers within 2 s (else the line as
+// it is), with its source. Otherwise nothing. A topic that keeps coming up (a product, a competitor, a question's
+// subject) gets its next likely lookups made ahead, so the card is instant when the question lands. Nothing here knows
+// a particular server, tool or record shape.
 //
 // Lines are taken as they arrive, not from OleSession.onIncrement: increments come at the bullets turn's pace (10 to
 // 45 s), too late for a card within about 5 s. The bullets turn sees the cards made here (they join its list) and does
-// not repeat them, so there is no extra model round trip.
+// not repeat them, and its reply may name up to two moments the string rules missed (hint), so the model's view of the
+// call needs no extra round trip per line.
 import type { LocalStore, OleBullet, OleCardType, PreparedContext } from './types'
-import type { Found, FoundHit, LookupKind } from './finder'
+import { LOOKUP_KINDS, type Found, type FoundHit, type LookupKind } from './finder'
 import type { LatencyRecorder } from './latency'
-import { anonymityFor, BULLET_MAX, candidateTerms, contentWords, isQuestion, nameTerms, nearDuplicate, type TranscriptLine } from './bullets'
+import { anonymityFor, BULLET_MAX, candidateTerms, contentWords, isQuestion, nameTerms, nearDuplicate, type ChatFn, type TranscriptLine } from './bullets'
 import { KNOWN_PRODUCTS, productTerm } from './enrich'
-import { anonymizeSource } from './anonymize'
+import { anonymizeSource, type AnonymityRules } from './anonymize'
 import { cleanLabel, keepLink, receivedUrls } from './links'
 import { cleanTerms } from './terms'
 
@@ -34,11 +37,28 @@ export const LATE_CARD_MS = 20_000
 const MOMENTS_PER_LINE = 2
 /** a topic trends when it comes up this many times within the window: its next likely lookups are made ahead */
 export const TREND_MIN = 3
+/** competitors and questions come up less often than products: twice is a trend */
+export const COMPETITOR_TREND_MIN = 2
+export const QUESTION_TREND_MIN = 2
 export const TREND_WINDOW_MS = 3 * 60_000
-/** what is looked up ahead for a trending product or feature */
-export const AHEAD = ['setup', 'known issues', 'release notes'] as const
+/** what is looked up ahead for a trending topic, by its kind */
+export const AHEAD = {
+  product: ['setup', 'known issues', 'release notes'],
+  competitor: ['comparison', 'migration'],
+  question: ['docs'],
+} as const satisfies Record<'product' | 'competitor' | 'question', readonly string[]>
 /** topics a call gets lookups ahead for */
-const TRENDS_MAX = 4
+const TRENDS_MAX = 6
+/** a card's rewrite: the model has this long, then the line from the result is shown as it is */
+export const REWRITE_TIMEOUT_MS = 2_000
+/** the most words a rewritten card may have */
+export const REWRITE_WORDS = 20
+/** a line from a result this short is a headline already: no rewrite */
+const REWRITE_SKIP_WORDS = 12
+/** share of a rewrite's content words that must come from the result (or the line it answers) */
+const REWRITE_GROUNDED = 0.8
+/** moments the bullets reply may add for a turn (hint) */
+export const HINTS_PER_TURN = 2
 /** words of a question kept for its lookup */
 const QUESTION_WORDS = 8
 
@@ -72,6 +92,19 @@ const NUMBER_UNIT = /(?<![\p{L}\p{N}.])(\d[\d,]*(?:\.\d+)?\s*(?:k|m)?)\s*(%|perc
  */
 export function competitorTermsOf(settings: { oleCompetitorTerms?: unknown }): Set<string> {
   return new Set(cleanTerms(settings.oleCompetitorTerms, 'competitor').map(t => t.toLowerCase()))
+}
+
+/**
+ * The competitors a line names, as said: one of the person's competitor names, or a capitalized name after "compared
+ * to", "switching from" and the like that is no product of theirs, no known product and no name Ole knows
+ */
+export function competitorsIn(text: string, o: { competitors: ReadonlySet<string>; products: ReadonlySet<string>; known: ReadonlySet<string> }): string[] {
+  const out: string[] = []
+  for (const c of o.competitors) { const said = text.match(wordRe(c))?.[0]; if (said) out.push(said) }
+  const cue = text.match(COMPETITOR_CUE)?.[1]?.replace(/[.,]+$/, '')
+  if (cue && cue.length >= 2 && !o.products.has(cue.toLowerCase()) && !o.known.has(cue.toLowerCase()) && !KNOWN_PRODUCTS.has(cue.toLowerCase())
+    && !out.some(c => c.toLowerCase() === cue.toLowerCase())) out.push(cue)
+  return out
 }
 
 /** the words of a question that carry its subject, in order: no filler, no name Ole knows, no address or email */
@@ -128,10 +161,7 @@ export function momentsIn(line: TranscriptLine, o: { own?: boolean; productTerms
     if (bug && termsSaid[0]) add({ kind: 'ticket', type: 'watch', term: termsSaid[0], query: `${withVersion(termsSaid[0])} ${bug.toLowerCase()}` })
   }
   // 2. a competitor: one of the person's competitor names, or a name after "compared to", "switching from" and the like
-  for (const c of competitors) if (wordRe(c).test(text)) { const said = text.match(wordRe(c))![0]; add({ kind: 'competitor', type: 'watch', term: said, query: said }) }
-  const cue = text.match(COMPETITOR_CUE)?.[1]?.replace(/[.,]+$/, '')
-  if (cue && cue.length >= 2 && !products.has(cue.toLowerCase()) && !known.has(cue.toLowerCase()) && !KNOWN_PRODUCTS.has(cue.toLowerCase()))
-    add({ kind: 'competitor', type: 'watch', term: cue, query: cue })
+  for (const c of competitorsIn(text, { competitors, products, known })) add({ kind: 'competitor', type: 'watch', term: c, query: c })
   // 3. a question with a subject
   if (isQuestion(text)) {
     const words = questionWords(text, o.names ?? [])
@@ -195,6 +225,9 @@ export function hitSource(h: FoundHit): string {
 const FIXED = /\b(?:fixed|resolved|patched|addressed|closed)\b/i
 const URL_IN = /https:\/\/[^\s"'<>()[\]]+/g
 
+/** a card and what it was made from: the line from the result as it was, other lines that matched, and the anonymity rules it passed */
+export type Picked = { card: Omit<OleBullet, 'id' | 'at'>; line: string; others: string[]; rules: AnonymityRules | null }
+
 /**
  * The card a lookup's hits make for a moment, or null when nothing in them is useful now: one line from a result that
  * holds the moment's term (a question: most of its words), says more than the line did, and names no organization a
@@ -202,9 +235,14 @@ const URL_IN = /https:\/\/[^\s"'<>()[\]]+/g
  * different one for the same unit. Ask next only for a competitor nothing on file mentions, on a call with records.
  */
 export function cardFor(m: Moment, hits: readonly FoundHit[], o: { context?: PreparedContext | null; shown?: readonly string[] } = {}): Omit<OleBullet, 'id' | 'at'> | null {
+  return pickCard(m, hits, o)?.card ?? null
+}
+
+/** cardFor, with the lines the card was made from (for its rewrite) */
+export function pickCard(m: Moment, hits: readonly FoundHit[], o: { context?: PreparedContext | null; shown?: readonly string[] } = {}): Picked | null {
   const said = contentWords(m.line.text)
   const want = m.kind === 'question' && !m.unit ? contentWords(m.query) : null
-  let best: { text: string; hit: FoundHit; score: number; url?: string } | null = null
+  const found: Array<{ text: string; hit: FoundHit; score: number; url?: string }> = []
   for (const h of hits) {
     if (!h.result || h.slow) continue
     for (const seg of segmentsOf(h.result)) {
@@ -230,19 +268,22 @@ export function cardFor(m: Moment, hits: readonly FoundHit[], o: { context?: Pre
         score = 1
       }
       score += Math.min(added, 6) * 0.05 - (plain.length > 140 ? 0.2 : 0) + (h.from === 'local' ? 0.05 : 0)
-      if (!best || score > best.score) {
-        const urls = (seg.match(URL_IN) ?? []).map(u => u.replace(/[.,;:)\]]+$/, ''))
-        const url = urls.find(u => keepLink(u, receivedUrls(h.result)))
-        best = { text: plain, hit: h, score, ...(url ? { url } : {}) }
-      }
+      if (found.some(f => f.text === plain)) continue
+      const urls = (seg.match(URL_IN) ?? []).map(u => u.replace(/[.,;:)\]]+$/, ''))
+      const url = urls.find(u => keepLink(u, receivedUrls(h.result)))
+      found.push({ text: plain, hit: h, score, ...(url ? { url } : {}) })
     }
   }
+  // the best first; the first of equals stays first
+  found.sort((x, y) => y.score - x.score)
+  const best = found[0]
   const context = o.context ?? null
   if (!best) {
     // a competitor nothing on file mentions, on a call with records: a gap worth asking about
     const store: LocalStore | undefined = context?.local
     if (m.kind === 'competitor' && store?.entries.length && !store.entries.some(e => wordRe(m.term).test(e.result)) && !hits.some(h => h.result && wordRe(m.term).test(h.result))) {
-      return { text: clip(`${m.term}: nothing on file. Ask what they use it for`, BULLET_MAX), source: 'Records fetched for this call', heard: clip(m.line.text, 80), act: true, type: 'next', proactive: true }
+      const text = clip(`${m.term}: nothing on file. Ask what they use it for`, BULLET_MAX)
+      return { card: { text, source: 'Records fetched for this call', heard: clip(m.line.text, 80), act: true, type: 'next', proactive: true }, line: text, others: [], rules: null }
     }
     return null
   }
@@ -259,12 +300,125 @@ export function cardFor(m: Moment, hits: readonly FoundHit[], o: { context?: Pre
   const rules = anonymityFor(context, best.hit.result)
   if (anonymizeSource(text, rules) !== text) return null
   const source = anonymizeSource(hitSource(best.hit), rules)
-  return { text, source, heard: clip(m.line.text, 80), ...(best.url ? { url: best.url } : {}), act: true, type, proactive: true }
+  // other lines that matched, for the rewrite: only ones that name no organization their own result may not name
+  const others = found.slice(1).filter(f => !nearDuplicate(f.text, [best.text]) && anonymizeSource(f.text, anonymityFor(context, f.hit.result)) === f.text).slice(0, 2)
+  const rewriteRules = anonymityFor(context, [...new Set([best.hit.result, ...others.map(f => f.hit.result)])])
+  return { card: { text, source, heard: clip(m.line.text, 80), ...(best.url ? { url: best.url } : {}), act: true, type, proactive: true }, line: best.text, others: others.map(f => f.text), rules: rewriteRules }
+}
+
+export const REWRITE_SYSTEM = [
+  'A person is on a live call. A lookup found the result lines below about something just said. Turn them into one card they can read mid-sentence.',
+  'Reply with JSON only: {"card":"..."}.',
+  `The card: at most 15 words and under ${BULLET_MAX} characters, the fact first, no advice verbs (consider, note that, assess).`,
+  'Use only facts the result lines state. The line said on the call only tells you what the card is about; never take facts from it. Keep numbers, versions and names exactly as written.',
+  'When the result lines do not say anything about it, reply {"card":""}.',
+].join('\n')
+
+const ADDRESS = /\S+@\S+|https?:\/\/\S+|\b[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}]{2,}\b/gu
+/** text for the rewrite: no email, web address or domain */
+const noAddress = (s: string) => s.replace(ADDRESS, ' ').replace(/\s+/g, ' ').trim()
+const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length
+
+/**
+ * A card's rewrite checked against what it was made from, or null when it cannot be shown: empty, too long, a word
+ * with a digit or a capitalized word the result lines lack, under 80% of its content words from them, without the
+ * moment's term (a question: without most of its words), adding fewer than two words to the line, a repeat of a card on
+ * screen, or naming an organization the card may not name
+ */
+export function groundedRewrite(rewrite: string, o: { m: Moment; lines: readonly string[]; shown?: readonly string[]; rules?: AnonymityRules | null }): string | null {
+  const text = rewrite.replace(/\s+/g, ' ').trim().replace(/^["“]|["”]$/g, '')
+  if (!text || wordCount(text) > REWRITE_WORDS) return null
+  const source = o.lines.join('\n')
+  const from = contentWords(`${source}\n${o.m.term}`)
+  const words = [...contentWords(text)]
+  if (!words.length) return null
+  if (words.some(w => /\d/.test(w) && !from.has(w))) return null
+  if (words.filter(w => from.has(w)).length / words.length < REWRITE_GROUNDED) return null
+  const lower = source.toLowerCase()
+  // a capitalized word (a name, a product) must be one the result lines or the term have; the first word of the card may
+  // be capitalized as any word is, and the share above already covers it
+  for (const cap of text.slice(text.indexOf(' ') + 1 || text.length).match(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{N}.+-]*/gu) ?? []) {
+    const c = cap.replace(/[.]+$/, '').toLowerCase()
+    if (c.length > 1 && !lower.includes(c) && !o.m.term.toLowerCase().includes(c)) return null
+  }
+  if (o.m.kind === 'question' && !o.m.unit) {
+    const want = contentWords(o.m.query)
+    if (want.size && [...want].filter(w => contentWords(text).has(w)).length / want.size < 0.5) return null
+  } else if (!wordRe(o.m.term).test(text)) return null
+  const said = contentWords(o.m.line.text)
+  if (words.filter(w => !said.has(w)).length < 2) return null
+  const card = clip(text, BULLET_MAX)
+  if (nearDuplicate(card, [...(o.shown ?? [])])) return null
+  if (o.rules && anonymizeSource(card, o.rules) !== card) return null
+  return card
+}
+
+/**
+ * One cheap model call that turns a card's result line(s) into a short headline (at most about 20 words), grounded in
+ * them only. null on no answer, a failure, the timeout, or a rewrite groundedRewrite refuses: the line is then shown as
+ * it is. Sent: the result lines that already passed the card's checks (no other organization), the line said and the
+ * moment's term, with no email, web address or domain; lines naming someone Ole knows are left out.
+ */
+export async function rewriteCard(chat: ChatFn, o: { m: Moment; picked: Picked; names?: readonly string[]; shown?: readonly string[]; timeoutMs?: number }): Promise<string | null> {
+  const known = (o.names ?? []).map(n => n.trim()).filter(n => n.length >= 2)
+  const named = (s: string) => known.some(n => wordRe(n).test(s))
+  // the card's own line goes into the next bullets turn's prompt anyway; the others only when they name no one Ole knows
+  const lines = [o.picked.line, ...o.picked.others.filter(l => !named(l))].map(noAddress).filter(Boolean)
+  if (!lines.length) return null
+  const ctrl = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const reply = await Promise.race([
+      chat({ messages: [
+        { role: 'system', content: REWRITE_SYSTEM },
+        { role: 'user', content: `Said on the call: ${noAddress(o.m.line.text)}\nAbout: ${noAddress(o.m.term)}\n\nResult lines:\n${lines.map(l => `- ${l}`).join('\n')}` },
+      ], response_format: { type: 'json_object' }, signal: ctrl.signal }),
+      new Promise<null>(resolve => { timer = setTimeout(() => { ctrl.abort(); resolve(null) }, o.timeoutMs ?? REWRITE_TIMEOUT_MS) }),
+    ])
+    if (!reply) return null
+    const parsed = JSON.parse((reply.content ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) as { card?: unknown }
+    if (typeof parsed?.card !== 'string') return null
+    return groundedRewrite(parsed.card, { m: o.m, lines, shown: o.shown, rules: o.picked.rules })
+  } catch { return null } finally { if (timer !== undefined) clearTimeout(timer) }
+}
+
+/** a moment the bullets reply named (hint): what kind, the words to look up, and the line it is about */
+export type Hint = { kind: LookupKind; subject: string; line: TranscriptLine }
+
+/**
+ * A hint as a moment, or null: its subject cut to the words a lookup may carry (no filler, no name Ole knows, no email
+ * or domain; a person's name only when it is someone Ole does not know). Same card types as the string rules.
+ */
+export function momentOfHint(h: Hint, o: { names?: readonly string[]; competitorTerms?: ReadonlySet<string> } = {}): Moment | null {
+  if (!LOOKUP_KINDS.includes(h.kind) || !h.line?.text?.trim()) return null
+  const subject = noAddress(String(h.subject ?? '')).split(/\s+/).slice(0, 8).join(' ')
+  if (!subject) return null
+  const known = new Set((o.names ?? []).map(n => n.trim().toLowerCase()).filter(Boolean))
+  if (h.kind === 'person') {
+    const name = subject.split(/\s+/).map(strip).filter(Boolean).join(' ')
+    if (name.split(/\s+/).length < 2 || known.has(name.toLowerCase()) || !/^\p{Lu}/u.test(name)) return null
+    return { kind: 'person', type: 'say', term: name, query: name, line: h.line }
+  }
+  if (h.kind === 'competitor') {
+    const name = subject.split(/\s+/).map(strip).filter(Boolean).join(' ')
+    if (name.length < 2 || known.has(name.toLowerCase())) return null
+    return { kind: 'competitor', type: 'watch', term: name, query: name, line: h.line }
+  }
+  const words = questionWords(subject, o.names ?? [])
+  if (!words.length || (h.kind === 'question' && words.length < 2)) return null
+  const term = words.join(' ')
+  if (h.kind === 'product' && o.competitorTerms?.has(term.toLowerCase())) return null
+  return { kind: h.kind, type: h.kind === 'question' ? 'asked' : h.kind === 'ticket' ? 'watch' : 'say', term, query: term, line: h.line }
 }
 
 export type Proactive = {
   /** a transcript line as it reaches Ole; own: the user's own track (never makes a moment, still counts for trends) */
   push(line: TranscriptLine, own?: boolean): void
+  /**
+   * moments the bullets reply named that the string rules missed (at most HINTS_PER_TURN a turn): the same queue, caps,
+   * dedupe and staleness as a line's own moments, timed from the line each is about
+   */
+  hint(hints: readonly Hint[]): void
   stop(): void
   /** lookups still running or waiting (tests wait on it) */
   idle(): Promise<void>
@@ -287,6 +441,9 @@ export function createProactive(o: {
   material?: () => string
   /** when a line was said on Ole's clock; by default when it reached proactive */
   saidAt?: (line: TranscriptLine) => number
+  /** the cheap model a card's rewrite goes to (the bullets' own provider); none: the line from the result as it is */
+  chat?: ChatFn
+  rewriteTimeoutMs?: number
   recorder?: () => LatencyRecorder | null
   now?: () => number
   maxPerMinute?: number
@@ -305,10 +462,13 @@ export function createProactive(o: {
   const done = new Set<string>()
   /** what this call's lookups found, kept for the rest of the call: a later moment reads them before any lookup */
   const kept: Found[] = []
-  /** mentions of each product term, for trends; terms that already got their lookups ahead */
+  /** mentions of each topic (kind and term), for trends; topics that already got their lookups ahead */
   const mentions = new Map<string, number[]>()
   const trended = new Set<string>()
+  /** the other side's recent questions, by their subject words, for a question topic that keeps coming up */
+  let questions: Array<{ at: number; words: string[] }> = []
   const busy = new Set<Promise<void>>()
+  const track = (p: Promise<void>) => { busy.add(p); void p.finally(() => busy.delete(p)) }
 
   const slot = (ahead: boolean): boolean => {
     const at = now()
@@ -317,6 +477,21 @@ export function createProactive(o: {
     if (recent.length >= (ahead ? max - 1 : max)) return false
     recent.push(at)
     return true
+  }
+
+  /** the card's rewrite (one cheap model call, about 2 s at most), else the line from the result as it is; then shown */
+  const deliver = async (m: Moment, picked: Picked) => {
+    let card = picked.card
+    const verbatim = picked.line
+    const rewrite = o.chat && card.type !== 'next' && !m.unit && (wordCount(verbatim) > REWRITE_SKIP_WORDS || verbatim.length > BULLET_MAX)
+    if (rewrite) {
+      const started = now()
+      const text = await rewriteCard(o.chat!, { m, picked, names: o.names?.() ?? [], shown: o.shown().map(b => b.text), timeoutMs: o.rewriteTimeoutMs })
+      if (stopped) return
+      if (text) { card = { ...card, text, quote: clip(verbatim, 160) }; count('rewrite', now() - started) }
+      else count('verbatim', now() - started)
+    }
+    show(m, card)
   }
 
   const show = (m: Moment, card: Omit<OleBullet, 'id' | 'at'>) => {
@@ -329,11 +504,11 @@ export function createProactive(o: {
     count('shown', shownAt - saidAt(m.line))
   }
 
-  const fromKept = (m: Moment) => {
+  const fromKept = (m: Moment): Picked | null => {
     const shown = o.shown().map(b => b.text)
     for (const f of kept) {
-      const card = cardFor(m, f.hits, { context: o.context(), shown })
-      if (card) return card
+      const picked = pickCard(m, f.hits, { context: o.context(), shown })
+      if (picked) return picked
     }
     return null
   }
@@ -349,15 +524,15 @@ export function createProactive(o: {
     if (found.dropped) { count('capped'); return }
     if (found.hits.length) { kept.push(found); if (kept.length > 60) kept.shift() }
     if (ahead) return
-    let card = cardFor(m, found.hits, { context: o.context(), shown: o.shown().map(b => b.text) })
+    let picked = pickCard(m, found.hits, { context: o.context(), shown: o.shown().map(b => b.text) })
     // a slow source: its late answer can still make the card while the moment is fresh
-    if (!card && found.hits.some(h => h.slow) && o.late) {
+    if (!picked && found.hits.some(h => h.slow) && o.late) {
       const lates = found.hits.filter(h => h.slow).flatMap(h => { const p = o.late?.(h.name, h.argsJson); return p ? [p.then(result => ({ ...h, result, slow: undefined }))] : [] })
       const got = (await Promise.allSettled(lates)).flatMap(r => r.status === 'fulfilled' && r.value.result ? [r.value as FoundHit] : [])
       if (stopped) return
-      if (got.length) { kept.push({ ...found, hits: got }); if (now() - saidAt(m.line) <= LATE_CARD_MS) card = cardFor(m, got, { context: o.context(), shown: o.shown().map(b => b.text) }) }
+      if (got.length) { kept.push({ ...found, hits: got }); if (now() - saidAt(m.line) <= LATE_CARD_MS) picked = pickCard(m, got, { context: o.context(), shown: o.shown().map(b => b.text) }) }
     }
-    if (card) show(m, card)
+    if (picked) await deliver(m, picked)
     else count('quiet')
   }
 
@@ -383,42 +558,81 @@ export function createProactive(o: {
     pump()
   }
 
-  /** a product term said often lately, by either side, gets its next likely lookups made ahead, once per call */
-  const trend = (line: TranscriptLine) => {
+  /** a moment, once a call: answered from what the call already found (no lookup), else queued */
+  const take = (m: Moment, hinted = false) => {
+    const key = `${m.kind}\0${m.unit ? `${m.unit}\0${m.value}` : m.query.toLowerCase()}`
+    if (done.has(key)) return
+    done.add(key)
+    count('moment')
+    if (hinted) count('hint')
+    const picked = fromKept(m)
+    if (picked) { count('cache'); track(deliver(m, picked).catch(() => {})); return }
+    enqueue(m)
+  }
+
+  /** a topic said often lately gets its next likely lookups made ahead, once per call, the queries by its kind */
+  const mention = (kind: keyof typeof AHEAD, term: string, at: number, line: TranscriptLine, min: number) => {
+    const key = `${kind}\0${term.toLowerCase()}`
+    const list = (mentions.get(key) ?? []).filter(x => at - x < TREND_WINDOW_MS)
+    list.push(at)
+    mentions.set(key, list)
+    if (list.length < min || trended.has(key) || trended.size >= TRENDS_MAX) return
+    trended.add(key)
+    const type: OleCardType = kind === 'competitor' ? 'watch' : kind === 'question' ? 'asked' : 'say'
+    for (const what of AHEAD[kind]) enqueue({ kind, type, term, query: `${term} ${what}`, line }, true)
+  }
+
+  /** trends: products and competitors said by either side, and the subject of the other side's questions */
+  const trend = (line: TranscriptLine, own: boolean) => {
     const products = o.productTerms?.() ?? new Set<string>()
+    const competitors = o.competitorTerms?.() ?? new Set<string>()
+    const names = o.names?.() ?? []
+    const known = new Set(names.map(n => n.trim().toLowerCase()).filter(Boolean))
     const at = saidAt(line)
+    const productish = (t: string) => products.has(t.toLowerCase()) || KNOWN_PRODUCTS.has(t.toLowerCase()) || /\d/.test(t) && /\p{L}/u.test(t) || /^[A-Z]{2,}\d*s?$/.test(t) || /^[A-Za-z]*[a-z][A-Z][A-Za-z0-9]*$/.test(t)
     const terms = new Set([...candidateTerms(line.text), ...line.text.split(/\s+/).map(strip).filter(t => products.has(t.toLowerCase()) || KNOWN_PRODUCTS.has(t.toLowerCase()))]
-      .filter(t => products.has(t.toLowerCase()) || KNOWN_PRODUCTS.has(t.toLowerCase()) || /\d/.test(t) && /\p{L}/u.test(t) || /^[A-Z]{2,}\d*s?$/.test(t) || /^[A-Za-z]*[a-z][A-Z][A-Za-z0-9]*$/.test(t)))
-    for (const t of terms) {
-      const key = t.toLowerCase()
-      const list = (mentions.get(key) ?? []).filter(x => at - x < TREND_WINDOW_MS)
-      list.push(at)
-      mentions.set(key, list)
-      if (list.length >= TREND_MIN && !trended.has(key) && trended.size < TRENDS_MAX) {
-        trended.add(key)
-        for (const what of AHEAD) enqueue({ kind: 'product', type: 'say', term: t, query: `${t} ${what}`, line }, true)
+      .filter(t => productish(t) && !competitors.has(t.toLowerCase())))
+    for (const t of terms) mention('product', t, at, line, TREND_MIN)
+    for (const c of competitorsIn(line.text, { competitors, products, known })) mention('competitor', c, at, line, COMPETITOR_TREND_MIN)
+    // a question topic: the subject words two of the other side's recent questions share (two words, or one
+    // product-shaped word), looked up in the docs ahead
+    if (own || !isQuestion(line.text)) return
+    const words = questionWords(line.text, names)
+    if (!words.length) return
+    questions = questions.filter(q => at - q.at < TREND_WINDOW_MS)
+    for (const q of questions) {
+      const theirs = new Set(q.words.map(w => w.toLowerCase()))
+      const shared = words.filter(w => theirs.has(w.toLowerCase())).slice(0, 4)
+      if (shared.length >= 2 || (shared.length === 1 && productish(shared[0]))) {
+        const topic = shared.join(' ')
+        // each earlier question that shares it counts as a mention, once
+        const key = `question\0${topic.toLowerCase()}`
+        if (!mentions.has(key)) mentions.set(key, [q.at])
+        mention('question', topic, at, line, QUESTION_TREND_MIN)
+        break
       }
     }
+    questions.push({ at, words })
+    if (questions.length > 20) questions.shift()
   }
 
   return {
     push(line, own = false) {
       if (stopped || !line.text.trim()) return
       if (!arrived.has(line)) arrived.set(line, now())
-      try { trend(line) } catch { /* trends never break a line */ }
+      try { trend(line, own) } catch { /* trends never break a line */ }
       let moments: Moment[] = []
       try {
         moments = momentsIn(line, { own, productTerms: o.productTerms?.(), competitorTerms: o.competitorTerms?.(), names: o.names?.() ?? [], material: o.material?.() ?? '' })
       } catch { moments = [] }
-      for (const m of moments) {
-        const key = `${m.kind}\0${m.unit ? `${m.unit}\0${m.value}` : m.query.toLowerCase()}`
-        if (done.has(key)) continue
-        done.add(key)
-        count('moment')
-        // what this call already found answers it: the card is instant, no lookup
-        const card = fromKept(m)
-        if (card) { count('cache'); show(m, card); continue }
-        enqueue(m)
+      for (const m of moments) take(m)
+    },
+    hint(hints) {
+      if (stopped) return
+      for (const h of hints.slice(0, HINTS_PER_TURN)) {
+        let m: Moment | null = null
+        try { m = momentOfHint(h, { names: o.names?.() ?? [], competitorTerms: o.competitorTerms?.() }) } catch { m = null }
+        if (m) take(m, true)
       }
     },
     stop() {

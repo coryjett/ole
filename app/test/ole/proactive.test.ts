@@ -2,11 +2,11 @@
 // point in the background (local store first), a Right now card only when the result is useful now, typed and with its
 // source, a per-minute cap, lookups ahead for a trending topic, and no customer data in a docs query. Neutral fakes only.
 import { describe, expect, it, vi } from 'vitest'
-import { cardFor, competitorTermsOf, createProactive, momentsIn, questionWords, segmentsOf, CARD_LABEL, type Moment } from '../../src/main/ole/core/proactive'
+import { cardFor, competitorTermsOf, createProactive, groundedRewrite, momentOfHint, momentsIn, pickCard, questionWords, segmentsOf, CARD_LABEL, type Moment } from '../../src/main/ole/core/proactive'
 import { createFinder, type Found, type FoundHit } from '../../src/main/ole/core/finder'
 import { createLiveLookup } from '../../src/main/ole/core/liveLookup'
 import { createLatencyRecorder, savedTiming, timingLine } from '../../src/main/ole/core/latency'
-import { createBulletsEngine, type CallToolFn, type ChatFn, type TranscriptLine } from '../../src/main/ole/core/bullets'
+import { BULLETS_SYSTEM, createBulletsEngine, parseMoments, type CallToolFn, type ChatFn, type TranscriptLine } from '../../src/main/ole/core/bullets'
 import type { LocalStore, OleBullet, OleTool, PreparedContext } from '../../src/main/ole/core/types'
 
 const line = (speaker: string, text: string, startMs = 0): TranscriptLine => ({ speaker, text, startMs })
@@ -20,7 +20,7 @@ const store: LocalStore = { builtAt: 0, prefetch: { calls: 1, kept: 1, ms: 10 },
 const context: PreparedContext = { meetingTitle: null, focus: null, text: 'Briefing', preparedAt: 0, records: ['Example Org'], local: store }
 
 /** a session-shaped harness: the real finder over a fake server, cards collected, time on a fake clock */
-function harness(o: { call?: (name: string, args: string) => Promise<string>; tools?: OleTool[]; names?: string[]; withStore?: boolean; maxPerMinute?: number; competitors?: string[] } = {}) {
+function harness(o: { call?: (name: string, args: string) => Promise<string>; tools?: OleTool[]; names?: string[]; withStore?: boolean; maxPerMinute?: number; competitors?: string[]; chat?: ChatFn; rewriteTimeoutMs?: number } = {}) {
   let now = 0
   const call = vi.fn(o.call ?? (async () => '(empty result)'))
   const tools = o.tools ?? [docs, people]
@@ -31,7 +31,8 @@ function harness(o: { call?: (name: string, args: string) => Promise<string>; to
   const find = vi.fn((q: { kind: Found['kind']; query: string }) => finder.find(q))
   const cards: OleBullet[] = []
   const p = createProactive({ find, context: () => (s ? context : { ...context, local: undefined }), shown: () => cards, onCard: c => { cards.push(c) },
-    names: () => o.names ?? ['Example Org'], competitorTerms: () => new Set(o.competitors ?? []), recorder: () => rec, now: () => now, log: () => {}, ...(o.maxPerMinute ? { maxPerMinute: o.maxPerMinute } : {}) })
+    names: () => o.names ?? ['Example Org'], competitorTerms: () => new Set(o.competitors ?? []), recorder: () => rec, now: () => now, log: () => {}, ...(o.maxPerMinute ? { maxPerMinute: o.maxPerMinute } : {}),
+    ...(o.chat ? { chat: o.chat } : {}), ...(o.rewriteTimeoutMs ? { rewriteTimeoutMs: o.rewriteTimeoutMs } : {}) })
   return { p, call, find, cards, rec, tick: (ms: number) => { now += ms } }
 }
 
@@ -194,5 +195,194 @@ describe('proactive lookups (#198 part 4)', () => {
     const t = rec.timing()!
     expect(savedTiming(JSON.parse(JSON.stringify(t)))!.proactive).toEqual(t.proactive)
     expect(timingLine(t)).toContain('proactive 1 moments, 1 lookups, 1 reused, 1 shown, 1 quiet, 1 capped, 1 ahead, to card p50 1.2s')
+  })
+})
+
+/** a docs result with one long line about SCIM, and a second matching line naming someone Ole knows */
+const LONG = 'SCIM provisioning ships in release 2.3 with group sync, role mapping and an audit log for each tenant.'
+const longDocs = async () => `${LONG}\nSCIM provisioning questions go to Dana Whitfield, who set up group sync for the pilot tenants last spring.`
+const reply = (content: string): ChatFn => vi.fn<ChatFn>(async () => ({ content }))
+
+describe('a card\'s short rewrite (#198 part 4)', () => {
+  it('rewrites a long result line into a short card grounded in it, with the line kept as its quote, and counts it', async () => {
+    const chat = reply(JSON.stringify({ card: 'SCIM provisioning ships in 2.3 with group sync and role mapping' }))
+    const h = harness({ withStore: false, call: longDocs, chat, names: ['Example Org', 'Dana Whitfield'] })
+    h.p.push(line('Them', 'We are rolling out SCIM next quarter, ping ops@example.com if needed.'))
+    await h.p.idle()
+    expect(h.cards).toHaveLength(1)
+    expect(h.cards[0]).toMatchObject({ text: 'SCIM provisioning ships in 2.3 with group sync and role mapping', type: 'say', source: 'search docs, Docs (docs)' })
+    expect(h.cards[0].quote).toContain('SCIM provisioning ships in release 2.3')
+    expect(chat).toHaveBeenCalledTimes(1)
+    // what the rewrite was sent: the matched line and the line said, no email, domain or name Ole knows
+    const sent = vi.mocked(chat).mock.calls[0][0].messages.map(m => m.content).join('\n')
+    expect(sent).toContain('SCIM provisioning ships in release 2.3')
+    expect(sent).not.toMatch(/@|example\.com|dana|whitfield|example org/i)
+    expect(h.rec.timing()!.proactive).toMatchObject({ shown: 1, rewritten: 1, verbatim: 0 })
+  })
+
+  it('falls back to the line as found when the model adds a fact, answers empty, fails or is too slow', async () => {
+    const cases: ChatFn[] = [
+      reply(JSON.stringify({ card: 'SCIM provisioning ships in 3.0 next week' })),
+      reply(JSON.stringify({ card: 'SCIM provisioning ships in 2.3 and Globex uses it already' })),
+      reply(JSON.stringify({ card: '' })),
+      reply('not json'),
+      vi.fn<ChatFn>(async () => { throw new Error('rate limited') }),
+      vi.fn<ChatFn>(() => new Promise(() => {})),
+    ]
+    for (const chat of cases) {
+      const h = harness({ withStore: false, call: longDocs, chat, rewriteTimeoutMs: 30 })
+      h.p.push(line('Them', 'We are rolling out SCIM next quarter.'))
+      await h.p.idle()
+      expect(h.cards).toHaveLength(1)
+      expect(h.cards[0].text).toMatch(/^SCIM provisioning ships in release 2\.3/)
+      expect(h.cards[0].quote).toBeUndefined()
+      expect(h.rec.timing()!.proactive).toMatchObject({ shown: 1, rewritten: 0, verbatim: 1 })
+    }
+  })
+
+  it('a short line is a headline already: no model call', async () => {
+    const chat = reply(JSON.stringify({ card: 'unused' }))
+    const h = harness({ chat })
+    h.p.push(line('Them', 'How do we map Okta groups for SSO?'))
+    await h.p.idle()
+    expect(h.cards).toHaveLength(1)
+    expect(chat).not.toHaveBeenCalled()
+  })
+
+  it('a rewrite must keep the term, stay short and name nothing the result lacks', () => {
+    const m: Moment = { kind: 'product', type: 'say', term: 'SCIM', query: 'SCIM', line: line('Them', 'We want SCIM.') }
+    const lines = [LONG]
+    expect(groundedRewrite('SCIM ships in 2.3 with group sync', { m, lines })).toBe('SCIM ships in 2.3 with group sync')
+    expect(groundedRewrite('Group sync and role mapping in 2.3', { m, lines })).toBeNull()
+    expect(groundedRewrite('SCIM ships in 2.3 with group sync, as Northwind found', { m, lines })).toBeNull()
+    expect(groundedRewrite(`SCIM ${'and group sync '.repeat(8)}`, { m, lines })).toBeNull()
+    expect(groundedRewrite('SCIM', { m, lines })).toBeNull()
+  })
+
+  it('pickCard keeps the other matched lines for the rewrite, never one naming another organization', () => {
+    const m: Moment = { kind: 'product', type: 'say', term: 'SCIM', query: 'SCIM', line: line('Them', 'We want SCIM.') }
+    const hit = (result: string): FoundHit => ({ from: 'docs', name: 'docs__search_docs', argsJson: '{}', server: 'Docs', tool: 'search_docs', result })
+    const picked = pickCard(m, [hit(LONG), hit('SCIM group sync runs every 40 minutes by default for each tenant.'), hit(JSON.stringify({ account_name: 'Globex', summary: 'Globex turned SCIM group sync off for all of its tenants' }))], { context })
+    expect(picked!.line).toBe(LONG)
+    expect(picked!.others).toEqual(['SCIM group sync runs every 40 minutes by default for each tenant.'])
+  })
+})
+
+describe('moments from the bullets reply (#198 part 4)', () => {
+  it('the bullets prompt asks for moments; the reply\'s moments are read, at most two, malformed ones dropped', () => {
+    expect(BULLETS_SYSTEM).toContain('"moments"')
+    expect(parseMoments(JSON.stringify({ bullets: [], moments: [{ kind: 'Product', subject: 'user sync', heard: 'sync our users' }, { kind: 'vendor', subject: 'x' }, { kind: 'question', subject: '' }, { kind: 'competitor', subject: 'Contoso' }, { kind: 'ticket', subject: 'login loop' }] })))
+      .toEqual([{ kind: 'product', subject: 'user sync', heard: 'sync our users' }, { kind: 'competitor', subject: 'Contoso' }])
+    expect(parseMoments('{"bullets":[]}')).toEqual([])
+    expect(parseMoments('oops')).toEqual([])
+  })
+
+  it('a bullets turn hands its moments over with the line each is about, never the user\'s own', async () => {
+    const chat = vi.fn<ChatFn>(async () => ({ content: JSON.stringify({ bullets: [], moments: [
+      { kind: 'product', subject: 'SCIM provisioning', heard: 'the thing that syncs our users' },
+      { kind: 'question', subject: 'rollout plan', heard: 'we will roll it out' },
+    ] }) }))
+    const onMoments = vi.fn()
+    const engine = createBulletsEngine({ chat, tools: () => [], callTool: vi.fn<CallToolFn>(), context: () => null, onBullets: () => {}, onMoments, log: () => {}, minIntervalMs: 0 })
+    const theirs = line('Them', 'We need the thing that syncs our users into every app.', 1000)
+    const mine = line('Me', 'Got it, we will roll it out next month.', 2000)
+    engine.push(theirs)
+    engine.push(mine)
+    await vi.waitFor(() => expect(onMoments).toHaveBeenCalled())
+    const got = onMoments.mock.calls.flatMap(c => c[0])
+    expect(got).toContainEqual({ kind: 'product', subject: 'SCIM provisioning', line: theirs })
+    expect(got.some((x: { line: TranscriptLine }) => x.line === mine)).toBe(false)
+    engine.stop()
+  })
+
+  it('a hint becomes a moment: no name Ole knows, no email or domain, a person only when unknown', () => {
+    const l = line('Them', 'something')
+    expect(momentOfHint({ kind: 'product', subject: 'Example Org SAML login', line: l }, { names: ['Example Org'] })).toMatchObject({ kind: 'product', type: 'say', query: 'SAML login' })
+    expect(momentOfHint({ kind: 'question', subject: 'export logs to logs.example.com', line: l })).toMatchObject({ kind: 'question', type: 'asked', query: 'export logs' })
+    expect(momentOfHint({ kind: 'person', subject: 'Dana Whitfield', line: l }, { names: ['Dana Whitfield'] })).toBeNull()
+    expect(momentOfHint({ kind: 'person', subject: 'Sam Rivera', line: l })).toMatchObject({ kind: 'person', query: 'Sam Rivera' })
+    expect(momentOfHint({ kind: 'competitor', subject: 'Contoso', line: l })).toMatchObject({ kind: 'competitor', type: 'watch' })
+    expect(momentOfHint({ kind: 'nope' as never, subject: 'x y', line: l })).toBeNull()
+  })
+
+  it('a hint goes through the same queue: a card, counted as a moment and a hint; deduped; dropped when stale', async () => {
+    const h = harness()
+    const said = line('Them', 'We need the thing that keeps our users in sync.')
+    h.p.push(said)
+    await h.p.idle()
+    expect(h.cards).toEqual([])
+    h.p.hint([{ kind: 'product', subject: 'SCIM provisioning', line: said }])
+    await h.p.idle()
+    expect(h.cards).toHaveLength(1)
+    expect(h.cards[0].text).toContain('SCIM provisioning is planned')
+    // the same moment again is no new lookup
+    const before = h.find.mock.calls.length
+    h.p.hint([{ kind: 'product', subject: 'SCIM provisioning', line: said }])
+    await h.p.idle()
+    expect(h.find.mock.calls.length).toBe(before)
+    // a moment whose line was said more than 15 s ago is dropped
+    h.tick(16_000)
+    h.p.hint([{ kind: 'question', subject: 'Okta group mapping', line: said }])
+    await h.p.idle()
+    expect(h.cards).toHaveLength(1)
+    const t = h.rec.timing()!.proactive!
+    expect(t).toMatchObject({ hinted: 2, capped: 1 })
+    expect(t.moments).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('lookups made ahead by kind (#198 part 4)', () => {
+  it('a competitor said twice gets comparison and migration looked up ahead', async () => {
+    const h = harness({ withStore: false, competitors: ['contoso'] })
+    h.p.push(line('Them', 'We use Contoso today.'))
+    h.p.push(line('Them', 'Contoso is cheaper though.'))
+    await h.p.idle()
+    const queries = h.find.mock.calls.map(c => `${c[0].kind}:${c[0].query}`)
+    expect(queries).toEqual(expect.arrayContaining(['competitor:Contoso comparison', 'competitor:Contoso migration']))
+    expect(h.rec.timing()!.proactive!.prefetched).toBe(2)
+  })
+
+  it('two of their questions on the same subject get its docs looked up ahead; the user\'s own never count', async () => {
+    const h = harness({ withStore: false })
+    h.p.push(line('Them', 'How do audit logs get exported?'))
+    h.p.push(line('Me', 'Do audit logs include reads?'), true)
+    expect(h.find.mock.calls.map(c => c[0].query)).not.toContain('audit logs docs')
+    h.p.push(line('Them', 'Can audit logs go to object storage?'))
+    await h.p.idle()
+    expect(h.find.mock.calls.map(c => `${c[0].kind}:${c[0].query}`)).toContain('question:audit logs docs')
+  })
+
+  it('lookups ahead use the competitor terms as Settings validates them: a refused term never trends', async () => {
+    const competitors = [...competitorTermsOf({ oleCompetitorTerms: ['Contoso', 'rival.com', 'ops@rival.io'] })]
+    expect(competitors).toEqual(['contoso'])
+    const h = harness({ withStore: false, competitors })
+    h.p.push(line('Them', 'We also asked rival.com and Contoso.'))
+    h.p.push(line('Them', 'rival.com and Contoso both quoted.'))
+    await h.p.idle()
+    const queries = h.find.mock.calls.map(c => c[0].query)
+    expect(queries).toContain('Contoso comparison')
+    expect(queries.some(q => /rival/i.test(q))).toBe(false)
+  })
+
+  it('a lookup ahead never takes the minute\'s last slot', async () => {
+    const h = harness({ withStore: false, competitors: ['contoso'], maxPerMinute: 2 })
+    h.p.push(line('Them', 'We use Contoso today.'))
+    h.p.push(line('Them', 'Contoso is cheaper though.'))
+    await h.p.idle()
+    expect(h.rec.timing()!.proactive).toMatchObject({ lookups: 1, prefetched: 0 })
+  })
+})
+
+describe('proactive timing, new counts (#198 part 4)', () => {
+  it('hints and rewrites are saved and read back; a call saved before them still reads', () => {
+    const rec = createLatencyRecorder()
+    rec.proactive('moment'); rec.proactive('hint'); rec.proactive('rewrite', 800); rec.proactive('verbatim', 2000); rec.proactive('shown', 1500)
+    const t = rec.timing()!
+    expect(t.proactive).toMatchObject({ hinted: 1, rewritten: 1, verbatim: 1, rewrite: { count: 2 } })
+    expect(savedTiming(JSON.parse(JSON.stringify(t)))!.proactive).toEqual(t.proactive)
+    expect(timingLine(t)).toContain('1 from the bullets reply, 1 rewritten, 1 kept as found, rewrite p50')
+    const old = savedTiming({ proactive: { moments: 2, lookups: 1, cacheHits: 0, shown: 1, quiet: 0, capped: 0, prefetched: 0 } })!.proactive!
+    expect(old.hinted).toBeUndefined()
+    expect(timingLine({ proactive: old })).not.toContain('rewritten')
   })
 })
