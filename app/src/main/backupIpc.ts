@@ -46,7 +46,7 @@ export function hookBackup(d: { db: DatabaseSync; meetingsDir: string; staging: 
       let path = fakePath()
       if (!path) {
         const ext = passphrase ? SEALED_EXTENSION : 'zip'
-        const opts = { title: t('Export backup'), defaultPath: join(app.getPath('documents'), `Yogurt backup ${today()}.${ext}`), filters: [passphrase ? { name: 'Ole backup', extensions: [ext] } : { name: 'Zip', extensions: [ext] }] }
+        const opts = { title: t('Export backup'), defaultPath: join(app.getPath('documents'), `Ole backup ${today()}.${ext}`), filters: [passphrase ? { name: 'Ole backup', extensions: [ext] } : { name: 'Zip', extensions: [ext] }] }
         const win = d.window()
         const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
         if (r.canceled || !r.filePath) return { ok: false, error: 'cancelled' }
