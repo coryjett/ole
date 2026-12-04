@@ -16,6 +16,7 @@ import { anonymityFor, BULLET_MAX, candidateTerms, contentWords, isQuestion, nam
 import { KNOWN_PRODUCTS, productTerm } from './enrich'
 import { anonymizeSource } from './anonymize'
 import { cleanLabel, keepLink, receivedUrls } from './links'
+import { cleanTerms } from './terms'
 
 /** how each kind of card is labeled (#198 part 3) */
 export const CARD_LABEL: Record<OleCardType, string> = { asked: 'They just asked', say: 'Worth saying', watch: 'Watch', next: 'Ask next' }
@@ -65,11 +66,12 @@ const BUG = /\b(bugs?|errors?|crash(?:es|ing)?|broken|outages?|regressions?|fail
 const COMPETITOR_CUE = /\b(?:compared (?:to|with)|versus|vs\.?|evaluat(?:e|ing|ed)|switch(?:ing|ed)? (?:from|to)|mov(?:e|ing) (?:off|away from)|migrat(?:e|ing) (?:off|away from)|instead of|alternatives? to|replac(?:e|ing)|looking at|competitors? (?:like|such as)?)\s+([\p{Lu}][\p{L}\p{N}.+-]*)/u
 const NUMBER_UNIT = /(?<![\p{L}\p{N}.])(\d[\d,]*(?:\.\d+)?\s*(?:k|m)?)\s*(%|percent|users|seats|clusters|nodes|services|apis|requests|rps|tps|qps|ms|milliseconds|seconds|gb|tb|regions|teams|engineers|developers|licenses|licences|namespaces|workloads|pods|tenants|environments|sites|locations|employees)\b/iu
 
-/** the competitors' names in the settings (`oleCompetitorTerms`): lower case, at most 200; the person's own list */
+/**
+ * the competitors' names in the settings (`oleCompetitorTerms`): lower case, as Settings saves them (terms.ts); the
+ * person's own list, and a hand-edited email, domain or URL is left out
+ */
 export function competitorTermsOf(settings: { oleCompetitorTerms?: unknown }): Set<string> {
-  const v = settings.oleCompetitorTerms
-  if (!Array.isArray(v)) return new Set()
-  return new Set(v.filter((t): t is string => typeof t === 'string').map(t => t.trim().toLowerCase()).filter(t => /^[\p{L}\p{N}+#. -]{2,40}$/u.test(t)).slice(0, 200))
+  return new Set(cleanTerms(settings.oleCompetitorTerms, 'competitor').map(t => t.toLowerCase()))
 }
 
 /** the words of a question that carry its subject, in order: no filler, no name Ole knows, no address or email */

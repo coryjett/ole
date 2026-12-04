@@ -759,5 +759,14 @@
   "Keep account data for": "שמירת נתוני חשבון למשך",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "רשומות ש-Ole הביא עבור חשבון לפני השיחות שלו, שמורות במחשב הזה. חשבון שלא נעשה בו שימוש במשך זמן כזה מאבד אותן, ו-Ole מביא אותן שוב כשצריך. ברירת מחדל {days} ימים.",
   "days": "ימים",
-  "Enter a whole number from {min} to {max}.": "יש להזין מספר שלם מ-{min} עד {max}."
+  "Enter a whole number from {min} to {max}.": "יש להזין מספר שלם מ-{min} עד {max}.",
+  "Terms": "מונחים",
+  "Your products": "המוצרים שלך",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "שמות המוצרים שלך, מילה אחת לכל אחד. Ole עשוי להשתמש בהם בחיפושים בתיעוד ובונה מהם את אינדקס התיעוד המקומי.",
+  "Competitors": "מתחרים",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "כשמתחרה מהרשימה הזו עולה בשיחה, Ole מחפש אותו ועשוי להציג כרטיס.",
+  "No emails, domains or web addresses.": "בלי כתובות דוא״ל, דומיינים או כתובות אינטרנט.",
+  "One word per product.": "מילה אחת לכל מוצר.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 עד {max} תווים: אותיות, ספרות, + # . או -.",
+  "Already in the list.": "כבר ברשימה."
 }

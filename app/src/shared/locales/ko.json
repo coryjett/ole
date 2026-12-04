@@ -707,5 +707,14 @@
   "Keep account data for": "계정 데이터 보관 기간",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "통화 전에 Ole가 계정을 위해 가져온 기록으로, 이 컴퓨터에 보관됩니다. 이 기간 동안 사용하지 않은 계정은 기록이 삭제되며, 필요하면 Ole가 다시 가져옵니다. 기본값 {days}일.",
   "days": "일",
-  "Enter a whole number from {min} to {max}.": "{min}~{max} 사이의 정수를 입력하세요."
+  "Enter a whole number from {min} to {max}.": "{min}~{max} 사이의 정수를 입력하세요.",
+  "Terms": "용어",
+  "Your products": "내 제품",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "내 제품 이름, 각각 한 단어. Ole는 이를 문서 검색에 사용할 수 있으며 이것으로 로컬 문서 색인을 만듭니다.",
+  "Competitors": "경쟁사",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "이 목록의 경쟁사가 통화 중 언급되면 Ole가 찾아보고 카드를 보여줄 수 있습니다.",
+  "No emails, domains or web addresses.": "이메일, 도메인, 웹 주소는 안 됩니다.",
+  "One word per product.": "제품당 한 단어.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2~{max}자: 문자, 숫자, + # . 또는 -.",
+  "Already in the list.": "이미 목록에 있습니다."
 }

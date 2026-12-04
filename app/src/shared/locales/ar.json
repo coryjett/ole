@@ -805,5 +805,14 @@
   "Keep account data for": "الاحتفاظ ببيانات الحساب لمدة",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "السجلات التي جلبها Ole لحساب قبل مكالماته، محفوظة على هذا الكمبيوتر. الحساب الذي لا يُستخدم طوال هذه المدة يفقدها، ويجلبها Ole مجددًا عند الحاجة. الافتراضي {days} يومًا.",
   "days": "أيام",
-  "Enter a whole number from {min} to {max}.": "أدخل عددًا صحيحًا من {min} إلى {max}."
+  "Enter a whole number from {min} to {max}.": "أدخل عددًا صحيحًا من {min} إلى {max}.",
+  "Terms": "المصطلحات",
+  "Your products": "منتجاتك",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "أسماء منتجاتك، كلمة واحدة لكل منها. قد يستخدمها Ole في البحث في المستندات ويبني منها فهرس المستندات المحلي.",
+  "Competitors": "المنافسون",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "عندما يُذكر منافس من هذه القائمة في مكالمة، يبحث عنه Ole وقد يعرض بطاقة.",
+  "No emails, domains or web addresses.": "لا رسائل بريد إلكتروني أو نطاقات أو عناوين ويب.",
+  "One word per product.": "كلمة واحدة لكل منتج.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "من 2 إلى {max} حرفًا: أحرف وأرقام و+ # . أو -.",
+  "Already in the list.": "موجود في القائمة بالفعل."
 }

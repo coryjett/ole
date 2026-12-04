@@ -707,5 +707,14 @@
   "Keep account data for": "Simpan data akaun selama",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Rekod yang diambil Ole untuk sesuatu akaun sebelum panggilannya, disimpan pada komputer ini. Akaun yang tidak digunakan selama ini akan kehilangannya, dan Ole mengambilnya semula apabila perlu. Lalai {days} hari.",
   "days": "hari",
-  "Enter a whole number from {min} to {max}.": "Masukkan nombor bulat dari {min} hingga {max}."
+  "Enter a whole number from {min} to {max}.": "Masukkan nombor bulat dari {min} hingga {max}.",
+  "Terms": "Istilah",
+  "Your products": "Produk anda",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Nama produk anda sendiri, satu perkataan setiap satu. Ole boleh menggunakannya dalam carian dokumen dan membina indeks dokumen setempat daripadanya.",
+  "Competitors": "Pesaing",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Apabila pesaing dalam senarai ini disebut dalam panggilan, Ole mencarinya dan mungkin menunjukkan kad.",
+  "No emails, domains or web addresses.": "Tiada e-mel, domain atau alamat web.",
+  "One word per product.": "Satu perkataan bagi setiap produk.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 hingga {max} aksara: huruf, nombor, + # . atau -.",
+  "Already in the list.": "Sudah ada dalam senarai."
 }

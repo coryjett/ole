@@ -707,5 +707,14 @@
   "Keep account data for": "เก็บข้อมูลบัญชีไว้",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "ระเบียนที่ Ole ดึงมาให้บัญชีก่อนการโทร เก็บไว้ในคอมพิวเตอร์เครื่องนี้ บัญชีที่ไม่ได้ใช้นานเท่านี้จะถูกลบระเบียนเหล่านั้น และ Ole จะดึงมาใหม่เมื่อจำเป็น ค่าเริ่มต้น {days} วัน",
   "days": "วัน",
-  "Enter a whole number from {min} to {max}.": "ป้อนจำนวนเต็มตั้งแต่ {min} ถึง {max}"
+  "Enter a whole number from {min} to {max}.": "ป้อนจำนวนเต็มตั้งแต่ {min} ถึง {max}",
+  "Terms": "คำศัพท์",
+  "Your products": "ผลิตภัณฑ์ของคุณ",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "ชื่อผลิตภัณฑ์ของคุณเอง ชื่อละหนึ่งคำ Ole อาจใช้ในการค้นหาเอกสารและสร้างดัชนีเอกสารในเครื่องจากชื่อเหล่านี้",
+  "Competitors": "คู่แข่ง",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "เมื่อมีการพูดถึงคู่แข่งในรายการนี้ระหว่างการโทร Ole จะค้นหาข้อมูลและอาจแสดงการ์ด",
+  "No emails, domains or web addresses.": "ห้ามใช้อีเมล โดเมน หรือที่อยู่เว็บ",
+  "One word per product.": "หนึ่งคำต่อผลิตภัณฑ์",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 ถึง {max} อักขระ: ตัวอักษร ตัวเลข + # . หรือ -",
+  "Already in the list.": "มีอยู่ในรายการแล้ว"
 }

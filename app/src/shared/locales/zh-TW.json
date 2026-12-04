@@ -707,5 +707,14 @@
   "Keep account data for": "帳戶資料保留",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Ole 在通話前為某個帳戶取得的記錄，儲存在這台電腦上。帳戶超過這麼久未使用就會刪除這些記錄，需要時 Ole 會重新取得。預設 {days} 天。",
   "days": "天",
-  "Enter a whole number from {min} to {max}.": "請輸入 {min} 到 {max} 之間的整數。"
+  "Enter a whole number from {min} to {max}.": "請輸入 {min} 到 {max} 之間的整數。",
+  "Terms": "術語",
+  "Your products": "你的產品",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "你自己的產品名稱，每個一個詞。Ole 可能會在文件搜尋中使用它們，並據此建立本機文件索引。",
+  "Competitors": "競爭對手",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "當此清單中的競爭對手在通話中被提及時，Ole 會查詢並可能顯示一張卡片。",
+  "No emails, domains or web addresses.": "不能是電子郵件、網域或網址。",
+  "One word per product.": "每個產品一個詞。",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 到 {max} 個字元：字母、數字、+ # . 或 -。",
+  "Already in the list.": "已在清單中。"
 }

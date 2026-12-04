@@ -707,5 +707,14 @@
   "Keep account data for": "Giữ dữ liệu tài khoản trong",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Các bản ghi Ole đã lấy cho một tài khoản trước các cuộc gọi của nó, lưu trên máy tính này. Tài khoản không được dùng lâu như vậy sẽ mất chúng, và Ole sẽ lấy lại khi cần. Mặc định {days} ngày.",
   "days": "ngày",
-  "Enter a whole number from {min} to {max}.": "Nhập một số nguyên từ {min} đến {max}."
+  "Enter a whole number from {min} to {max}.": "Nhập một số nguyên từ {min} đến {max}.",
+  "Terms": "Thuật ngữ",
+  "Your products": "Sản phẩm của bạn",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Tên các sản phẩm của chính bạn, mỗi tên một từ. Ole có thể dùng chúng khi tìm trong tài liệu và tạo chỉ mục tài liệu cục bộ từ chúng.",
+  "Competitors": "Đối thủ",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Khi một đối thủ trong danh sách này được nhắc đến trong cuộc gọi, Ole sẽ tra cứu và có thể hiện một thẻ.",
+  "No emails, domains or web addresses.": "Không dùng email, tên miền hoặc địa chỉ web.",
+  "One word per product.": "Mỗi sản phẩm một từ.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 đến {max} ký tự: chữ, số, + # . hoặc -.",
+  "Already in the list.": "Đã có trong danh sách."
 }

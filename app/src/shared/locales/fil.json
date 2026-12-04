@@ -749,5 +749,14 @@
   "Keep account data for": "Itago ang data ng account nang",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Mga record na kinuha ni Ole para sa isang account bago ang mga tawag nito, nakatago sa computer na ito. Mawawala ang mga ito sa account na hindi nagamit nang ganito katagal, at kukunin ulit ni Ole kapag kailangan. Default na {days} araw.",
   "days": "araw",
-  "Enter a whole number from {min} to {max}.": "Maglagay ng buong numero mula {min} hanggang {max}."
+  "Enter a whole number from {min} to {max}.": "Maglagay ng buong numero mula {min} hanggang {max}.",
+  "Terms": "Mga termino",
+  "Your products": "Iyong mga produkto",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Ang mga pangalan ng sarili mong mga produkto, tig-isang salita. Maaaring gamitin ng Ole ang mga ito sa paghahanap sa docs at mula rito binubuo ang lokal na docs index.",
+  "Competitors": "Mga kakumpitensya",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Kapag nabanggit sa tawag ang isang kakumpitensya sa listahang ito, hinahanap ito ng Ole at maaaring magpakita ng card.",
+  "No emails, domains or web addresses.": "Bawal ang email, domain o web address.",
+  "One word per product.": "Isang salita bawat produkto.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 hanggang {max} na character: mga titik, numero, + # . o -.",
+  "Already in the list.": "Nasa listahan na."
 }

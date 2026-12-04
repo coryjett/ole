@@ -749,5 +749,14 @@
   "Keep account data for": "Behåll kontodata i",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Poster som Ole hämtade för ett konto före dess samtal, sparade på den här datorn. Ett konto som inte används så länge förlorar dem, och Ole hämtar dem igen vid behov. Standard {days} dagar.",
   "days": "dagar",
-  "Enter a whole number from {min} to {max}.": "Ange ett heltal från {min} till {max}."
+  "Enter a whole number from {min} to {max}.": "Ange ett heltal från {min} till {max}.",
+  "Terms": "Termer",
+  "Your products": "Dina produkter",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Namnen på dina egna produkter, ett ord vardera. Ole kan använda dem i sökningar i dokumentationen och bygger sitt lokala dokumentationsindex av dem.",
+  "Competitors": "Konkurrenter",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "När en konkurrent från listan nämns i ett samtal slår Ole upp den och kan visa ett kort.",
+  "No emails, domains or web addresses.": "Inga e-postadresser, domäner eller webbadresser.",
+  "One word per product.": "Ett ord per produkt.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 till {max} tecken: bokstäver, siffror, + # . eller -.",
+  "Already in the list.": "Finns redan i listan."
 }
