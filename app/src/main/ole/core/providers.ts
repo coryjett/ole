@@ -5,6 +5,7 @@ import type { AssistantChoice, OleProviders, ProviderChoice, TranscribeModelSwit
 import { TRANSCRIBE_SUCCESSOR, migrateTranscribeModel } from './transcribeModels'
 import { retentionDaysOf } from './accountStore'
 import { inRange, RETENTION_DAYS, RETENTION_DAYS_RANGE } from './limits'
+import { cleanTerms } from './terms'
 
 /** as read from a file that may have been edited by hand: any string */
 type OleProviderSettings = Omit<OleSettings, 'oleTranscription' | 'oleAssistant' | 'olePrepareOn'> & {
@@ -35,6 +36,8 @@ export const PROVIDER_DEFAULTS: OleProviders = {
   autoPrepare: true,
   autoPrepareLead: 10,
   prefetchRetentionDays: RETENTION_DAYS,
+  productTerms: [],
+  competitorTerms: [],
 }
 
 export const AUTO_PREPARE_LEADS = [5, 10, 15] as const
@@ -108,7 +111,11 @@ export function providersOf(s: OleSettings): OleProviders {
   // as the purge reads it: a hand-edited value outside Settings' range is shown as it applies
   const prefetchRetentionDays = retentionDaysOf(s)
 
-  return { transcription, assistant, openaiTranscribeModel, transcribeModelSwitched, openaiStreaming, openaiChatModel, openaiPrepareModel, warmupInstructions, customBaseUrl, customModel, prepareOn, hideWhileSharing, autoPrepare, autoPrepareLead, prefetchRetentionDays }
+  // the term lists as they apply (terms.ts): a hand-edited email, domain or URL is not shown, and is dropped on the next save
+  const productTerms = cleanTerms(s.oleProductTerms, 'product')
+  const competitorTerms = cleanTerms(s.oleCompetitorTerms, 'competitor')
+
+  return { transcription, assistant, openaiTranscribeModel, transcribeModelSwitched, openaiStreaming, openaiChatModel, openaiPrepareModel, warmupInstructions, customBaseUrl, customModel, prepareOn, hideWhileSharing, autoPrepare, autoPrepareLead, prefetchRetentionDays, productTerms, competitorTerms }
 }
 
 export function setProviders(store: SettingsStore, patch: unknown): OleProviders {
@@ -171,6 +178,11 @@ export function setProviders(store: SettingsStore, patch: unknown): OleProviders
   if ('autoPrepareLead' in p && (AUTO_PREPARE_LEADS as readonly unknown[]).includes(p.autoPrepareLead)) settingsPatch.oleAutoPrepareLead = p.autoPrepareLead
   // a whole number of days from 1 to 365, else not saved; the default is saved as no value
   if ('prefetchRetentionDays' in p && inRange(p.prefetchRetentionDays, RETENTION_DAYS_RANGE)) settingsPatch.olePrefetchRetentionDays = p.prefetchRetentionDays === RETENTION_DAYS ? undefined : p.prefetchRetentionDays
+
+  // the term lists replace the saved ones whole, each term checked again here (terms.ts): an email, a domain, a URL or a
+  // malformed term is left out, whatever the renderer sent. An empty list is saved as no value
+  if ('productTerms' in p && Array.isArray(p.productTerms)) { const terms = cleanTerms(p.productTerms, 'product'); settingsPatch.oleProductTerms = terms.length ? terms : undefined }
+  if ('competitorTerms' in p && Array.isArray(p.competitorTerms)) { const terms = cleanTerms(p.competitorTerms, 'competitor'); settingsPatch.oleCompetitorTerms = terms.length ? terms : undefined }
 
   if ('warmupInstructions' in p && typeof p.warmupInstructions === 'string') {
     const text = warmupOf(p.warmupInstructions)

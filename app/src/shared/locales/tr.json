@@ -737,5 +737,14 @@
   "Keep account data for": "Hesap verilerini sakla",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Ole’un bir hesap için aramalarından önce getirdiği kayıtlar, bu bilgisayarda saklanır. Bu kadar süre kullanılmayan bir hesap bunları kaybeder ve Ole gerektiğinde yeniden getirir. Varsayılan {days} gün.",
   "days": "gün",
-  "Enter a whole number from {min} to {max}.": "{min} ile {max} arasında bir tam sayı girin."
+  "Enter a whole number from {min} to {max}.": "{min} ile {max} arasında bir tam sayı girin.",
+  "Terms": "Terimler",
+  "Your products": "Ürünleriniz",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Kendi ürünlerinizin adları, her biri tek kelime. Ole bunları belge aramalarında kullanabilir ve yerel belge dizinini bunlardan oluşturur.",
+  "Competitors": "Rakipler",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Bu listedeki bir rakip bir görüşmede geçtiğinde Ole onu arar ve bir kart gösterebilir.",
+  "No emails, domains or web addresses.": "E-posta, alan adı veya web adresi olamaz.",
+  "One word per product.": "Ürün başına bir kelime.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 ile {max} karakter: harf, rakam, + # . veya -.",
+  "Already in the list.": "Zaten listede."
 }

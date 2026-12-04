@@ -64,6 +64,9 @@ export type OleSessionOptions = {
   housekeepingEveryMs?: number
 }
 
+/** how long after the last change to the product terms the docs index is rebuilt for them */
+export const TERMS_REBUILD_DELAY_MS = 10_000
+
 /** a question is cut to this */
 const QUESTION_MAX = 500
 const ID = /^[0-9a-f-]{36}$/i
@@ -110,6 +113,11 @@ export type OleSession = {
    * prefetched records. It runs anyway at start and once a day; nothing without a context database
    */
   applyRetention(): void
+  /**
+   * the person's product terms changed in Settings: the docs index is rebuilt for them shortly after, never during a
+   * call (a change made during one waits for the call to end). Nothing without a context database
+   */
+  productTermsChanged(): void
   /** the UI's requests, one per IPC channel in Yogurt; each takes the UI's input unchecked and validates it */
   handlers: OleHandlers
   /**
@@ -519,6 +527,10 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   async function housekeeping(): Promise<void> {
     if (!host.contextDb) return
     applyRetention()
+    await rebuildDocsIndex()
+  }
+  /** the docs index rebuilt from its sources now (see housekeeping); not during a call */
+  async function rebuildDocsIndex(): Promise<void> {
     if (!serversAllowed() || meetingId || !docsIndex) return
     try {
       if (!toolsLoadedAt) await loadTools()
@@ -543,6 +555,24 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       const gone = accounts?.purge(retentionDaysOf(host.settings.get())) ?? 0
       if (gone) console.info(`ole context: ${gone} accounts unused past the retention window lost their prefetched records`)
     } catch (e) { host.log.warn('purging prefetched records failed', e) }
+  }
+  /**
+   * Settings saved new product terms: the index is rebuilt for them once, a short while after the last change (so a
+   * few edits in a row make one rebuild), and never during a call: a change made during one waits for it to end.
+   */
+  let termsDirty = false
+  let termsToken = 0
+  function productTermsChanged(): void {
+    if (!docsIndex) return
+    termsDirty = true
+    if (meetingId) return
+    const mine = ++termsToken
+    host.clock.after(TERMS_REBUILD_DELAY_MS, () => {
+      if (mine !== termsToken || meetingId || !termsDirty) return
+      termsDirty = false
+      // a call that started while it ran cut it short: it runs again when the call ends
+      void rebuildDocsIndex().then(() => { if (meetingId) termsDirty = true })
+    })
   }
   const tidyEvery = o.housekeepingEveryMs ?? 24 * 60 * 60_000
   if (tidyEvery > 0 && host.contextDb) {
@@ -977,6 +1007,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
 
   return {
     applyRetention,
+    productTermsChanged,
     meetingStarted(m) {
       meetingId = m.id
       bullets = []
@@ -1231,6 +1262,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       send()
       // Home shows the next meeting again (#126); with the background timers off (tests) only on request
       if (autoEvery > 0) void refreshNext()
+      // product terms changed during the call: the docs index is rebuilt for them now that it is over
+      if (termsDirty) productTermsChanged()
     },
     notesInput(id) {
       if (typeof id !== 'string' || !ID.test(id) || id === meetingId) return ''

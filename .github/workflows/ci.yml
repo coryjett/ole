@@ -132,6 +132,7 @@ jobs:
           key: helpers-ci-${{ matrix.os }}-${{ hashFiles('app/native/*/Cargo.lock', 'app/native/*/rust-toolchain.toml') }}
       - run: pnpm install --frozen-lockfile
       - name: Build
+        id: build
         # the Rust helpers (scripts/native.mjs); whisper-server is left out here (fake mode doesn't use it), the preview builds and native-whisper.yml build it
         env:
           YOGURT_NO_WHISPER: '1'
@@ -156,6 +157,17 @@ jobs:
         run: |
           cd app
           if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a pnpm exec playwright test --grep @everywhere; else pnpm exec playwright test --grep @everywhere; fi
+      - name: Audio helper unit tests
+        # Ole (#204 follow-up): the recorder's own Rust tests (decode -, join, Ogg Opus) on every PR. The per-helper
+        # workflows only run when their folder changes; this reuses the release build above, so it adds little time,
+        # and it runs even when an end-to-end spec failed. Not in `unit`, so the required checks stay as fast.
+        if: always() && steps.build.outcome == 'success'
+        shell: bash
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then cd app/native/yogurt-audio-linux; else cd app/native/yogurt-audio-win; fi
+          cargo test --release --locked
       - name: Keep the test report
         if: failure()
         uses: actions/upload-artifact@v4

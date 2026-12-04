@@ -20,7 +20,6 @@ import { relaunchOptions, stripAppImageEnv } from './relaunch'
 import { capabilities, micListHelper, platformOf, supportedKinds } from '../shared/platform'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, powerMonitor, protocol, safeStorage, shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { rename, rm } from 'node:fs/promises'
 import os from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -56,7 +55,7 @@ import { readOleFile, writeOleFile } from './ole/yogurt/meetingFiles'
 import { protectFromCapture, shouldProtect } from './ole/yogurt/capture'
 import { openOleDataStore, quitUnopened } from './ole/yogurt/dataKeystore'
 import { filesKey } from './ole/yogurt/dataProtection'
-import { isSealedFile, sealVerifiedTo } from './ole/yogurt/fileCrypt'
+import { createSealedWriter, isSealedFile } from './ole/yogurt/fileCrypt'
 import { cleanupFailedResume, makeWorkDir, migrateMeetingFolders, openForResume, openSealedTrack, sealRecording, settleWorkFolders, workDirOf } from './ole/yogurt/audioAtRest'
 import { loginItemOn, openedAtLogin, setLoginItem, syncLoginItem } from './loginItem'
 import { createMedia } from './media'
@@ -861,10 +860,11 @@ app.whenReady().then(() => {
   })
   const uploads = hookAudioUploads({
     root: join(userDataDir(), 'meetings'), store, window: () => win, exiting: () => allowQuit,
-    seal: async (src, dest) => { const key = filesKey(); if (key) { await sealVerifiedTo(src, dest, key); await rm(src, { force: true }) } else await rename(src, dest) },
+    sealedOutput: path => { const key = filesKey(); return key ? createSealedWriter(path, key).then(w => ({ append: b => w.append(b), finish: async head => { await w.finish(head) }, abort: () => w.abort() })) : null },
     recording: () => !!activeMeeting() || !!resumingId || finishing,
     prepared: id => {void savedTranscriptions.start(id)}, changed: () => win?.webContents.send('meetings:changed'),
   })
+  app.on('will-quit', () => uploads.disposeSync())
   setup.onState(() => {uploads.resume();savedTranscriptions.resume()})
   onMeetingStart(m => {store.clearTranscriptionState(m.id);savedTranscriptions.pause()})
   onMeetingStopSaved(() => {uploads.resume();savedTranscriptions.resume()})

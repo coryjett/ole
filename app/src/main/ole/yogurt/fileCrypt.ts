@@ -10,7 +10,7 @@
 // 4 zero bytes then i (u64 BE): the file key is never reused across files, and a block moved elsewhere fails.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, openSync, readSync, renameSync, rmSync, writeFileSync, fsyncSync } from 'node:fs'
-import { open, rename, rm } from 'node:fs/promises'
+import { open, rename, rm, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 
 const MAGIC = Buffer.from('OLEFILE\u0000', 'latin1')
@@ -173,6 +173,62 @@ export async function sealFile(src: string, dest: string, master: Uint8Array): P
     await rm(dest, { force: true })
     throw e
   } finally { await input.close() }
+}
+
+/** A sealed file written as a stream: bytes appended in order, the start patched once at the end (finish), never plain on disk */
+export type SealedWriter = { size: number; append(bytes: Uint8Array): Promise<void>; finish(head?: Uint8Array): Promise<number>; abort(): Promise<void> }
+
+/**
+ * Opens path (mode 0600) for a sealed file written as a stream (an imported recording as it is prepared). Each full
+ * block is sealed and written as soon as it fills; the first block stays in memory until finish, so finish(head) can
+ * replace its first bytes (a WAV header whose sizes are known only at the end). finish writes the rest and the header,
+ * syncs, then reads the whole file back through its tags; on any failure, or abort, the file is removed.
+ */
+export async function createSealedWriter(path: string, master: Uint8Array): Promise<SealedWriter> {
+  const out = await open(path, 'w', 0o600)
+  const fileKey = randomBytes(KEY)
+  let first: Buffer | null = null, pending = Buffer.alloc(0), blocks = 0, at = SEALED_HEADER, size = 0, done = false
+  // a header from the start (its size says 0 until finish), so even a file a crash left is told sealed, never plain
+  try { await out.write(makeHeader(0, fileKey, master), 0, SEALED_HEADER, 0) } catch (e) { await out.close().catch(() => {}); await rm(path, { force: true }); throw e }
+  const fail = async (e: unknown): Promise<never> => { done = true; await out.close().catch(() => {}); await rm(path, { force: true }); throw e }
+  const flush = async (block: Buffer) => {
+    if (blocks === 0) first = Buffer.from(block)
+    else { const sealed = sealBlock(fileKey, blocks, block); await out.write(sealed, 0, sealed.length, at); at += sealed.length }
+    if (blocks === 0) at += block.length + TAG
+    blocks++
+  }
+  return {
+    get size() { return size },
+    async append(bytes: Uint8Array) {
+      if (done) throw new Error('The sealed file is closed')
+      try {
+        pending = pending.length ? Buffer.concat([pending, bytes]) : Buffer.from(bytes)
+        size += bytes.length
+        while (pending.length >= BLOCK) { await flush(pending.subarray(0, BLOCK)); pending = pending.subarray(BLOCK) }
+      } catch (e) { await fail(e) }
+    },
+    async finish(head?: Uint8Array) {
+      if (done) throw new Error('The sealed file is closed')
+      try {
+        if (pending.length || blocks === 0) { await flush(pending); pending = Buffer.alloc(0) }
+        const zero = Buffer.from(first ?? Buffer.alloc(0))
+        if (head) { if (head.length > zero.length) throw new Error('The start to patch is longer than the first block'); zero.set(head, 0) }
+        const block0 = size ? sealBlock(fileKey, 0, zero) : Buffer.alloc(0)
+        await out.write(block0, 0, block0.length, SEALED_HEADER)
+        await out.write(makeHeader(size, fileKey, master), 0, SEALED_HEADER, 0)
+        await out.sync()
+        await out.close()
+        done = true
+        if ((await stat(path)).size !== sealedSize(size)) throw new SealedFileError('damaged')
+        const { stream } = await sealedStream(path, master)
+        let read = 0
+        for await (const chunk of stream) read += (chunk as Buffer).length
+        if (read !== size) throw new SealedFileError('damaged')
+        return size
+      } catch (e) { return fail(e) }
+    },
+    async abort() { if (!done) { done = true; await out.close().catch(() => {}) } await rm(path, { force: true }) },
+  }
 }
 
 /** A sealed file opened for reading: its plain size and any plain byte range, decrypted block by block as it is read */

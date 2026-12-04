@@ -38,6 +38,10 @@ export type OleProviders = {
   autoPrepareLead: number;
   /** an account's prefetched records go after this many days unused (#198, `olePrefetchRetentionDays`) */
   prefetchRetentionDays: number;
+  /** the person's own product names (`oleProductTerms`, terms.ts): one word each, kept in docs queries and the docs index */
+  productTerms: string[];
+  /** competitors' names (`oleCompetitorTerms`, terms.ts): a mention on a call becomes a Watch or Ask next card */
+  competitorTerms: string[];
 };
 
 /** an MCP server the person added in Settings; its key is the secret `mcp:<id>` */

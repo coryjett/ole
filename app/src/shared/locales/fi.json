@@ -755,5 +755,14 @@
   "Keep account data for": "Säilytä tilin tiedot",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Tietueet, jotka Ole haki tilille ennen sen puheluita, tallennettuna tähän tietokoneeseen. Näin kauan käyttämätön tili menettää ne, ja Ole hakee ne uudelleen tarvittaessa. Oletus {days} päivää.",
   "days": "päivää",
-  "Enter a whole number from {min} to {max}.": "Anna kokonaisluku väliltä {min}–{max}."
+  "Enter a whole number from {min} to {max}.": "Anna kokonaisluku väliltä {min}–{max}.",
+  "Terms": "Termit",
+  "Your products": "Omat tuotteesi",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Omien tuotteidesi nimet, kukin yhtenä sanana. Ole voi käyttää niitä dokumentaatiohauissa ja rakentaa niistä paikallisen dokumentaatiohakemiston.",
+  "Competitors": "Kilpailijat",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Kun tämän listan kilpailija mainitaan puhelussa, Ole hakee sen tiedot ja voi näyttää kortin.",
+  "No emails, domains or web addresses.": "Ei sähköposteja, verkkotunnuksia tai verkko-osoitteita.",
+  "One word per product.": "Yksi sana tuotetta kohden.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2–{max} merkkiä: kirjaimia, numeroita, + # . tai -.",
+  "Already in the list.": "On jo listalla."
 }

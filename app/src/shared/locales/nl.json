@@ -749,5 +749,14 @@
   "Keep account data for": "Accountgegevens bewaren",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Gegevens die Ole voor een account ophaalde vóór de gesprekken, bewaard op deze computer. Een account dat zo lang niet wordt gebruikt, verliest ze, en Ole haalt ze opnieuw op als dat nodig is. Standaard {days} dagen.",
   "days": "dagen",
-  "Enter a whole number from {min} to {max}.": "Voer een geheel getal in van {min} tot {max}."
+  "Enter a whole number from {min} to {max}.": "Voer een geheel getal in van {min} tot {max}.",
+  "Terms": "Termen",
+  "Your products": "Je producten",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "De namen van je eigen producten, elk één woord. Ole kan ze gebruiken bij zoeken in documentatie en bouwt er de lokale documentatie-index mee.",
+  "Competitors": "Concurrenten",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Als een concurrent van deze lijst in een gesprek valt, zoekt Ole die op en toont mogelijk een kaart.",
+  "No emails, domains or web addresses.": "Geen e-mails, domeinen of webadressen.",
+  "One word per product.": "Eén woord per product.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 tot {max} tekens: letters, cijfers, + # . of -.",
+  "Already in the list.": "Staat al in de lijst."
 }

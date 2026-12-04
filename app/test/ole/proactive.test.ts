@@ -352,6 +352,18 @@ describe('lookups made ahead by kind (#198 part 4)', () => {
     expect(h.find.mock.calls.map(c => `${c[0].kind}:${c[0].query}`)).toContain('question:audit logs docs')
   })
 
+  it('lookups ahead use the competitor terms as Settings validates them: a refused term never trends', async () => {
+    const competitors = [...competitorTermsOf({ oleCompetitorTerms: ['Contoso', 'rival.com', 'ops@rival.io'] })]
+    expect(competitors).toEqual(['contoso'])
+    const h = harness({ withStore: false, competitors })
+    h.p.push(line('Them', 'We also asked rival.com and Contoso.'))
+    h.p.push(line('Them', 'rival.com and Contoso both quoted.'))
+    await h.p.idle()
+    const queries = h.find.mock.calls.map(c => c[0].query)
+    expect(queries).toContain('Contoso comparison')
+    expect(queries.some(q => /rival/i.test(q))).toBe(false)
+  })
+
   it('a lookup ahead never takes the minute\'s last slot', async () => {
     const h = harness({ withStore: false, competitors: ['contoso'], maxPerMinute: 2 })
     h.p.push(line('Them', 'We use Contoso today.'))

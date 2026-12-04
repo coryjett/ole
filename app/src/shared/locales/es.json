@@ -762,5 +762,14 @@
   "Keep account data for": "Conservar los datos de la cuenta durante",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Registros que Ole obtuvo para una cuenta antes de sus llamadas, guardados en este ordenador. Una cuenta sin usar durante este tiempo los pierde, y Ole los vuelve a obtener cuando hace falta. Predeterminado: {days} días.",
   "days": "días",
-  "Enter a whole number from {min} to {max}.": "Introduce un número entero de {min} a {max}."
+  "Enter a whole number from {min} to {max}.": "Introduce un número entero de {min} a {max}.",
+  "Terms": "Términos",
+  "Your products": "Tus productos",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Los nombres de tus propios productos, una palabra cada uno. Ole puede usarlos en búsquedas de documentación y crea con ellos su índice local de documentación.",
+  "Competitors": "Competidores",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Cuando un competidor de esta lista sale en una llamada, Ole lo busca y puede mostrar una tarjeta.",
+  "No emails, domains or web addresses.": "Sin correos, dominios ni direcciones web.",
+  "One word per product.": "Una palabra por producto.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "De 2 a {max} caracteres: letras, números, + # . o -.",
+  "Already in the list.": "Ya está en la lista."
 }

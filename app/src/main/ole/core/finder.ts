@@ -14,6 +14,7 @@ import { searchArgs } from './subject'
 import { mentions } from './anonymize'
 import { overlap } from './bullets'
 import { docsSourceKindOf, type DocsIndex } from './docsIndex'
+import { cleanTerms } from './terms'
 
 export type LookupKind = 'product' | 'competitor' | 'ticket' | 'person' | 'question'
 export const LOOKUP_KINDS: readonly LookupKind[] = ['product', 'competitor', 'ticket', 'person', 'question']
@@ -73,11 +74,12 @@ export function docsQuery(query: string, names: readonly string[], productTerms:
   return clean(kept.join(' '))
 }
 
-/** the curated product vocabulary from the settings (`oleProductTerms`): single words, lower case, at most 500 */
+/**
+ * the curated product vocabulary from the settings (`oleProductTerms`): single words, lower case, as Settings saves
+ * them (terms.ts); a hand-edited email, domain or URL is left out
+ */
 export function productTermsOf(settings: { oleProductTerms?: unknown }): Set<string> {
-  const v = settings.oleProductTerms
-  if (!Array.isArray(v)) return new Set()
-  return new Set(v.filter((t): t is string => typeof t === 'string').map(t => t.trim().toLowerCase()).filter(t => /^[\p{L}\p{N}+#.-]{2,40}$/u.test(t)).slice(0, 500))
+  return new Set(cleanTerms(settings.oleProductTerms, 'product').map(t => t.toLowerCase()))
 }
 
 export type Finder = {

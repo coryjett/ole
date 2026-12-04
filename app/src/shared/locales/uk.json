@@ -777,5 +777,14 @@
   "Keep account data for": "Зберігати дані облікового запису",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Записи, які Ole отримав для облікового запису перед його дзвінками, зберігаються на цьому комп’ютері. Обліковий запис, не використаний так довго, втрачає їх, і Ole отримає їх знову, коли знадобиться. Типово {days} днів.",
   "days": "днів",
-  "Enter a whole number from {min} to {max}.": "Введіть ціле число від {min} до {max}."
+  "Enter a whole number from {min} to {max}.": "Введіть ціле число від {min} до {max}.",
+  "Terms": "Терміни",
+  "Your products": "Ваші продукти",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Назви ваших власних продуктів, по одному слову. Ole може використовувати їх у пошуку документації та будує з них локальний індекс документації.",
+  "Competitors": "Конкуренти",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Коли під час дзвінка згадують конкурента з цього списку, Ole шукає його й може показати картку.",
+  "No emails, domains or web addresses.": "Без адрес пошти, доменів і вебадрес.",
+  "One word per product.": "Одне слово на продукт.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "Від 2 до {max} символів: літери, цифри, + # . або -.",
+  "Already in the list.": "Уже є в списку."
 }

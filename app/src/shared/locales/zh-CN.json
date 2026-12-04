@@ -707,5 +707,14 @@
   "Keep account data for": "账户数据保留",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Ole 在通话前为某个账户获取的记录，保存在这台电脑上。账户超过这么久未使用就会删除这些记录，需要时 Ole 会重新获取。默认 {days} 天。",
   "days": "天",
-  "Enter a whole number from {min} to {max}.": "请输入 {min} 到 {max} 之间的整数。"
+  "Enter a whole number from {min} to {max}.": "请输入 {min} 到 {max} 之间的整数。",
+  "Terms": "术语",
+  "Your products": "你的产品",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "你自己的产品名称，每个一个词。Ole 可能会在文档搜索中使用它们，并据此建立本地文档索引。",
+  "Competitors": "竞争对手",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "当此列表中的竞争对手在通话中被提及时，Ole 会查找并可能显示一张卡片。",
+  "No emails, domains or web addresses.": "不能是电子邮件、域名或网址。",
+  "One word per product.": "每个产品一个词。",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 到 {max} 个字符：字母、数字、+ # . 或 -。",
+  "Already in the list.": "已在列表中。"
 }

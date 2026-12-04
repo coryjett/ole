@@ -737,5 +737,14 @@
   "Keep account data for": "खाते का डेटा रखें",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "कॉल से पहले किसी खाते के लिए Ole ने जो रिकॉर्ड लाए, इस कंप्यूटर पर रखे गए। इतने समय तक उपयोग न होने पर खाता उन्हें खो देता है, और ज़रूरत पड़ने पर Ole उन्हें फिर से लाता है। डिफ़ॉल्ट {days} दिन।",
   "days": "दिन",
-  "Enter a whole number from {min} to {max}.": "{min} से {max} तक की कोई पूर्ण संख्या दर्ज करें।"
+  "Enter a whole number from {min} to {max}.": "{min} से {max} तक की कोई पूर्ण संख्या दर्ज करें।",
+  "Terms": "शब्द",
+  "Your products": "आपके उत्पाद",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "आपके अपने उत्पादों के नाम, हर एक एक शब्द में। Ole इन्हें डॉक्स खोज में इस्तेमाल कर सकता है और इन्हीं से अपना लोकल डॉक्स इंडेक्स बनाता है।",
+  "Competitors": "प्रतिस्पर्धी",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "जब इस सूची का कोई प्रतिस्पर्धी कॉल में आता है, तो Ole उसे खोजता है और एक कार्ड दिखा सकता है।",
+  "No emails, domains or web addresses.": "कोई ईमेल, डोमेन या वेब पता नहीं।",
+  "One word per product.": "हर उत्पाद के लिए एक शब्द।",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 से {max} अक्षर: अक्षर, अंक, + # . या -।",
+  "Already in the list.": "पहले से सूची में है।"
 }

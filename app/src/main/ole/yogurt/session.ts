@@ -11,7 +11,7 @@ import { errorForLog } from '../core/logSafe'
 import { dirname, join } from 'node:path'
 import { genericTitle } from '../../titles'
 import { fileSecrets, fileSettings } from './settingsFile'
-import { onOleRetentionChanged } from './providers'
+import { onOleProductTermsChanged, onOleRetentionChanged } from './providers'
 import { providersOf } from '../core/providers'
 import { createContextDb } from '../core/contextDb'
 import { openSiblingDatabase } from './dataProtection'
@@ -92,6 +92,8 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
   const { handlers: h, ...session } = createOleSession(host, { checkEveryMs: d.checkEveryMs, summaryEveryMs: d.summaryEveryMs, autoEveryMs: d.autoEveryMs })
   // a shorter "Keep account data for" in Settings applies on save, not at the next daily tidy
   onOleRetentionChanged(() => session.applyRetention(), providersOf(host.settings.get()))
+  // new product terms in Settings rebuild the docs index for them shortly after, not at the next daily tidy
+  onOleProductTermsChanged(() => session.productTermsChanged(), providersOf(host.settings.get()))
 
   ipcMain.handle('ole:state', () => h.state())
   ipcMain.handle('ole:briefing', (_e, id: unknown) => h.briefing(id))
