@@ -2,7 +2,7 @@
 // whole database can be encrypted (SQLCipher 4 format: every page, the FTS5 indexes and the WAL). The types below are
 // node:sqlite's, so the code written against DatabaseSync reads the same; nothing else here knows about keys.
 import Database from 'better-sqlite3-multiple-ciphers'
-import { closeSync, existsSync, openSync, readSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, openSync, readSync, rmSync, statSync } from 'node:fs'
 
 export type SqlValue = null | number | bigint | string | Uint8Array
 export type SqlRow = Record<string, SqlValue>
@@ -41,6 +41,19 @@ export function fileKind(file: string): 'missing' | 'plain' | 'encrypted' {
   } finally { closeSync(fd) }
 }
 
+/**
+ * Ole: a database file and its -wal, -shm and -journal are the person's only (0600) on macOS and Linux, like the key
+ * file. SQLite gives the -wal, -shm and -journal it makes the main file's mode, so once the main file is 0600 they
+ * are too; files an earlier version left at 0644 are changed here when the database opens. Windows: nothing (the
+ * profile folder's own permissions apply).
+ */
+export function ownerOnly(file: string) {
+  if (process.platform === 'win32' || file === '' || file === ':memory:' || file.startsWith('file:')) return
+  for (const f of [file, `${file}-wal`, `${file}-shm`, `${file}-journal`]) {
+    try { if ((statSync(f).mode & 0o777) !== 0o600) chmodSync(f, 0o600) } catch { /* missing, or not the person's to change */ }
+  }
+}
+
 const hexOf = (key: Uint8Array) => {
   if (key.length !== DB_KEY_BYTES) throw new Error('A database key is 32 bytes')
   return Buffer.from(key).toString('hex')
@@ -66,6 +79,7 @@ export function openDb(file: string, o: { key?: Uint8Array; readonly?: boolean; 
     if (hex) useKey(db, hex, 'key')
     db.prepare('SELECT count(*) FROM sqlite_master').get()
     if (hex) keys.set(db as unknown as Db, hex)
+    ownerOnly(file)
   } catch (e) {
     db.close()
     if (notADatabase(e)) throw new LockedDatabaseError(o.key ? 'wrong-key' : 'needs-key')
@@ -109,6 +123,7 @@ export const isEncrypted = (db: Db): boolean => keys.has(db)
  */
 export function plainSnapshot(db: Db, file: string) {
   db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`)
+  ownerOnly(file)
   const hex = keys.get(db)
   if (!hex) return
   const copy = new Database(file)
@@ -132,5 +147,5 @@ export function encryptedCopy(plainFile: string, out: string, key: Uint8Array) {
     // SQLite3 Multiple Ciphers encrypts an existing file only outside WAL mode; the store turns WAL on again
     copy.pragma('journal_mode = DELETE')
     useKey(copy, hex, 'rekey')
-  } finally { copy.close() }
+  } finally { copy.close(); ownerOnly(out) }
 }

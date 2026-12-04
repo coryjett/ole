@@ -352,7 +352,7 @@ function Backup() {
     const text = {
       cancelled: '', recording: t('You can import once the recording stops.'),
       newer: t('This backup is from a newer Yogurt. Update Yogurt, then try again.'),
-      invalid: t("That file isn't a Yogurt backup."),
+      invalid: t("That file isn't an Ole backup."),
       failed: t("Couldn't import that backup. Try again."),
       passphrase: '',
       'wrong-passphrase': t("That passphrase doesn't open this backup."),

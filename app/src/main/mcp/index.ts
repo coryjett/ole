@@ -4,7 +4,7 @@ import { existsSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { helperFile } from '../../shared/platform'
 import type { Store } from '../store'
-import { createMcp } from './server'
+import { createMcp, type McpDeps } from './server'
 import { helperCopyPath, installHelper, LAUNCH_FILE, launchCommand, mcpAddress, PIPE_FILE } from './paths'
 import { serveMcp } from './socket'
 
@@ -39,7 +39,7 @@ function copyHelper(profile: string): string | undefined {
 export async function hookMcp(d: {
   /** the profile folder: the socket (Mac, Linux) or the pipe's name (Windows) is there, for the helper */
   store: Store; profile: string; enabled: () => boolean; setEnabled: (on: boolean) => void; me: () => string; version: string
-  audio: (id: string) => Promise<Array<{ track: 'me' | 'them'; path: string }>>
+  audio: McpDeps['audio']
   /** Settings is told when apps come and go */
   send: (clients: string[]) => void
 }) {

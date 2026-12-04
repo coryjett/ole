@@ -69,7 +69,7 @@ describe('the MCP server', () => {
       const list = await mcp.handle({ jsonrpc: '2.0', id: 3, method: 'tools/list' }) as { result: { tools: Array<{ name: string; description: string }> } }
       return [init.result.instructions, list.result.tools.find((t) => t.name === 'get_audio')!.description]
     }
-    const mac = "A meeting's recording as files on this Mac: one per side (track me: the person's microphone; them: the other side of the call), AAC in .m4a. Gives paths, which apps on this Mac can open."
+    const mac = "A meeting's recording as files on this Mac: one per side (track me: the person's microphone; them: the other side of the call), AAC in .m4a. Gives paths, which apps on this Mac can open. A recording encrypted at rest gives no paths and a note saying so."
     expect(await audioText()).toEqual(["Yogurt holds the person's meeting notes, transcripts and recordings on this Mac. Use list_meetings or search to find a meeting, then get_meeting, get_transcript or get_audio.", mac])
     expect(await audioText('darwin')).toEqual(await audioText())
     for (const p of ['win32', 'linux']) {
@@ -141,6 +141,19 @@ describe('the MCP server', () => {
       { track: 'me', who: 'Sam Rivera (the microphone)', path: join(dir, 'meetings', older.id, 'me.m4a') },
       { track: 'them', who: 'the other side of the call', path: join(dir, 'meetings', older.id, 'them.m4a') },
     ] })
+  })
+  it("says an encrypted recording's audio isn't available to AI apps, keeping files and never giving a path (#204)", async () => {
+    const { store, older } = setup()
+    const sealed = (tracks: Array<'me' | 'them'>) => createMcp({ store, enabled: () => true, me: () => 'Sam Rivera', version: '0.1.0',
+      audio: async () => (['me', 'them'] as const).map((track) => (tracks.includes(track) ? { track, encrypted: true as const } : { track, path: `/plain/${track}.m4a` })) })
+    const all = await json(sealed(['me', 'them']), 'get_audio', { id: older.id })
+    expect(all).toEqual({ files: [], encrypted_tracks: ['me', 'them'], note: expect.stringContaining('encrypted at rest') })
+    expect(all.note).toContain("isn't available to AI apps")
+    const some = await json(sealed(['them']), 'get_audio', { id: older.id })
+    expect(some.files).toEqual([{ track: 'me', who: 'Sam Rivera (the microphone)', path: '/plain/me.m4a' }])
+    expect(some.encrypted_tracks).toEqual(['them'])
+    expect(some.note).toMatch(/other side of the call \(them\) track .* encrypted at rest/)
+    expect(JSON.stringify([all, some])).not.toContain('/plain/them')
   })
   it('says plainly when a meeting is not there or an argument is wrong', async () => {
     const { mcp } = setup()

@@ -15,8 +15,11 @@ export type McpDeps = {
   /** the person using Yogurt, by name: "You" means nothing to another app */
   me: () => string
   version: string
-  /** a finished meeting's audio files (none while it records) */
-  audio: (id: string) => Promise<Array<{ track: Track; path: string }>>
+  /**
+   * a finished meeting's audio files (none while it records). Ole (#204): a track encrypted at rest comes back with
+   * encrypted set and is never given out as a path, only named in a note.
+   */
+  audio: (id: string) => Promise<Array<{ track: Track; path: string } | { track: Track; encrypted: true }>>
   /** the computer, for the words other apps' models read (a Mac when left out) */
   platform?: string
 }
@@ -27,6 +30,10 @@ const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
 
 const id = { type: 'string', description: 'The meeting id, from list_meetings or search' }
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+/** Ole (#204): a recording encrypted at rest has no file another app could open, and the answer says so */
+const ENCRYPTED_AUDIO_HINT = ' A recording encrypted at rest gives no paths and a note saying so.'
+const ENCRYPTED_ALL = "This meeting's recording is encrypted at rest on this computer, so its audio isn't available to AI apps. get_transcript gives what was said."
+const encryptedSome = (tracks: Track[]) => `The ${tracks.map((t) => (t === 'me' ? 'microphone (me)' : 'other side of the call (them)')).join(' and ')} track of this meeting's recording is encrypted at rest on this computer, so that audio isn't available to AI apps. get_transcript gives what was said.`
 /** The tools, in this computer's words: a Mac records AAC in .m4a, Windows and Linux Ogg Opus (a backup can bring either) */
 export const mcpTools = (platform: string) => [
   { name: 'list_meetings', description: 'Meetings recorded in Yogurt, newest first: id, title, start and end (ISO times), people invited (attendees: name and email from the calendar), call app. Optional query finds meetings by words in their title, transcript or notes.',
@@ -38,8 +45,8 @@ export const mcpTools = (platform: string) => [
   { name: 'search', description: 'Finds words across every meeting (titles, transcripts, notes): meeting id, title, start and a snippet with the matched words in **bold**.',
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number', description: 'Most meetings to return (default 20, at most 100)' } }, required: ['query'] } },
   { name: 'get_audio', description: platform === 'darwin'
-    ? "A meeting's recording as files on this Mac: one per side (track me: the person's microphone; them: the other side of the call), AAC in .m4a. Gives paths, which apps on this Mac can open."
-    : "A meeting's recording as files on this computer: one per side (track me: the person's microphone; them: the other side of the call), Ogg Opus in .ogg (AAC in .m4a for a meeting recorded on a Mac). Gives paths, which apps on this computer can open.",
+    ? "A meeting's recording as files on this Mac: one per side (track me: the person's microphone; them: the other side of the call), AAC in .m4a. Gives paths, which apps on this Mac can open." + ENCRYPTED_AUDIO_HINT
+    : "A meeting's recording as files on this computer: one per side (track me: the person's microphone; them: the other side of the call), Ogg Opus in .ogg (AAC in .m4a for a meeting recorded on a Mac). Gives paths, which apps on this computer can open." + ENCRYPTED_AUDIO_HINT,
     inputSchema: { type: 'object', properties: { id }, required: ['id'] } },
 ].map((t) => ({ ...t, annotations: readOnly }))
 export const MCP_TOOLS = mcpTools('darwin')
@@ -101,8 +108,12 @@ export function createMcp(d: McpDeps): Mcp {
     async get_audio(a) {
       const m = meetingOf(a.id)
       if (m.state === 'recording') throw new Refusal('This meeting is still being recorded. Its audio is ready once it stops.')
-      const files = (await d.audio(m.id)).map((f) => ({ track: f.track, who: f.track === 'me' ? `${d.me() || 'The person'} (the microphone)` : 'the other side of the call', path: f.path }))
-      return JSON.stringify({ files }, null, 2)
+      const all = await d.audio(m.id)
+      const files = all.flatMap((f) => ('path' in f ? [f] : [])).map((f) => ({ track: f.track, who: f.track === 'me' ? `${d.me() || 'The person'} (the microphone)` : 'the other side of the call', path: f.path }))
+      // Ole (#204): files stays as it was (plain tracks only); encrypted tracks add encrypted_tracks and a note
+      const encrypted = all.flatMap((f) => ('encrypted' in f ? [f.track] : []))
+      if (!encrypted.length) return JSON.stringify({ files }, null, 2)
+      return JSON.stringify({ files, encrypted_tracks: encrypted, note: files.length ? encryptedSome(encrypted) : ENCRYPTED_ALL }, null, 2)
     },
   }
 
