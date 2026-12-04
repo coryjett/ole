@@ -14,9 +14,10 @@ export function stepAgendaDay(selected: number, weekAnchor: number, offset: -1 |
   const next = shiftDay(selected, offset)
   return { selected: next, weekAnchor: weekDates(weekAnchor).includes(next) ? weekAnchor : next }
 }
-export const eventPhase = (event: { start: number; end: number }, now: number) =>
-  now < event.start ? 'upcoming' : now < event.end ? 'live' : 'past'
+/** an all-day event (Ole) is never live: it is upcoming until its day ends */
+export const eventPhase = (event: { start: number; end: number; allDay?: true }, now: number) =>
+  now < (event.allDay ? event.end : event.start) ? 'upcoming' : now < event.end ? 'live' : 'past'
 export function recordingChoices(events: AgendaEvent[], now: number): AgendaEvent[] {
-  return events.filter(event => eventPhase(event, now) === 'live' || eventPhase(event, now) === 'upcoming' && event.start - now <= 15 * 60_000)
+  return events.filter(event => !event.allDay && (eventPhase(event, now) === 'live' || eventPhase(event, now) === 'upcoming' && event.start - now <= 15 * 60_000))
     .sort((a, b) => Number(eventPhase(b, now) === 'live') - Number(eventPhase(a, now) === 'live') || a.start - b.start)
 }

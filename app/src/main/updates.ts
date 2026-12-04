@@ -27,6 +27,17 @@ export const isPreviewBuild = (packageJson: string): boolean => {
 let updater: AppUpdater | undefined
 let installOnQuit = false
 
+/** Ole: the menu bar's version, Check for updates and Restart to update (tray.ts), set once hookUpdates runs */
+export type UpdateControls = { status(): UpdateStatus; check(): void; restart(): boolean }
+let controls: UpdateControls | undefined
+const statusListeners = new Set<(s: UpdateStatus) => void>()
+export const updateControls = (): UpdateControls | undefined => controls
+/** Ole: told on every change of the updater's state (the menu bar rebuilds its menu) */
+export function onUpdateStatus(fn: (s: UpdateStatus) => void): () => void {
+  statusListeners.add(fn)
+  return () => { statusListeners.delete(fn) }
+}
+
 /** After quit, installs a downloaded version and reopens if that was requested via Settings. */
 export function finishQuit(): void {
   if (installOnQuit && updater) updater.quitAndInstall(true, true)
@@ -52,6 +63,7 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
     state = s
     if (version) next = version
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('updates:status', status())
+    for (const fn of statusListeners) fn(status())
   }
 
   ipcMain.handle('updates:status', status)
@@ -69,16 +81,18 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
     dismissedVersion = next
     set(state)
   })
-  ipcMain.handle('updates:restart', () => {
+  const restart = () => {
     if (state !== 'ready' || d.recording()) return false
     // fake mode: as if Yogurt came back on the new version
     if (d.fake) { d.fake.restarted(); set('latest', undefined, { restarted: true }); return true }
     installOnQuit = true
     app.quit()
     return true
-  })
+  }
+  ipcMain.handle('updates:restart', restart)
   // Ole: keeps checking after a version is ready, so a newer release replaces the one waiting (#101)
   const check = () => { if (!d.fake && updater && autoUpdateOn(loadSettings(d.file))) updater.checkForUpdates().catch(() => {}) }
+  controls = { status, check, restart }
   if (d.fake) { set('ready', d.fake.version); return }
   if (!d.available) return
 

@@ -1,12 +1,14 @@
-import { app, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron'
+import { app, Menu, nativeImage, shell, Tray, type MenuItemConstructorOptions } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { activeMeeting, onMeetingChange } from './meeting'
 import { execFile } from 'node:child_process'
-import { currentTrayEvent, hasTrayHost, meetingTitle, nextTrayEvent, trayAgenda, trayItems, trayLook, type TrayItem } from './trayMenu'
-import { onLanguage, t } from '../shared/i18n'
+import { hasTrayHost, trayItems, trayLook, type TrayItem } from './trayMenu'
+import { onLanguage } from '../shared/i18n'
 import { onRecordingEvent, recordingPaused } from './capture'
-import type { CalEvent } from './calendar'
+import { matchesEvent, type CalEvent } from './calendar'
+import type { UpdateStatus } from '../shared/types'
+import { callLink, nearSomething, nextToday, trayMeetingTitle, traySchedule } from './ole/yogurt/traySchedule'
 
 function iconPath(name = 'tray'): string {
   const candidates = [
@@ -34,6 +36,12 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
   os?: string
   /** Linux: whether a tray host is there to show the icon */
   host?: () => Promise<boolean>
+  /** Ole: the meeting's name beside the icon (Settings > Ole); on unless it says false */
+  showName?: () => boolean
+  /** Ole: a meeting's call link (http or https only); the browser or call app by default */
+  link?: (url: string) => void
+  /** Ole: the updater (updates.ts), once it is hooked */
+  updates?: () => { status(): UpdateStatus; check(): void; restart(): boolean } | undefined
 }) {
   const os = d.os ?? 'darwin'
   let visible = d.visible !== false, hosted = true, iconName = ''
@@ -41,6 +49,8 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
   let items: TrayItem[] = []
   let events: CalEvent[] = []
   const now = d.now ?? Date.now
+  const link = d.link ?? ((url: string) => { void shell.openExternal(url).catch(error => console.error('Menu bar call link failed', error)) })
+  const eventAction = (event: CalEvent, join: boolean) => void d.event(event, join).catch(error => console.error('Menu bar event action failed', error))
   const act = (id: TrayItem['id']) => {
     const m = activeMeeting()
     if (id === 'open') d.open()
@@ -48,15 +58,25 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
     else if (id === 'ask') d.ask()
     else if (id === 'settings') d.settings()
     else if (id.startsWith('note:')) d.openNote(id.slice(5))
-    else if ((id === 'next' || id === 'join') && !m) {
-      const event = nextTrayEvent(events, now())
-      if (event) void d.event(event, id === 'join').catch(error => console.error('Menu bar event action failed', error))
+    else if (id === 'join' && !m) {
+      const s = traySchedule(events, now())
+      const event = s.current ?? nextToday(s, now())
+      if (event) eventAction(event, true)
     }
-    // #186: a meeting in Today or Tomorrow opens its note, as the next meeting does; "N more" opens Yogurt
-    else if (id.startsWith('event:') && !m) {
+    // Ole: a meeting in the menu opens its call link; without one, Yogurt comes forward on its note (the recording's own
+    // note while it records, just the window for another meeting then). "N more" opens Yogurt
+    else if (id.startsWith('event:')) {
       const event = events.find(e => e.id === id.slice(6))
-      if (event) void d.event(event, false).catch(error => console.error('Menu bar event action failed', error))
+      const url = event && callLink(event)
+      if (!event) return
+      if (url) link(url)
+      else if (m && matchesEvent(event, m.eventId ?? null)) d.openNote(m.id)
+      else if (m) d.open()
+      else eventAction(event, false)
     }
+    else if (id === 'recording-note' && m) d.openNote(m.id)
+    else if (id === 'check-updates') d.updates?.()?.check()
+    else if (id === 'restart-update' && !m) d.updates?.()?.restart()
     else if (id === 'more') d.open()
     else if (id === 'pause' && m) d.pause(m.id, !recordingPaused(m.id))
     else if (id === 'stop' && m) d.stop(m.id)
@@ -64,8 +84,8 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
   }
   const look = () => {
     const m = activeMeeting()
-    const on = m ? undefined : currentTrayEvent(events, now())
-    return trayLook(os, m ? { paused: recordingPaused(m.id) } : null, d.elapsed(), on ? meetingTitle(on, now()) : undefined)
+    const meeting = m ? undefined : trayMeetingTitle(traySchedule(events, now()), now(), d.showName?.() !== false)
+    return trayLook(os, m ? { paused: recordingPaused(m.id) } : null, d.elapsed(), meeting)
   }
   const image = (name: string) => {
     const icon = nativeImage.createFromPath(iconPath(name))
@@ -79,11 +99,21 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
     else tray?.setToolTip(l.tooltip)
   }
   const template = (list: TrayItem[]): MenuItemConstructorOptions[] => list.map(i => i.id === 'sep' ? { type: 'separator' }
-    : { label: i.label, enabled: i.enabled, accelerator: i.accelerator, ...(i.submenu ? { submenu: template(i.submenu) } : { click: () => act(i.id) }) })
+    : { label: i.label, enabled: i.enabled, accelerator: i.accelerator, ...(i.sublabel ? { sublabel: i.sublabel } : {}), ...(i.submenu ? { submenu: template(i.submenu) } : { click: () => act(i.id) }) })
+  // Ole: every 30 seconds while a meeting is on or one starts within the hour; stopped otherwise
+  let near: ReturnType<typeof setInterval> | undefined
+  const watchNear = () => {
+    const on = nearSomething(traySchedule(events, now()), now())
+    if (on && !near) { near = setInterval(refresh, 30_000); near.unref?.() }
+    else if (!on && near) { clearInterval(near); near = undefined }
+  }
   const refresh = () => {
     const m = activeMeeting()
     const paused = !!m && recordingPaused(m.id)
-    items = trayItems(m ? { id: m.id, title: m.title, paused } : null, nextTrayEvent(events, now()), d.recent(), now(), os, trayAgenda(events, now()))
+    const status = d.updates?.()?.status()
+    items = trayItems(m ? { id: m.id, title: m.title, paused, eventId: m.eventId } : null, d.recent(), now(), os, traySchedule(events, now()),
+      status ? { ...status, recording: !!m } : undefined)
+    watchNear()
     if (!tray) return
     tray.setContextMenu(Menu.buildFromTemplate(template(items)))
     const l = look()
@@ -120,15 +150,19 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
   })
   void refreshCalendar()
   const clock = setInterval(() => { if (tray && activeMeeting()) title() }, 1000)
-  // each minute: the calendar again, which also moves a meeting's "N min left" in the title and the menu (#186)
+  // each minute: the calendar again (Ole: a meeting coming within the hour starts the 30-second title updates)
   const calendar = setInterval(() => void refreshCalendar(), 60_000)
   clock.unref(); calendar.unref()
-  app.on('will-quit', () => { clearInterval(clock); clearInterval(calendar) })
+  app.on('will-quit', () => { clearInterval(clock); clearInterval(calendar); if (near) clearInterval(near) })
   onMeetingChange(refresh)
   onLanguage(refresh)
   onRecordingEvent((e) => { if (e.t === 'paused') refresh() })
   return {
     setVisible, refreshCalendar, items: () => { refresh(); return items.map((i) => i.label) }, click: act,
+    /** Ole: build the menu and the title again (a Settings change, the updater's state) */
+    refresh,
+    /** for tests: the menu as built, sublabels included */
+    menu: () => { refresh(); return items },
     /** whether the person can see the icon (on in Settings, and a tray to show it in): closing hides the window only then */
     shown: () => visible && hosted,
     /** for tests: each item's shortcut */

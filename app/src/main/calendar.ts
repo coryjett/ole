@@ -8,7 +8,9 @@ import { noteOwnEmail } from './vocab'
 import { ownAddress } from '../shared/people'
 
 /** One meeting on the calendar, times in ms */
-export type CalEvent = { id: string; title: string; start: number; end: number; attendees: Person[]; url: string | null; calendar?: CalendarSource; aliases?: string[]; ownEmail?: string | null; /** the iCalendar UID, the same in every calendar that has the meeting (Ole #200 merges by it) */ uid?: string }
+export type CalEvent = { id: string; title: string; start: number; end: number; attendees: Person[]; url: string | null; calendar?: CalendarSource; aliases?: string[]; ownEmail?: string | null; /** the iCalendar UID, the same in every calendar that has the meeting (Ole #200 merges by it) */ uid?: string
+  /** an all-day event (a date, no time; Ole: Google's, as the Mac helper and calendar links leave them out): never "now" or a meeting to record */
+  allDay?: true }
 export type CalendarSource = { id: string; name: string; source: string; color?: string }
 export const eventIds = (event: CalEvent): string[] => [event.id, ...(event.aliases ?? [])]
 export const matchesEvent = (event: CalEvent, id: string | null): boolean => !!id && eventIds(event).includes(id)

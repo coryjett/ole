@@ -205,6 +205,8 @@
 .agenda-day h3 { font-size:13px;font-weight:600; }
 .agenda-day>span { font-size:11px;color:var(--muted); }
 .agenda-events { display:flex;flex-direction:column;gap:3px; }
+.agenda-next-day { margin-top:20px; }
+.agenda-next-day>.agenda-day { margin-bottom:8px; }
 .agenda-event { position:relative;display:grid;grid-template-columns:48px minmax(0,1fr);align-items:start;gap:12px;padding:8px 6px;border-radius:8px;overflow:hidden;cursor:pointer; }
 .agenda-event:hover:not(:has(:focus-visible)) { background:var(--row-hover); }
 .agenda-event-body { display:flex;flex-direction:column;gap:2px;min-width:0;border-inline-start:2px solid var(--line);padding-inline-start:12px; }

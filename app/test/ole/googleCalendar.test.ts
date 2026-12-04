@@ -81,6 +81,52 @@ describe('a Google event as a CalEvent', () => {
   })
 })
 
+describe('statuses and all-day events', () => {
+  it('a working location ("Home"), focus time or out of office is not an event; a default one is', () => {
+    const home = gEvent({ summary: 'Home', eventType: 'workingLocation', start: { date: '2026-12-04' }, end: { date: '2026-12-05' }, attendees: undefined })
+    expect(googleEvent(home, primary)).toBeNull()
+    expect(googleEvent(gEvent({ eventType: 'focusTime' }), primary)).toBeNull()
+    expect(googleEvent(gEvent({ eventType: 'outOfOffice' }), primary)).toBeNull()
+    expect(googleEvent(gEvent({ eventType: 'default' }), primary)?.id).toBe('google:evt1')
+  })
+
+  it('an all-day event is marked all-day; a timed one is not', () => {
+    expect(googleEvent(gEvent({ start: { date: '2026-12-04' }, end: { date: '2026-12-05' } }), primary)?.allDay).toBe(true)
+    expect(googleEvent(gEvent(), primary)?.allDay).toBeUndefined()
+  })
+})
+
+// Regression (Agenda, 2026-12-04): Google's times are absolute, so a Workspace calendar in America/New_York lands on the
+// clock times Google Calendar shows, recurring instances and a moved exception included. Pins today's correct behavior.
+describe('America/New_York', () => {
+  const tz = process.env.TZ
+  beforeEach(() => { process.env.TZ = 'America/New_York' })
+  afterEach(() => { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz })
+  const local = (ms: number) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` }
+
+  it('dateTime with an offset, in UTC, or with a timeZone field gives the local clock time Google shows', () => {
+    const a = googleEvent(gEvent({ id: 'pt', start: { dateTime: '2026-12-04T09:00:00-05:00', timeZone: 'America/New_York' }, end: { dateTime: '2026-12-04T10:00:00-05:00', timeZone: 'America/New_York' } }), primary)!
+    const b = googleEvent(gEvent({ id: 'groom', start: { dateTime: '2026-12-04T15:00:00Z', timeZone: 'America/Los_Angeles' }, end: { dateTime: '2026-12-04T16:00:00Z' } }), primary)!
+    expect([local(a.start), local(a.end)]).toEqual(['12/4 9:00', '12/4 10:00'])
+    expect([local(b.start), local(b.end)]).toEqual(['12/4 10:00', '12/4 11:00'])
+    const allDay = googleEvent(gEvent({ start: { date: '2026-12-04' }, end: { date: '2026-12-05' } }), primary)!
+    expect(allDay.start).toBe(Date.parse('2026-12-04T05:00:00Z'))
+  })
+
+  it('a recurring meeting (singleEvents) with a moved exception: each instance at its own time, merged with the Mac copy of the same instance', () => {
+    const instance = (id: string, start: string, end: string, extra: Record<string, unknown> = {}) =>
+      googleEvent(gEvent({ id, recurringEventId: 'series', iCalUID: 'series@google.com', start: { dateTime: start, timeZone: 'America/New_York' }, end: { dateTime: end, timeZone: 'America/New_York' }, ...extra }), primary)!
+    const thu = instance('series_20261203T150000Z', '2026-12-03T10:00:00-05:00', '2026-12-03T11:00:00-05:00')
+    const fri = instance('series_20261204T150000Z', '2026-12-04T13:00:00-05:00', '2026-12-04T14:00:00-05:00', { originalStartTime: { dateTime: '2026-12-04T10:00:00-05:00' } })
+    expect(local(thu.start)).toBe('12/3 10:00')
+    expect(local(fri.start)).toBe('12/4 13:00')
+    const macFri = mac({ id: 'mac-fri', uid: 'series@google.com', start: fri.start, end: fri.end })
+    const merged = mergeCalendars([thu, fri], [macFri])
+    expect(merged.map(e => [e.id, local(e.start)])).toEqual([['google:series_20261203T150000Z', '12/3 10:00'], ['google:series_20261204T150000Z', '12/4 13:00']])
+    expect(merged[1].aliases).toEqual(['mac-fri'])
+  })
+})
+
 const mac = (o: Partial<CalEvent> = {}): CalEvent => ({ id: 'mac-1', title: 'Weekly sync (Mac)', start: T0, end: T0 + HOUR, attendees: [{ name: 'Ana', email: 'ana@example.com' }], url: 'https://acme.zoom.us/j/1', uid: 'uid-1@google.com', ...o })
 
 describe('merged by iCalUID', () => {

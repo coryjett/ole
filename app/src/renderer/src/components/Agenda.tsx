@@ -25,6 +25,8 @@ type Day = { at: number; status: CalendarStatus; events: AgendaEvent[] }
 type Inspection = { at: number; id: string; pointer: boolean }
 let lastView: { selected: number; week: number } | undefined
 let lastDay: Day | undefined
+/** Ole: tomorrow below today, kept like lastDay so a remount shows it at once */
+let lastNext: Day | undefined
 let watchingCalendars = false
 
 export function Agenda({ revision, recording, onStart, onOpen, jumpTo }: Actions & { revision: number; jumpTo?: { at: number } }) {
@@ -49,36 +51,46 @@ export function Agenda({ revision, recording, onStart, onOpen, jumpTo }: Actions
   const generation = useRef(0)
   const days = useRef(new Map<number, Day>())
   const pending = useRef(new Map<number, Promise<Day | undefined>>())
-  const load = useCallback(async (): Promise<void> => {
-    const mine = ++seq.current
-    setNow(Date.now())
-    let read = pending.current.get(selected)
+  // Ole: Today is shown with Tomorrow below it, as the menu bar does; any other day alone
+  const both = daysAgo(selected) === 0
+  const tomorrowAt = shiftDay(selected, 1)
+  const [loadedNext, setLoadedNext] = useState(() => lastNext?.at === tomorrowAt ? lastNext : undefined)
+  const readDay = useCallback((at: number): Promise<Day | undefined> => {
+    let read = pending.current.get(at)
     if (!read) {
       const startedIn = generation.current
-      read = window.yogurt.calendar.day(selected)
-        .then((day): Day => ({ at: selected, ...day }))
-        .catch((): Day => ({ at: selected, status: 'error', events: [] }))
+      read = window.yogurt.calendar.day(at)
+        .then((day): Day => ({ at, ...day }))
+        .catch((): Day => ({ at, status: 'error', events: [] }))
         .then((day) => {
           // Revoked access must not expose cached events when another date is selected.
           if (day.status !== 'granted') { generation.current++; days.current.clear() }
           else if (startedIn !== generation.current) return undefined
-          days.current.set(selected, day)
+          days.current.set(at, day)
           return day
         })
-        .finally(() => { if (pending.current.get(selected) === read) pending.current.delete(selected) })
-      pending.current.set(selected, read)
+        .finally(() => { if (pending.current.get(at) === read) pending.current.delete(at) })
+      pending.current.set(at, read)
     }
-    const day = await read
-    if (mine === seq.current) {
-      lastDay = day
-      setLoaded(day)
-      if (!day) void load()
-    }
-  }, [selected])
+    return read
+  }, [])
+  const load = useCallback(async (): Promise<void> => {
+    const mine = ++seq.current
+    setNow(Date.now())
+    const day = await readDay(selected)
+    if (mine !== seq.current) return
+    lastDay = day
+    setLoaded(day)
+    if (!day) { void load(); return }
+    // tomorrow once today shows, so a slow or failed read of it never holds back or discards today's
+    if (!both || day.status !== 'granted') return
+    const next = await readDay(tomorrowAt)
+    if (mine === seq.current) { lastNext = next; setLoadedNext(next) }
+  }, [selected, both, tomorrowAt, readDay])
   useEffect(() => {
     // Calendar selection can change while Home is unmounted; invalidate its session cache too.
     if (!watchingCalendars) {
-      window.yogurt.calendar.onChange(() => { lastDay = undefined })
+      window.yogurt.calendar.onChange(() => { lastDay = undefined; lastNext = undefined })
       watchingCalendars = true
     }
     // Keep a same-day refresh in place; never present an old day's actionable events under a new date.
@@ -98,9 +110,12 @@ export function Agenda({ revision, recording, onStart, onOpen, jumpTo }: Actions
   const scroll = useScrollMemory<HTMLDivElement>(scrollKey, !!calendar)
   useEffect(() => { lastView = { selected, week: weekAnchor } }, [selected, weekAnchor])
   const events = calendar?.events ?? []
+  const tomorrow = both && calendar?.status === 'granted' ? (loadedNext?.at === tomorrowAt ? loadedNext : days.current.get(tomorrowAt)) : undefined
+  const tomorrowEvents = tomorrow?.status === 'granted' ? tomorrow.events : []
   const primary = pickNext(events, now)
   const defaultEvent = relativeDay === 0 ? events.find(e => e.id === primary) ?? events.find(e => e.start > now) ?? events.at(-1) : events[0]
-  const detail = inspected?.at === selected ? events.find(e => e.id === inspected.id) : undefined
+  const detail = inspected?.at === selected ? events.find(e => e.id === inspected.id)
+    : tomorrow && inspected?.at === tomorrowAt ? tomorrowEvents.find(e => e.id === inspected.id) : undefined
   const presence = usePopoverPresence(detail)
   const shownDetail = presence.value
   useLayoutEffect(() => {
@@ -150,6 +165,13 @@ export function Agenda({ revision, recording, onStart, onOpen, jumpTo }: Actions
         {calendar.events.length === 0 ? <div className="agenda-status"><CalendarDays size={18} strokeWidth={1.75} aria-hidden="true" /><h3>{t('No meetings')}</h3></div>
           : calendar.events.map((event) => <Event key={event.id} event={event} me={me} now={now} near={event.id === primary} initial={event.id === defaultEvent?.id} selected={event.id === detail?.id} onInspect={(button, pointer) => { opener.current = button; setInspected({ at: selected, id: event.id, pointer }) }} recording={recording} />)}
       </div>)}
+    {tomorrow && <section data-testid="agenda-tomorrow" className="agenda-next-day">
+      <div className="agenda-day"><h3>{t('Tomorrow')}</h3><span>{new Date(tomorrowAt).toLocaleDateString(language(), { month: 'short', day: 'numeric' })}</span></div>
+      <div data-testid="coming-up-tomorrow" className="agenda-events">
+        {tomorrowEvents.length === 0 ? <div className="agenda-status"><CalendarDays size={18} strokeWidth={1.75} aria-hidden="true" /><h3>{t('No meetings')}</h3></div>
+          : tomorrowEvents.map((event) => <Event key={event.id} event={event} me={me} now={now} near={false} initial={false} selected={event.id === detail?.id} onInspect={(button, pointer) => { opener.current = button; setInspected({ at: tomorrowAt, id: event.id, pointer }) }} recording={recording} />)}
+      </div>
+    </section>}
     </LoadingContent></div></ScrollFade>
     {calendar?.status === 'granted' && shownDetail && <EventDetails motionProps={presence.props} key={shownDetail.id} event={shownDetail} recording={recording} onStart={onStart} now={now} onOpen={onOpen} onClose={closeDetails} opener={opener.current} />}
   </aside>
@@ -176,7 +198,7 @@ export function Event({ event, me, now, near, initial, selected, onInspect, reco
   useEffect(() => () => animation.current?.cancel(), [])
   const marker = mine ? recording.paused ? t('Paused') : t('Recording') : event.note ? t('Has notes') : undefined
   return <article ref={row} className={`agenda-event ${phase}`} data-testid={loading ? "agenda-skeleton" : "event"} data-selected={selected} data-agenda-default={initial} data-has-note={!loading && !!event.note} data-recording={!loading && mine} data-faded={!loading && phase === 'past' && !mine}>
-    <div className="agenda-time">{loading ? <span className="loading-bar" style={{ width: 45 }} /> : timeOf(event.start)}</div>
+    <div className="agenda-time">{loading ? <span className="loading-bar" style={{ width: 45 }} /> : event.allDay ? t('All day') : timeOf(event.start)}</div>
     <div className="agenda-event-body">
       <div className="agenda-heading">
         <h3><button disabled={loading} data-testid={loading ? undefined : "event-details"} className="agenda-title" aria-expanded={selected} aria-controls={selected ? "agenda-event-details" : undefined} onClick={e => onInspect(e.currentTarget, e.detail > 0)}>{loading ? <span className="loading-bar" style={{ width: '85%' }} /> : event.title || t('Meeting')}</button></h3>
@@ -232,7 +254,7 @@ function EventDetails({ motionProps, event, recording, onOpen, onStart, now, onC
       <button className="ghost-btn workspace-icon" aria-label={t('Close')} onClick={() => onClose()}><X size={16} aria-hidden="true" /></button>
     </div>
     <div className="agenda-inspector-line agenda-inspector-time"><Clock size={15} aria-hidden="true" /><div>
-      <p>{timeOf(event.start)} – {timeOf(event.end)}</p>
+      <p>{event.allDay ? t('All day') : `${timeOf(event.start)} – ${timeOf(event.end)}`}</p>
       <p className="agenda-inspector-muted">{new Date(event.start).toLocaleDateString(language(), { weekday: 'long', month: 'short', day: 'numeric' })}</p>
     </div></div>
     {event.attendees.length > 0 && <ScrollFade><div ref={scroll} className="agenda-inspector-line agenda-inspector-scroll" data-testid="agenda-detail-scroll"><UsersRound size={15} aria-hidden="true" /><div className="agenda-inspector-people">

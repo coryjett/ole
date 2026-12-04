@@ -4,7 +4,7 @@ export const resumesNote = (note: AgendaEvent['note']): boolean => note?.source 
 
 export function agendaNoteAction(event: AgendaEvent, recording: MeetingCard | undefined, now: number): 'start' | 'open' | 'prepare' | null {
   const note = recording?.eventId === event.id ? recording : event.note
-  if (!recording && (!note || note.state === 'prepared') && event.start <= now && event.end > now) return 'start'
+  if (!recording && !event.allDay && (!note || note.state === 'prepared') && event.start <= now && event.end > now) return 'start'
   return note ? 'open' : 'prepare'
 }
 

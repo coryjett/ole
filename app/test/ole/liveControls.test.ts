@@ -37,7 +37,7 @@ describe('Ask answers (#53)', () => {
 
 describe('call settings (#51, #52)', () => {
   it('shows the sharing and auto-prepare controls with their values', () => {
-    const html = renderToStaticMarkup(createElement(CallRows, { hideWhileSharing: true, autoPrepare: true, autoPrepareLead: 10, disabled: false, patch: vi.fn() }))
+    const html = renderToStaticMarkup(createElement(CallRows, { hideWhileSharing: true, autoPrepare: true, trayMeetingName: true, autoPrepareLead: 10, disabled: false, patch: vi.fn() }))
     expect(html).toContain('Hide Ole while sharing your screen')
     expect(html).toContain('Prepare before calendar meetings')
     expect(html).toMatch(/<option value="10" selected="">10 minutes before<\/option>/)
