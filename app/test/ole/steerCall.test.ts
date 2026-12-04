@@ -45,7 +45,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { buildBulletsPrompt } from '../../src/main/ole/core/bullets'
 import { EMPTY_MEMORY, fromOleNotes, savedCallMemory } from '../../src/main/ole/core/callSummary'
-import { loudBullets, spotlight } from '../../src/main/ole/core/spotlight'
+import { loudBullets, rightNow } from '../../src/main/ole/core/spotlight'
 import { DIRECTIONS_MAX, DIRECTION_MAX, steerLine } from '../../src/main/ole/core/steer'
 import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
 
@@ -97,10 +97,9 @@ describe('steering a call (#174, #175, #176)', () => {
     await handlers.get('ole:bullet:note')!({}, 'nope', 'x')
   })
 
-  it('a thumbs-down bullet is never loud: it waits under Earlier, where the thumb can be taken back (#175)', () => {
+  it('a thumbs-down card is never loud, but stays (dimmed) among the cards so the thumb can be taken back (#175, #198)', () => {
     const bs = [{ id: 'a', text: 'A', source: 's', at: 2, act: true as const, rating: 'down' as const }, { id: 'b', text: 'B', source: 's', at: 1, act: true as const }]
-    expect(spotlight(bs).now.map(b => b.id)).toEqual(['b'])
-    expect(spotlight(bs).earlier.map(b => b.id)).toEqual(['a'])
+    expect(rightNow(bs).map(b => b.id)).toEqual(['a', 'b'])
     expect(loudBullets(bs).map(b => b.id)).toEqual(['b'])
   })
 

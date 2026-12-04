@@ -1,12 +1,10 @@
-// Ole: the call's side panel (#184), a second view of the same live state as the Live tab: Right now (the act bullets
-// with pin, thumbs and notes, never "Earlier"), the call's main topics and its open questions. No transcript: the
-// note's Transcript tab has it (#198). The Ask column shows it above its answers; the bottom dock of a narrow note
-// shows Right now and Main topics only.
+// Ole: the call's side panel (#184), above the chat: Right now cards (#198 part 3: typed, actionable only, with pin,
+// thumbs, note and Go deeper), then the chat itself (OleAsk.tsx). Main topics and open questions are on the Live tab
+// (#198 part 2), so nothing shows twice; no transcript, the note's Transcript tab has it. The bottom dock of a narrow
+// note shows the same cards.
 import type { OleTopic } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
-import { oleChatAbout } from './oleAskDock'
-import { OleBullets } from './OleBullets'
-import { OleCallLists } from './OleCallLists'
+import { OleRightNow } from './OleRightNow'
 import { callTime } from './oleTabs'
 import { shownTopics } from './oleTopics'
 
@@ -28,17 +26,12 @@ export function OleMainTopics({ topics }: { topics?: OleTopic[] }) {
 }
 
 /**
- * What the call's side panel shows above Ask (#184), for this note's call only: Right now, Main topics, open
- * questions. compact (the bottom dock of a narrow note): Right now and Main topics only.
- * 📝 on a Right now card focuses the chat about that bullet (#185), exactly as on the Live tab.
+ * What the call's side panel shows above the chat (#184), for this note's call only: the Right now cards (#198).
+ * compact: the bottom dock of a narrow note, which shows the same cards.
  */
 export function OleCallInsights({ state, meetingId, compact = false }: { state: OleLiveState; meetingId: string; compact?: boolean }) {
   if (state.meetingId !== meetingId) return null
   return <div data-testid={compact ? 'ole-dock-insights' : 'ole-call-insights'} className="flex flex-col gap-3">
-    <OleBullets bullets={state.bullets} prepared={state.prepared} maxHeight="none" header={false} spotlight earlier={false}
-      onPin={(id, on) => void window.yogurt.ole.pinBullet(id, on)} onRate={(id, r) => void window.yogurt.ole.rateBullet(id, r)}
-      onNote={b => { oleChatAbout(meetingId, { id: b.id, text: b.text }) }} />
-    <OleMainTopics topics={state.topics} />
-    {!compact && <OleCallLists openQuestions={state.openQuestions} />}
+    <OleRightNow bullets={state.bullets} meetingId={meetingId} />
   </div>
 }

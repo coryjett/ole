@@ -1,49 +1,94 @@
+// Which bullets are loud (#172) and which become Right now cards (#198): the model's actionable flag and card type,
+// cards newest first and capped, a card that only restates the call never one.
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { BULLETS_SYSTEM, parseBulletItem } from '../../src/main/ole/core/bullets'
-import { loudBullets, NOW_MAX, spotlight } from '../../src/main/ole/core/spotlight'
-import type { OleBullet } from '../../src/main/ole/core/types'
+import { BULLETS_SYSTEM, CARD_KINDS, parseBulletItem, parseBullets, restatesCall } from '../../src/main/ole/core/bullets'
+import { CARDS_MAX, cardKind, loudBullets, rightNow } from '../../src/main/ole/core/spotlight'
+import type { OleBullet, OleCardKind } from '../../src/main/ole/core/types'
 import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
+import { CARD_LABEL, OleRightNow } from '../../src/renderer/src/ole/OleRightNow'
 
-const b = (id: string, at: number, act = false): OleBullet => ({ id, text: `Fact ${id}`, source: 'issue #1', at, ...(act ? { act: true as const } : {}) })
+const b = (id: string, at: number, act = false, kind?: OleCardKind): OleBullet => ({ id, text: `Fact ${id}`, source: 'issue #1', at, ...(act ? { act: true as const } : {}), ...(kind ? { kind } : {}) })
+const count = (html: string, needle: string) => html.split(needle).length - 1
 
-describe('the model marks what matters (#172)', () => {
+describe('the model marks what matters (#172) and what kind of card it is (#198)', () => {
   it('asks for "act" and keeps only an exact true', () => {
     expect(BULLETS_SYSTEM).toContain('"act": true')
     expect(parseBulletItem({ text: 'Same 429s, fixed in 2.3', source: 'issue #412', act: true })).toMatchObject({ act: true })
     expect(parseBulletItem({ text: 'Same 429s, fixed in 2.3', source: 'issue #412' })).not.toHaveProperty('act')
     expect(parseBulletItem({ text: 'Same 429s, fixed in 2.3', source: 'issue #412', act: 'yes' })).not.toHaveProperty('act')
   })
+  it('asks for a "kind" with each of the four types', () => {
+    expect(BULLETS_SYSTEM).toContain('"kind"')
+    for (const k of CARD_KINDS) expect(BULLETS_SYSTEM).toContain(`"${k}"`)
+    expect(CARD_KINDS).toEqual(['asked', 'say', 'watch', 'next'])
+  })
+  it('keeps a known kind on an actionable bullet only; an unknown kind or one on background is dropped', () => {
+    for (const k of CARD_KINDS) expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, kind: k })).toMatchObject({ act: true, kind: k })
+    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, kind: ' WATCH ' })).toMatchObject({ kind: 'watch' })
+    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, kind: 'shout' })).not.toHaveProperty('kind')
+    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, kind: 3 })).not.toHaveProperty('kind')
+    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', kind: 'say' })).not.toHaveProperty('kind')
+    expect(parseBullets(JSON.stringify({ bullets: [{ text: 'Kong named: their last gap was mTLS', source: 'call notes, 24 Nov', act: true, kind: 'watch' }] }))[0]).toMatchObject({ kind: 'watch' })
+  })
 })
 
-describe('spotlight (#172)', () => {
-  it('the newest act bullets are Right now; everything else is Earlier, newest first', () => {
-    const s = spotlight([b('a', 1, true), b('bg', 2), b('c', 3, true), b('d', 4, true), b('bg2', 5)])
-    expect(NOW_MAX).toBe(2)
-    expect(s.now.map(x => x.id)).toEqual(['d', 'c'])
-    expect(s.earlier.map(x => x.id)).toEqual(['bg2', 'bg', 'a'])
+describe('a card that only restates the call (#198)', () => {
+  const spoken = 'We need Okta SSO for the pilot and they want it before March'
+  it('every word was just said: it restates', () => {
+    expect(restatesCall('They need Okta SSO for the pilot', spoken)).toBe(true)
+    expect(restatesCall('Okta SSO wanted before March', spoken)).toBe(true)
   })
-  it('no act bullets: nothing Right now', () => {
-    expect(spotlight([b('x', 1), b('y', 2)])).toEqual({ now: [], earlier: [b('y', 2), b('x', 1)] })
+  it('a number, name or fact the call did not say makes it new', () => {
+    expect(restatesCall('Okta SSO supported since 2.1', spoken)).toBe(false)
+    expect(restatesCall('Okta setup page in the docs', spoken)).toBe(false)
+    expect(restatesCall('Okta', spoken)).toBe(false)
+  })
+})
+
+describe('Right now cards (#198)', () => {
+  it('only actionable bullets, newest first, capped', () => {
+    const many = Array.from({ length: CARDS_MAX + 5 }, (_, i) => b(`a${i}`, i, true))
+    const cards = rightNow([b('bg', 100), ...many])
+    expect(cards).toHaveLength(CARDS_MAX)
+    expect(cards[0].id).toBe(`a${CARDS_MAX + 4}`)
+    expect(cards.some(c => c.id === 'bg')).toBe(false)
+  })
+  it('no actionable bullets: no cards', () => {
+    expect(rightNow([b('x', 1), b('y', 2)])).toEqual([])
+  })
+  it('a card without a type reads as worth saying', () => {
+    expect(cardKind({})).toBe('say')
+    expect(cardKind({ kind: 'watch' })).toBe('watch')
   })
   it('only act bullets are loud (the floating window and the Live badge)', () => {
     expect(loudBullets([b('a', 1, true), b('bg', 2)]).map(x => x.id)).toEqual(['a'])
   })
-})
-
-describe('the Live tab in spotlight mode (#172)', () => {
-  it('Right now cards for act bullets; the rest folded under Earlier', () => {
-    const html = renderToStaticMarkup(createElement(OleBullets, { bullets: [b('a', 1, true), b('bg', 2)], prepared: null, spotlight: true, header: false, maxHeight: 'none' }))
-    expect(html).toContain('Right now')
-    const now = html.slice(html.indexOf('data-testid="ole-now"'), html.indexOf('data-testid="ole-earlier"'))
-    expect(now).toContain('class="ole-now-card"')
-    expect(now).toContain('Fact a')
-    expect(now).not.toContain('Fact bg')
-    expect(html).toContain('Earlier (1)')
+  it('each card shows its type, its one line, its source and the four controls; background bullets never show', () => {
+    const bullets = [b('q', 4, true, 'asked'), b('s', 3, true, 'say'), b('w', 2, true, 'watch'), b('n', 1, true, 'next'), b('bg', 5)]
+    const html = renderToStaticMarkup(createElement(OleRightNow, { bullets, meetingId: 'm1' }))
+    expect(count(html, 'data-testid="ole-card"')).toBe(4)
+    for (const k of CARD_KINDS) expect(html).toContain(`data-kind="${k}"`)
+    expect(Object.values(CARD_LABEL)).toEqual(['They just asked', 'Worth saying', 'Watch', 'Ask next'])
+    for (const l of Object.values(CARD_LABEL)) expect(html).toContain(`>${l}<`)
+    expect(html.indexOf('Fact q')).toBeLessThan(html.indexOf('Fact n'))
     expect(html).not.toContain('Fact bg')
+    for (const c of ['ole-bullet-pin', 'ole-bullet-up', 'ole-bullet-down', 'ole-bullet-note', 'ole-bullet-deeper']) expect(count(html, `data-testid="${c}"`)).toBe(4)
+    expect(count(html, 'data-testid="ole-bullet-source"')).toBe(4)
+    // one line plus a source: what was heard and the source's words go in the tooltip, not on the card
+    expect(html).not.toContain('Heard:')
+    expect(html).not.toContain('Earlier')
   })
-  it('without the spotlight (a saved meeting, the widget) it is the plain list', () => {
+  it('what was heard and quoted stays traceable in the tooltip', () => {
+    const html = renderToStaticMarkup(createElement(OleRightNow, { bullets: [{ ...b('q', 1, true, 'asked'), heard: 'do you support Okta', quote: 'Okta SSO GA in 2.1' }], meetingId: 'm1' }))
+    expect(html).toContain('title="Heard: “do you support Okta”')
+    expect(html).toContain('From the source: “Okta SSO GA in 2.1”')
+  })
+  it('nothing actionable yet says so', () => {
+    expect(renderToStaticMarkup(createElement(OleRightNow, { bullets: [b('bg', 1)], meetingId: 'm1' }))).toContain('Nothing that needs you yet.')
+  })
+  it('the plain list (Home, the floating window) has no cards', () => {
     const html = renderToStaticMarkup(createElement(OleBullets, { bullets: [b('a', 1, true), b('bg', 2)], prepared: null }))
     expect(html).not.toContain('Right now')
     expect(html).toContain('Fact bg')

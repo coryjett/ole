@@ -1,23 +1,23 @@
 // Ole on the note page as tabs beside Transcript and My notes (#108). During a call: Live (the "Before you join"
-// strip, bullets with pin and rate grouped by the call's main topics, open questions, the call's answers), Briefing and
-// Commitments (#184), which a finished note keeps. Questions go to Ole's chat, the one place to type during a call
+// strip and the call in a nutshell so far, #198: topics, decisions, open questions, the commitments count, key
+// statements), Briefing and Commitments (#184), which a finished note keeps. Right now cards and the chat's answers
+// are in the chat panel. Questions go to Ole's chat, the one place to type during a call
 // (#185): a column on the right of a wide note (#148), else docked at the bottom (#122, OleAsk.tsx). A saved
 // meeting has no Ole tabs but Commitments (#170, #184); its sources sit under the Summary (OleCallSources).
 import { loudBullets } from '../../../main/ole/core/spotlight'
 import { useEffect, useRef, useState } from 'react'
-import { newAskRequestId, oleAskTakesOver, oleChatAbout } from './oleAskDock'
 import { BookOpen, ListChecks, MessageSquareText, Radio } from 'lucide-react'
 import type { OleAnswer, OleBullet, OleCallMemory } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
-import { OleAnswers } from './OleAsk'
 import { BeforeYouJoinStrip, OleBriefing } from './OleBriefing'
-import { OleBullets } from './OleBullets'
-import { OleCallLists, OleCommitmentsView, openCommitments } from './OleCallLists'
+import { OleCommitmentsView, openCommitments } from './OleCallLists'
+import { OleNutshell } from './OleNutshell'
 import { OlePanelHeader } from './OlePanel'
 import { OleMainTopics } from './OleCallPanel'
 import { OleCallSourcesView, OleExportReplay, OleSavedBulletsView } from './OleSavedBullets'
 import { OleCallTimingView } from './OleCallTiming'
-import { deeperQuestion, oleTabName, oleTabs, unseenCount, type OleTab } from './oleTabs'
+import { oleTabName, oleTabs, unseenCount, type OleTab } from './oleTabs'
+export { goDeeper } from './OleRightNow'
 
 type Saved = { meetingId: string; bullets: OleBullet[]; answers: OleAnswer[]; call: OleCallMemory | null; briefing: string }
 /** openCommitments: the open ones of this note's call, live or saved, for the Commitments tab's label (#184) */
@@ -86,32 +86,19 @@ export function OleTabLabel({ tab, unseen = 0, count }: { tab: OleTab; unseen?: 
   </>
 }
 
-/** Go deeper (#177): ask Ole for the detail behind a bullet; the answer lands in Ask, which is opened and focused */
-export function goDeeper(b: OleBullet, meetingId: string | null): void {
-  try { void window.yogurt.ole.ask(deeperQuestion(b), newAskRequestId(), meetingId ?? undefined).catch(() => {}) } catch { /* Ask shows nothing new */ }
-  if (meetingId) oleAskTakesOver(meetingId)
-}
-
 /**
- * Live: Prepare and its warnings, the strip, the bullets, the call's lists, every answer from Ask (#122); the page
- * scrolls, nothing is capped. answersInColumn: the Ask column is on screen and lists them, so they aren't twice (#148).
+ * Live (#198 part 2): Prepare and its warnings, the strip, what the person told Ole, and the call in a nutshell so far,
+ * on one screen and updated in place. No per-moment bullets and no answers: those are the chat panel's (part 3).
  */
-export function OleLiveTab({ state, answersInColumn = false }: { state: OleLiveState; answersInColumn?: boolean }) {
+export function OleLiveTab({ state }: { state: OleLiveState }) {
   const text = state.prepared?.text ?? ''
   return <div data-testid="ole-live-tab" className="flex flex-col gap-2">
     <OlePanelHeader state={state} />
     {text && <BeforeYouJoinStrip text={text} />}
-    <OleBullets bullets={state.bullets} prepared={state.prepared} maxHeight="none" header={false} spotlight topics={state.topics}
-      onPin={(id, on) => void window.yogurt.ole.pinBullet(id, on)} onRate={(id, r) => void window.yogurt.ole.rateBullet(id, r)}
-      onNote={b => { if (state.meetingId) oleChatAbout(state.meetingId, { id: b.id, text: b.text }) }}
-      onDeeper={b => goDeeper(b, state.meetingId)}
-    />
     {/* what the person told Ole this call (#176), so it's clear what Ole is following */}
     {(state.directions?.length ?? 0) > 0 && <div data-testid="ole-directions" className="text-[12px] leading-[17px]" style={{ color: 'var(--muted)' }}>
       <span className="font-semibold">You told Ole:</span> {state.directions!.join(' · ')}</div>}
-    {/* commitments have their own tab (#184) */}
-    <OleCallLists openQuestions={state.openQuestions} />
-    {!answersInColumn && <OleAnswers answers={state.answers ?? []} />}
+    <OleNutshell state={state} />
   </div>
 }
 
@@ -122,16 +109,17 @@ function BriefingTab({ text, empty }: { text: string; empty: string }) {
 
 /**
  * The tab panel for Ole's tabs. It stays mounted while another tab shows (hidden), so a half-typed question or
- * focus is kept, the way the transcript keeps its place. askColumn: the Ask column is shown beside it (#148).
+ * focus is kept, the way the transcript keeps its place. askColumn (the Ask column is shown beside it, #148) no longer
+ * changes the Live tab: answers are only in the chat (#198).
  */
-export function OleTabPanels({ tab, meetingId, recording, ole, askColumn = false }: { tab: OleTab | null; meetingId: string; recording: boolean; ole: OleNote; askColumn?: boolean }) {
+export function OleTabPanels({ tab, meetingId, recording, ole }: { tab: OleTab | null; meetingId: string; recording: boolean; ole: OleNote; askColumn?: boolean }) {
   const { state, saved } = ole
   const live = recording && !!state && state.meetingId === meetingId
   return <section data-testid="note-ole-panel" id="note-ole-panel" role="tabpanel" aria-labelledby={tab ? `note-ole-${tab}-tab` : undefined} hidden={!tab}
     className="note-content" style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}>
     <div className="note-page-width" style={{ paddingBlock: '18px 40px' }}>
       {live && <>
-        <div hidden={tab !== 'live'}><OleLiveTab state={state} answersInColumn={askColumn} /></div>
+        <div hidden={tab !== 'live'}><OleLiveTab state={state} /></div>
         <div hidden={tab !== 'briefing'}><BriefingTab text={state.prepared?.text ?? ''} empty="No briefing for this call yet. Ole picks up who it's with from the conversation; choose a name on the Live tab to prepare now." /></div>
         <div hidden={tab !== 'commitments'}><OleCommitmentsView commitments={state.commitments} /></div>
       </>}

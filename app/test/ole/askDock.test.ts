@@ -109,10 +109,9 @@ describe('the Ask panel (#122)', () => {
     expect(renderToStaticMarkup(createElement(OleAskPanel, { state: blocked }))).toMatch(/data-testid="ole-ask-input"[^>]*disabled/)
   })
 
-  it('the Live tab still lists every answer, and has no question box of its own', () => {
+  it('the Live tab leaves the answers to the chat (#198), and has no question box of its own', () => {
     const html = renderToStaticMarkup(createElement(OleLiveTab, { state: live(three) }))
-    expect(html).toContain('data-testid="ole-answers"')
-    for (const t of ['One.', 'Two.', 'Three.']) expect(html).toContain(t)
+    expect(html).not.toContain('data-testid="ole-answers"')
     expect(html).not.toContain('ole-ask-input')
   })
 })

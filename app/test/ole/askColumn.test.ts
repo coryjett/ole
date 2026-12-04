@@ -113,13 +113,10 @@ describe('the column (#148)', () => {
   })
 })
 
-describe('the Live tab beside the column (#148)', () => {
-  it('leaves its answers to the column when it is shown, and keeps them when it is not', () => {
-    const hidden = renderToStaticMarkup(createElement(OleLiveTab, { state: live({ answers: three }), answersInColumn: true }))
-    expect(hidden).not.toContain('ole-answers')
-    expect(hidden).not.toContain('Three.')
-    const kept = renderToStaticMarkup(createElement(OleLiveTab, { state: live({ answers: three }) }))
-    expect(kept).toContain('data-testid="ole-answers"')
-    for (const t of ['One.', 'Two.', 'Three.']) expect(kept).toContain(t)
+describe('the Live tab and the chat (#148, #198)', () => {
+  it('never lists the answers: they are in the chat, column or dock', () => {
+    const html = renderToStaticMarkup(createElement(OleLiveTab, { state: live({ answers: three }) }))
+    expect(html).not.toContain('ole-answers')
+    for (const t of ['One.', 'Two.', 'Three.']) expect(html).not.toContain(t)
   })
 })
