@@ -71,7 +71,33 @@ export function openDb(file: string, o: { key?: Uint8Array; readonly?: boolean; 
     if (notADatabase(e)) throw new LockedDatabaseError(o.key ? 'wrong-key' : 'needs-key')
     throw e
   }
+  cachePrepared(db)
   return db as unknown as Db
+}
+
+/** how many prepared statements a connection keeps for reuse */
+const PREPARED_MAX = 500
+
+/**
+ * Prepared statements reused by their SQL text. Yogurt prepares at the call site (db.prepare(sql).get()), as node:sqlite
+ * made cheap; this library's prepare costs about twice node:sqlite's and about 17 times a reused statement's get
+ * (measured: 2000 lookups by id, 16.5 ms against 0.9 ms). A search of a thousand meetings prepares two statements per
+ * meeting, so without this the speed test went over its 200 ms on CI's runners after #201 (the database being
+ * encrypted made no measurable difference: cache_size, mmap and cipher_memory_security changed nothing). A statement is
+ * never shared while busy: nothing iterates, and get, all and run finish before they return. SQLite re-prepares a
+ * statement whose schema changed underneath it.
+ */
+function cachePrepared(db: Database.Database) {
+  const prepare = db.prepare.bind(db)
+  const cache = new Map<string, Database.Statement>()
+  ;(db as { prepare: (sql: string) => Database.Statement }).prepare = (sql: string) => {
+    const hit = cache.get(sql)
+    if (hit) { cache.delete(sql); cache.set(sql, hit); return hit }
+    const st = prepare(sql)
+    cache.set(sql, st)
+    if (cache.size > PREPARED_MAX) cache.delete(cache.keys().next().value as string)
+    return st
+  }
 }
 
 /** whether this database was opened with a key */
