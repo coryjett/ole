@@ -9,6 +9,7 @@ import { createBulletStream } from './bulletStream'
 import { linkAndLabel, receivedUrls } from './links'
 import { anonymizeSourceLink, knownOrganisations, type AnonymityRules } from './anonymize'
 import { LOCAL_HEADING, localRecordsText } from './prefetch'
+import type { LookupKind } from './finder'
 
 export type TranscriptLine = { speaker: string; text: string; startMs: number }
 export type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } }
@@ -86,6 +87,8 @@ export const BULLETS_SYSTEM = [
   'Answer from the prepared context first. You may call the provided tools for facts the prepared context lacks, such as how a similar case went elsewhere, or a product or topic with no notes. Lookups are limited, so call a tool only for a real gap.',
   "Never put an organization's or person's name in a search of public documentation.",
   'When nothing useful applies, reply {"bullets":[]}.',
+  // the moments the string rules missed (#198 part 4): Ole looks them up itself, so no extra model call per line
+  'After "bullets" you may add "moments": at most 2 things said in the new part that Ole should look up for the user and that a plain keyword match would miss (a product or feature described in other words, a question asked without a question mark, a competitor named without "versus", a bug report): [{"kind":"product","subject":"...","heard":"..."}]. "kind" is one of product, competitor, question, ticket, person. "subject": 2 to 6 words naming what to look up, never an email or web address. "heard": the words said, copied exactly (under 12 words). Leave it out when there is nothing.',
 ].join('\n')
 
 /** what a briefing says when nothing in the tools matches the call (#57, #71); prepare.ts writes these lines (older wording kept) */
@@ -311,6 +314,32 @@ export function parseBulletItem(item: unknown): ParsedBullet | null {
   return { text: short, source: readableSource(source), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(o.act === true ? { act: true as const } : {}), ...(type ? { type } : {}) }
 }
 
+/** a lookup moment the bullets reply named (#198 part 4): kind, the words to look up, and the words said */
+export type ParsedMoment = { kind: LookupKind; subject: string; heard?: string }
+const MOMENT_KINDS: readonly LookupKind[] = ['product', 'competitor', 'ticket', 'person', 'question']
+/** moments read from one reply at most */
+export const MOMENTS_PER_REPLY = 2
+
+/** the reply's "moments", at most MOMENTS_PER_REPLY; anything malformed is dropped, never thrown */
+export function parseMoments(content: string | null): ParsedMoment[] {
+  if (!content) return []
+  let parsed: unknown
+  try { parsed = JSON.parse(content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) } catch { return [] }
+  const list = (parsed as { moments?: unknown })?.moments
+  if (!Array.isArray(list)) return []
+  const out: ParsedMoment[] = []
+  for (const item of list) {
+    const o = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
+    const kind = MOMENT_KINDS.find(k => k === (typeof o.kind === 'string' ? o.kind.trim().toLowerCase() : ''))
+    const subject = typeof o.subject === 'string' ? o.subject.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+    if (!kind || !subject) continue
+    const heard = typeof o.heard === 'string' ? clip(o.heard.trim().replace(/^["“]|["”]$/g, ''), 100) : ''
+    out.push({ kind, subject, ...(heard ? { heard } : {}) })
+    if (out.length === MOMENTS_PER_REPLY) break
+  }
+  return out
+}
+
 export function parseBullets(content: string | null): ParsedBullet[] {
   if (!content) return []
   const body = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
@@ -532,6 +561,11 @@ export function createBulletsEngine(opts: {
   onCard?: (b: OleBullet, about: TranscriptLine | null) => void
   /** each new part of the transcript, once, as a turn takes it (#198): other modules follow the call in increments */
   onIncrement?: (lines: TranscriptLine[]) => void
+  /**
+   * the lookup moments a turn's reply named (#198 part 4), each with the line it is about: the one its "heard" matches,
+   * else the line that brought the turn forward, else the newest line the turn took. Never one about the user's own line
+   */
+  onMoments?: (moments: Array<{ kind: LookupKind; subject: string; line: TranscriptLine }>) => void
 }): BulletsEngine {
   const now = opts.now ?? Date.now
   const timers = opts.timers ?? { set: (fn: () => void, ms: number): unknown => setTimeout(fn, ms), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) }
@@ -761,6 +795,15 @@ export function createBulletsEngine(opts: {
       log(`ole bullets: ${back.length + left.length} back, ${fresh.length} shown, ${dropped} without a source, ${repeated} repeated, ${lookupsMade} lookups${fast ? ', fast' : ''}`)
       if (fresh.length > shownCount) show()
       ok = true
+      // the moments the reply named that the string rules may have missed (#198 part 4): looked up by proactive.ts
+      if (opts.onMoments) {
+        const named = parseMoments(reply.content).flatMap(mo => {
+          const said = mo.heard ? [...earlier, ...part].reverse().find(l => overlap(mo.heard!, l.text) >= EXCERPT_MATCH) : undefined
+          const about = said ?? trigger ?? part.at(-1)
+          return about && !isOwnLine(about.speaker) ? [{ kind: mo.kind, subject: mo.subject, line: about }] : []
+        })
+        if (named.length) try { opts.onMoments(named) } catch { /* a listener never breaks a turn */ }
+      }
       if (lates.length) {
         const ids = fresh.map(b => b.id)
         void Promise.allSettled(lates).then(rs => fillLate(ids, part, rs.flatMap(r => r.status === 'fulfilled' ? [r.value] : [])))
