@@ -254,7 +254,7 @@ Replacing the client later is safe: people connected with the old one see Reconn
 - **Backups** with a passphrase keep sealed files sealed: each file's key is rewrapped from this computer's files key to a key made for that backup (`files-key.json`, inside the sealed archive), and back to the importing computer's own (or opened plain if that run is unencrypted). An export without a passphrase carries them plain, like its database; an encrypted run seals plain files it imports. The backup format is 2, so older versions refuse these backups instead of copying in files they can't read.
 - **Test mode** (`YOGURT_FAKE`) stays plain so the end-to-end specs can read the database; it still refuses an encrypted one.
 
-## The menu bar schedule
+## The menu bar schedule (#222)
 
 The menu bar shows the meeting on now or the next one, the way Granola does (`app/src/main/ole/yogurt/traySchedule.ts`, called by `main/tray.ts` and `main/trayMenu.ts`).
 
