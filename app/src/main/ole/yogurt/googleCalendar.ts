@@ -1,8 +1,8 @@
 // Ole on Yogurt (#200): Google Calendar as a direct calendar source. Events for the asked range come from the Google
 // Calendar API (read-only scope) for the primary calendar and any others named in Settings, mapped to Yogurt's
 // CalEvent so the tray, the Agenda and attendee matching don't change. The order of sources: Google first, then the Mac
-// calendar and calendar links (a meeting both have becomes one entry, merged by iCalUID), and the meetings server's
-// list (serverCalendar.ts) only when neither has a calendar. The refresh token is sealed by the host (googleCalendarIpc.ts);
+// calendar and calendar links (a meeting both have becomes one entry, merged by iCalUID). No MCP server is ever a
+// calendar source. The refresh token is sealed by the host (googleCalendarIpc.ts);
 // this module never logs it, never puts it in a status, and keeps the access token in memory only.
 import { createHash } from 'node:crypto'
 import type { CalEvent, CalendarSource } from '../../calendar'

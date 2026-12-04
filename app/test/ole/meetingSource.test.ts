@@ -1,6 +1,6 @@
-// Where meetings come from (#98): server order is the priority, the host calendar is the fallback.
+// Where meetings come from (#98): the person's calendars only; MCP servers answer "what is this meeting" for context.
 import { describe, expect, it, vi } from 'vitest'
-import { cleanNote, createMeetingSource, MEETING_CONTEXT_TIMEOUT_MS, noteLine, parseMeetings, toMeeting, UPCOMING_CACHE_MS, upcomingArgs } from '../../src/main/ole/core/meetingSource'
+import { attendeeDomains, cleanNote, createMeetingSource, DOMAINS_MAX, MEETING_CONTEXT_TIMEOUT_MS, meetingContextArgs, noteLine } from '../../src/main/ole/core/meetingSource'
 import type { OleTool } from '../../src/main/ole/core/types'
 
 const tool = (serverId: string, name: string, properties: Record<string, unknown> = {}): OleTool =>
@@ -49,108 +49,87 @@ describe('meetingContext: servers in order, the first match wins', () => {
   })
 })
 
-describe('upcomingMeetings: the first server that succeeds, else the host calendar', () => {
-  const list = (title: string) => JSON.stringify({ meetings: [{ title, startTime: '2026-11-20T15:30:00Z', endTime: '2026-11-20T16:00:00Z' }] })
+describe('meetings come only from the calendar: no server is ever asked for them', () => {
+  const host = [
+    { id: 'h1', title: 'In progress', start: T0 - 10 * 60_000, end: T0 + 20 * 60_000, domains: ['example.com'] },
+    { id: 'h2', title: 'Later', start: T0 + 3 * 3600_000, end: T0 + 4 * 3600_000 },
+  ]
+  // a server offering a meetings list is ignored: Ole is source-neutral
+  const tools = [tool('a', 'get_upcoming_meetings'), tool('a', 'get_meeting_context'), tool('b', 'list_meetings')]
 
-  it('takes the list from the first server in order whose call succeeds', async () => {
-    const tools = [tool('a', 'get_upcoming_meetings'), tool('b', 'get_upcoming_meetings'), tool('c', 'get_upcoming_meetings')]
-    const call = vi.fn(async (name: string) => name.startsWith('a') ? 'error: down' : name.startsWith('b') ? list('From B') : list('From C'))
-    const calendar = { upcoming: vi.fn(async () => []) }
-    const got = await createMeetingSource({ tools: () => tools, call, calendar, now: () => T0 }).upcomingMeetings(T0, T0 + 3600_000)
-    expect(got.map(m => [m.title, m.source])).toEqual([['From B', 'B']])
-    expect(call.mock.calls.map(c => c[0])).toEqual(['a__get_upcoming_meetings', 'b__get_upcoming_meetings'])
-    expect(calendar.upcoming).not.toHaveBeenCalled()
-  })
-
-  it('a server that succeeds with no meetings is still the source', async () => {
-    const calendar = { upcoming: vi.fn(async () => [{ id: 'h', title: 'Host', start: T0, end: T0 + 1 }]) }
-    const got = await createMeetingSource({ tools: () => [tool('a', 'get_upcoming_meetings')], call: async () => '[]', calendar, now: () => T0 }).upcomingMeetings(T0, T0 + 3600_000)
-    expect(got).toEqual([])
-    expect(calendar.upcoming).not.toHaveBeenCalled()
-  })
-
-  it('falls back to the host calendar when every server fails, unparseable included, or none offers a list', async () => {
-    const host = [{ id: 'h', title: 'Host meeting', start: T0, end: T0 + 1800_000 }]
+  it('upcomingMeetings is the host calendar\'s list, as it gives it', async () => {
+    const call = vi.fn(async () => JSON.stringify([{ title: 'From server', start: '2026-11-20T15:10:00Z' }]))
     const calendar = { upcoming: vi.fn(async () => host) }
-    const failing = createMeetingSource({ tools: () => [tool('a', 'get_upcoming_meetings'), tool('b', 'get_upcoming_meetings')], call: async (n) => n.startsWith('a') ? 'not json' : 'error: x', calendar, now: () => T0 })
-    expect(await failing.upcomingMeetings(T0, T0 + 1)).toEqual(host)
-    const none = createMeetingSource({ tools: () => [tool('a', 'search_accounts')], call: vi.fn(), calendar, now: () => T0 })
-    expect(await none.upcomingMeetings(T0, T0 + 1)).toEqual(host)
-    expect(await createMeetingSource({ tools: () => [], call: vi.fn() }).upcomingMeetings(T0, T0 + 1)).toEqual([])
+    const src = createMeetingSource({ tools: () => tools, call, calendar })
+    expect(await src.upcomingMeetings(T0, T0 + 6 * 3600_000)).toEqual(host)
+    expect(calendar.upcoming).toHaveBeenCalledWith(T0, T0 + 6 * 3600_000)
+    expect(call).not.toHaveBeenCalled()
   })
 
-  it('caches a server list for a few minutes and filters it to the window asked', async () => {
-    let t = T0
-    const call = vi.fn(async () => JSON.stringify([
-      { id: '1', title: 'Soon', start: '2026-11-20T15:10:00Z', end: '2026-11-20T15:40:00Z' },
-      { id: '2', title: 'Later', start: '2026-11-20T20:00:00Z', end: '2026-11-20T21:00:00Z' },
-    ]))
-    const src = createMeetingSource({ tools: () => [tool('a', 'get_upcoming_meetings')], call, now: () => t })
-    expect((await src.upcomingMeetings(T0, T0 + 15 * 60_000)).map(m => m.title)).toEqual(['Soon'])
-    expect((await src.upcomingMeetings(T0, T0 + 6 * 3600_000)).map(m => m.title)).toEqual(['Soon', 'Later'])
-    expect(call).toHaveBeenCalledTimes(1)
-    t += UPCOMING_CACHE_MS + 1
-    await src.upcomingMeetings(t, t + 60_000)
-    expect(call).toHaveBeenCalledTimes(2)
+  it('meetingNow is the host calendar\'s meeting on now, with its domains', async () => {
+    const call = vi.fn(async () => '[]')
+    const calendar = { upcoming: vi.fn(async () => host) }
+    expect(await createMeetingSource({ tools: () => tools, call, calendar }).meetingNow(T0)).toEqual(host[0])
+    expect(call).not.toHaveBeenCalled()
   })
 
-  it('sends the window only in argument names the schema declares', () => {
-    expect(upcomingArgs(tool('a', 'get_upcoming_meetings'), T0, T0 + 86_400_000)).toEqual({})
-    expect(upcomingArgs(tool('a', 'get_upcoming_meetings', { days: {} }), T0, T0 + 1.5 * 86_400_000)).toEqual({ days: 2 })
-    expect(upcomingArgs(tool('a', 'get_upcoming_meetings', { from: {}, to: {} }), T0, T0 + 1000)).toEqual({ from: '2026-11-20T15:00:00.000Z', to: '2026-11-20T15:00:01.000Z' })
-  })
-})
-
-describe('tolerant mapping of a server meeting', () => {
-  it('reads the common field names', () => {
-    const m = toMeeting({ id: 'm1', summary: 'Example Co sync', start: { dateTime: '2026-11-20T15:30:00Z' }, end: '2026-11-20T16:00:00Z', attendees: [{}, {}, {}], hangoutLink: 'https://meet.example.com/x', accountId: 'acc-1', aiSummary: 'Renewal\n is  due' }, 'a', 'A')!
-    expect(m).toEqual({ id: 'a:m1', title: 'Example Co sync', start: Date.parse('2026-11-20T15:30:00Z'), end: Date.parse('2026-11-20T16:00:00Z'), source: 'A', attendees: 3, link: 'https://meet.example.com/x', recordId: 'acc-1', note: 'Renewal is due' })
+  it('no calendar: no meetings and nothing on now, even with a server that offers a list', async () => {
+    const call = vi.fn(async () => JSON.stringify([{ title: 'Now', start: '2026-11-20T14:58:00Z' }]))
+    const src = createMeetingSource({ tools: () => tools, call })
+    expect(await src.upcomingMeetings(T0, T0 + 3600_000)).toEqual([])
+    expect(await src.meetingNow(T0)).toBeNull()
+    expect(call).not.toHaveBeenCalled()
   })
 
-  it('summary is the note when a title is given; a missing end lasts 30 minutes; a bad link is dropped', () => {
-    const m = toMeeting({ title: 'Sync', startTime: '2026-11-20T15:30:00Z', summary: 'x'.repeat(500), attendeeCount: 4, meetingLink: 'javascript:alert(1)', account: { id: 'r9' } }, 'a', 'A')!
-    expect(m.title).toBe('Sync')
-    expect(m.end - m.start).toBe(30 * 60_000)
-    expect(m.note!.length).toBe(200)
-    expect(m.attendees).toBe(4)
-    expect(m.link).toBeUndefined()
-    expect(m.recordId).toBe('r9')
-    expect(m.id).toBe(`a:Sync@${m.start}`)
-  })
-
-  it('drops entries without a title or start, and refuses a result that is not a list', () => {
-    expect(parseMeetings(JSON.stringify({ events: [{ title: 'ok', start: '2026-11-20T15:30:00Z' }, { title: 'no start' }, { start: '2026-11-20T15:30:00Z' }, 'x'] }), 'a', 'A')!.map(m => m.title)).toEqual(['ok'])
-    expect(parseMeetings('{"error":"nope"}', 'a', 'A')).toBeNull()
-    expect(parseMeetings('error: down', 'a', 'A')).toBeNull()
-  })
-
-  it('a note becomes one line naming its server', () => {
-    expect(noteLine({ text: 'Renewal is due', source: 'CRM' })).toBe('Note about this meeting from CRM: Renewal is due')
+  it('context lookups still reach the servers', async () => {
+    const call = vi.fn(async (_name: string, _args?: string) => MATCHED('a'))
+    const calendar = { upcoming: vi.fn(async () => host) }
+    const got = await createMeetingSource({ tools: () => tools, call, calendar, log: () => {} }).meetingContext(q)
+    expect(got?.serverName).toBe('A')
+    expect(call.mock.calls.map(c => c[0])).toEqual(['a__get_meeting_context'])
   })
 })
 
-describe('the meeting on now (#56, #98)', () => {
-  it('a server list with only future meetings: the host calendar\'s meeting in progress is used', async () => {
-    const call = vi.fn(async () => JSON.stringify([{ title: 'Later', start: '2026-11-20T18:00:00Z', end: '2026-11-20T18:30:00Z' }]))
-    const host = { id: 'h1', title: 'Host in progress', start: T0 - 10 * 60_000, end: T0 + 20 * 60_000 }
-    const calendar = { upcoming: vi.fn(async () => [host]) }
-    const src = createMeetingSource({ tools: () => [tool('a', 'get_upcoming_meetings')], call, calendar, now: () => T0 })
-    expect(await src.meetingNow(T0)).toEqual(host)
-    // auto-prepare keeps to the server list
-    expect((await src.upcomingMeetings(T0, T0 + 15 * 60_000))).toEqual([])
-    expect(calendar.upcoming).toHaveBeenCalledTimes(1)
+describe('the attendees\' domains: what a calendar event gives for matching it to a record', () => {
+  it('other attendees\' domains, most attendees first; own, personal mail and calendar resources left out', () => {
+    const attendees = [
+      { email: 'ana@Example.com' }, { email: 'bo@example.com' }, { email: 'cy@partner.io' },
+      { email: 'me@mycorp.com' }, { email: 'colleague@mycorp.com' }, { email: 'someone@gmail.com' },
+      { email: 'room-1@resource.calendar.google.com' }, { email: null }, { email: 'not an address' },
+    ]
+    expect(attendeeDomains(attendees, ['me@mycorp.com'])).toEqual(['example.com', 'partner.io'])
+    expect(attendeeDomains(attendees)).toEqual(['example.com', 'mycorp.com', 'partner.io'])
+    expect(attendeeDomains([])).toEqual([])
   })
 
-  it('the server meeting on now wins, and the host calendar is not read', async () => {
-    const call = vi.fn(async () => JSON.stringify([{ title: 'Now', start: '2026-11-20T14:58:00Z', end: '2026-11-20T15:30:00Z', note: 'n' }]))
-    const calendar = { upcoming: vi.fn(async () => []) }
-    const got = await createMeetingSource({ tools: () => [tool('a', 'get_upcoming_meetings')], call, calendar, now: () => T0 }).meetingNow(T0)
-    expect(got).toMatchObject({ title: 'Now', note: 'n', source: 'A' })
-    expect(calendar.upcoming).not.toHaveBeenCalled()
+  it('at most DOMAINS_MAX', () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({ email: `x@d${i}.com` }))
+    expect(attendeeDomains(many)).toHaveLength(DOMAINS_MAX)
   })
 
-  it('null with nothing on now and no host calendar', async () => {
-    expect(await createMeetingSource({ tools: () => [tool('a', 'get_upcoming_meetings')], call: async () => '[]', now: () => T0 }).meetingNow(T0)).toBeNull()
+  it('go to a meeting-context tool only when it declares a domains argument, in the type it declares', () => {
+    const query = { ...q, domains: ['example.com', 'partner.io'] }
+    expect(meetingContextArgs(tool('a', 'get_meeting_context'), query)).toEqual({ meeting_title: 'Example Co sync' })
+    expect(meetingContextArgs(tool('a', 'get_meeting_context', { meeting_title: {} }), query)).toEqual({ meeting_title: 'Example Co sync' })
+    expect(meetingContextArgs(tool('a', 'get_meeting_context', { meeting_title: {}, attendee_domains: { type: 'array' } }), query))
+      .toEqual({ meeting_title: 'Example Co sync', attendee_domains: ['example.com', 'partner.io'] })
+    expect(meetingContextArgs(tool('a', 'get_meeting_context', { domains: { type: 'string' } }), query)).toEqual({ domains: 'example.com, partner.io' })
+  })
+
+  it('the meeting source sends them only to tools allowed to receive names (#91)', async () => {
+    const declares = { meeting_title: {}, attendee_domains: { type: 'array' } }
+    const tools = [tool('open', 'get_meeting_context', declares), tool('crm', 'get_meeting_context', declares)]
+    const call = vi.fn(async (name: string, _args?: string) => name.startsWith('crm') ? MATCHED('crm') : '{"matchedBy":null}')
+    const src = createMeetingSource({ tools: () => tools, call, log: () => {}, mayGetDomains: t => t.serverId === 'crm' })
+    await src.meetingContext({ ...q, domains: ['example.com'] })
+    expect(call.mock.calls.map(c => [c[0], c[1]])).toEqual([
+      ['open__get_meeting_context', '{"meeting_title":"Example Co sync"}'],
+      ['crm__get_meeting_context', '{"meeting_title":"Example Co sync","attendee_domains":["example.com"]}'],
+    ])
+    // without mayGetDomains, never
+    const none = vi.fn(async (_name: string, _args?: string) => MATCHED('x'))
+    await createMeetingSource({ tools: () => [tools[1]], call: none, log: () => {} }).meetingContext({ ...q, domains: ['example.com'] })
+    expect(none.mock.calls[0][1]).toBe('{"meeting_title":"Example Co sync"}')
   })
 })
 
@@ -164,39 +143,10 @@ describe('note hygiene before any prompt (#98)', () => {
     expect(cleanNote('y'.repeat(500))).toHaveLength(200)
   })
 
-  it('the mapped note and the prompt line are both cleaned', () => {
-    const m = toMeeting({ title: 'Sync', start: '2026-11-20T15:30:00Z', aiSummary: raw }, 'a', 'A')!
-    expect(m.note).toBe(cleanNote(raw))
+  it('the prompt line is cleaned and names where the note came from', () => {
     const line = noteLine({ text: raw, source: 'CRM' })
     expect(line).toBe(`Note about this meeting from CRM: ${cleanNote(raw)}`)
     expect(line).not.toContain('\n')
-  })
-})
-
-describe('serverMeetings: the server-only read the host calendar falls back to (#149)', () => {
-  const list = (title: string) => JSON.stringify({ meetings: [{ title, startTime: '2026-11-20T15:30:00Z', endTime: '2026-11-20T16:00:00Z' }] })
-
-  it('gives the first succeeding server\'s list with its name, filtered to the window', async () => {
-    const tools = [tool('a', 'get_upcoming_meetings'), tool('b', 'get_upcoming_meetings')]
-    const call = vi.fn(async (name: string) => name.startsWith('a') ? 'error: down' : list('Weekly sync'))
-    const calendar = { upcoming: vi.fn(async () => []) }
-    const src = createMeetingSource({ tools: () => tools, call, calendar, now: () => T0, warn: () => {} })
-    expect(await src.serverMeetings(T0, T0 + 3600_000)).toMatchObject({ serverName: 'B', meetings: [{ title: 'Weekly sync', source: 'B' }] })
-    expect(await src.serverMeetings(T0 + 7200_000, T0 + 9000_000)).toEqual({ serverName: 'B', meetings: [] })
-    // one list call shared with upcomingMeetings through the cache
-    await src.upcomingMeetings(T0, T0 + 3600_000)
-    expect(call).toHaveBeenCalledTimes(2)
-    expect(calendar.upcoming).not.toHaveBeenCalled()
-  })
-
-  it('null, and the host calendar never read, when no server offers a list or every server fails', async () => {
-    const calendar = { upcoming: vi.fn(async () => [{ id: 'mac', title: 'Mac', start: T0, end: T0 + 1 }]) }
-    const none = createMeetingSource({ tools: () => [tool('a', 'get_meeting_context')], call: vi.fn(), calendar, now: () => T0 })
-    expect(await none.serverMeetings(T0, T0 + 3600_000)).toBeNull()
-    const failing = createMeetingSource({ tools: () => [tool('a', 'get_upcoming_meetings')], call: vi.fn(async () => 'error: 500'), calendar, now: () => T0, warn: () => {} })
-    expect(await failing.serverMeetings(T0, T0 + 3600_000)).toBeNull()
-    const blocked = createMeetingSource({ tools: () => [], call: vi.fn(), calendar, now: () => T0 })
-    expect(await blocked.serverMeetings(T0, T0 + 3600_000)).toBeNull()
-    expect(calendar.upcoming).not.toHaveBeenCalled()
+    expect(noteLine({ text: 'Renewal is due' })).toBe('Note about this meeting from the calendar: Renewal is due')
   })
 })

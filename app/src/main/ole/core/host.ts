@@ -3,7 +3,7 @@
 // imports the host; everything it needs comes through here. See OLE.md "Layout and porting".
 import type { OleAnswer, OleBullet, OleCallMemory, OleLiveState, SecretName, McpServerConfig, TranscribeModelSwitch } from './types'
 import type { LocalRun } from './localChat'
-import type { Upcoming } from './calendarMatch'
+import type { Meeting } from './meetingSource'
 import type { RecordedCall } from './turnRecorder'
 import type { ExportSegment } from './replayExport'
 import type { GenericTitle } from './titles'
@@ -91,8 +91,12 @@ export type OleHost = {
   notify?(title: string, body: string): void
   /** the meeting's own notes: read at each bullets turn and Ask (#77); appended to when the call ends (#54, #83) */
   notes?: { read?(meetingId: string): string; append?(meetingId: string, md: string): void }
-  /** calendar events between two times (#52, #56); without it Ole never reads the calendar */
-  calendar?: { upcoming(fromMs: number, toMs: number): Promise<Upcoming[]> }
+  /**
+   * the person's calendar events between two times (#52, #56): the only source of meetings (Ole never asks an MCP
+   * server for them); domains are the other attendees' email domains (meetingSource attendeeDomains). Without it Ole
+   * never reads the calendar
+   */
+  calendar?: { upcoming(fromMs: number, toMs: number): Promise<Meeting[]> }
   files: MeetingFiles
   /** a saved meeting's title, start, attendees and transcript; null when it is gone (#70) */
   meetingForExport?(meetingId: string): ExportMeeting | null

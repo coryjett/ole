@@ -3,7 +3,7 @@
 import { ipcMain } from 'electron'
 import type { OleAnswer, OleBullet, OleCallMemory, OleLiveState } from '../core/types'
 import type { OleHost } from '../core/host'
-import type { Upcoming } from '../core/calendarMatch'
+import type { Meeting } from '../core/meetingSource'
 import type { RecordedCall } from '../core/turnRecorder'
 import type { ExportSegment } from '../core/replayExport'
 import { createOleSession, type OleSession } from '../core/session'
@@ -39,7 +39,7 @@ type Deps = {
   saveAnswers?: (meetingId: string, answers: OleAnswer[]) => void
   loadAnswers?: (meetingId: string) => OleAnswer[]
   /** calendar events between two times (#52, #56); without it Ole never reads the calendar */
-  upcoming?: (fromMs: number, toMs: number) => Promise<Upcoming[]>
+  upcoming?: (fromMs: number, toMs: number) => Promise<Meeting[]>
   /** the user's own notes for a meeting, read at each bullets turn and Ask (#77) */
   notes?: (meetingId: string) => string
   /** how much new conversation updates the running summary; default 3 minutes, 0 updates on every line (tests) */
