@@ -51,7 +51,18 @@ export type OleBullet = { id: string; text: string; source: string; at: number; 
   /** a lookup it waited on timed out (#198): shown with "source was slow" until the detail below arrives */
   slow?: true
   /** one line of detail from that slow lookup, filled in when it answered (#198) */
-  detail?: string };
+  detail?: string
+  /**
+   * what kind of Right now card it is (#198 parts 3 and 4): 'asked' They just asked, 'say' Worth saying, 'watch'
+   * Watch, 'next' Ask next. Absent on bullets from before it, and on model bullets the panel shows as before
+   */
+  type?: OleCardType
+  /** Ole looked this up by itself during the call (#198 part 4): a proactive lookup, not a bullets turn */
+  proactive?: true };
+
+/** a Right now card's kind (#198): They just asked, Worth saying, Watch, Ask next */
+export type OleCardType = 'asked' | 'say' | 'watch' | 'next';
+
 
 /** a question asked during the call and Ole's answer (#53); pending while it is being answered */
 /** ok: true only for a real answer, false for "couldn't find it" or a failure; absent on answers saved before it existed */
@@ -119,6 +130,13 @@ export type OleCallTiming = {
    * found), dropped (refused by the per-minute cap)
    */
   lookups?: { made: number; cacheHits: number; empty: number; dropped: number }
+  /**
+   * proactive lookups (#198 part 4): moments detected in the transcript, lookups started, answers reused from earlier
+   * in the call (no lookup), cards shown, lookups that found nothing useful now (quiet, no card), moments dropped by
+   * the per-minute cap, lookups made ahead for a trending topic, and the time from the moment (the line it is about)
+   * to its card
+   */
+  proactive?: { moments: number; lookups: number; cacheHits: number; shown: number; quiet: number; capped: number; prefetched: number; toCard?: OleLatencyStat }
 };
 
 /** a tool offered to the model: name is the OpenAI function name (`<serverId>__<tool>`, [A-Za-z0-9_-], max 64) */

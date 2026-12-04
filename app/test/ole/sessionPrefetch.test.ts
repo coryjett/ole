@@ -100,7 +100,9 @@ describe('the call\'s local store in the session (#198)', () => {
     const timing = f.calls.get(ID)?.timing
     expect(timing?.prefetch).toMatchObject({ calls: 1, kept: 1 })
     expect(timing?.mcp).toEqual(expect.arrayContaining([expect.objectContaining({ tool: 'list_people', storeHits: 1, calls: 0 })]))
-    expect(timing?.lookups).toMatchObject({ made: 1 })
+    // Go deeper's lookup and the proactive one for the question heard (#198 part 4), both answered with no server request
+    expect(timing?.lookups).toMatchObject({ made: 2 })
+    expect(timing?.proactive).toMatchObject({ moments: 1, lookups: 1 })
   })
 
   it('the next briefing for the same account reuses its fresh records instead of fetching them again', async () => {

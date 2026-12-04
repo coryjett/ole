@@ -2,7 +2,7 @@
 // question) goes to the call's local store first, then docs and product notes, then the MCP servers' searches, and
 // stops at the first tier that answers. Every server request goes through the live lookup (liveLookup.ts: caches,
 // the short timeout, measured), results are kept for the rest of the call, and a per-minute cap guards the servers.
-// Go deeper uses it today; proactive lookups (part 4 of #198) will call the same function.
+// Go deeper and the proactive lookups (proactive.ts, part 4 of #198) use it.
 import type { LocalStore, OleTool } from './types'
 import type { LiveLookup } from './liveLookup'
 import type { LatencyRecorder } from './latency'
@@ -20,7 +20,8 @@ export const LOOKUP_KINDS: readonly LookupKind[] = ['product', 'competitor', 'ti
 
 /** where a hit came from; slow: the server timed out, `result` is empty and live.late(name, argsJson) brings it */
 export type FoundHit = { from: 'local' | 'index' | 'docs' | 'server'; name: string; argsJson: string; server: string; tool: string; result: string; slow?: true }
-export type Found = { kind: LookupKind; query: string; hits: FoundHit[]; cached?: true }
+/** dropped: the per-minute cap refused it, so nothing was asked */
+export type Found = { kind: LookupKind; query: string; hits: FoundHit[]; cached?: true; dropped?: true }
 
 /** lookups through the entry point per minute of the call; past it a lookup is dropped (counted) */
 export const LOOKUPS_PER_MINUTE = 6
@@ -129,7 +130,7 @@ export function createFinder(o: {
       if (kept) { count('cached'); return { ...kept, cached: true } }
       const at = now()
       recent = recent.filter(t => at - t < 60_000)
-      if (recent.length >= max) { count('dropped'); return { kind, query: q, hits: [] } }
+      if (recent.length >= max) { count('dropped'); return { kind, query: q, hits: [], dropped: true } }
       recent.push(at)
       count('made')
       let hits: FoundHit[] = []

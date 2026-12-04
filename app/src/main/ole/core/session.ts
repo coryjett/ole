@@ -34,6 +34,7 @@ import { createAccountStore, freshMsOf, retentionDaysOf, type StoredEntry } from
 import { createDocsIndex, indexRequests, INDEX_DOCS_MAX, type IndexDoc } from './docsIndex'
 import { createFinder, deeperSubject, docsQuery, foundText, lookupKindOf, productTermsOf } from './finder'
 import { createIncrementFeed, type IncrementListener } from './increments'
+import { competitorTermsOf, createProactive, type Proactive } from './proactive'
 import { narrowForPrepare, type WarmupPrompt } from './tools'
 import type { CallToolFn, TranscriptLine } from './bullets'
 import type { LocalEntry } from './types'
@@ -190,6 +191,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   let topics: TopicTracker | null = null
   /** names said during the call, looked up in the background (#86), and the sections they added to the briefing */
   let enricher: Enricher | null = null
+  /** proactive lookups during the call (#198 part 4, proactive.ts) */
+  let proactive: Proactive | null = null
   let sections: string[] = []
   /** a briefing with this call's sections after it: a briefing prepared again mid-call keeps them (#86) */
   const withSections = (text: string) => sections.length ? [text.trim(), ...sections].filter(Boolean).join('\n\n') : text
@@ -371,9 +374,11 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     recorder: () => latency,
   })
   /** the one lookup entry point by kind (#198, finder.ts): Go deeper today, proactive lookups later */
+  /** names Ole knows for this call: never in a docs search, never looked up as someone new */
+  const callNames = () => [...(prepared?.records ?? []), ...speakers, ...(prepared?.focus ? [prepared.focus] : []), ...(prepared?.meetingTitle ? [prepared.meetingTitle] : [])]
   const finder = createFinder({
     live, tools: () => liveTools(), store: () => hasMatchedRecord(prepared) ? prepared?.local : null,
-    names: () => [...(prepared?.records ?? []), ...speakers, ...(prepared?.focus ? [prepared.focus] : []), ...(prepared?.meetingTitle ? [prepared.meetingTitle] : [])],
+    names: callNames,
     productTerms: () => productTermsOf(host.settings.get()),
     now: () => host.clock.now(), recorder: () => latency, index: () => docsIndex,
   })
@@ -1101,6 +1106,29 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
           send()
         },
       }) : null
+      // Ole looks up what the SE is about to need (#198 part 4): moments in each line, the finder in the background,
+      // a Right now card only when the result is useful now. Cards join the engine's list, so pin, rate, notes,
+      // corrections, topics and saving treat them as any bullet, and the next bullets turn does not repeat them
+      proactive?.stop()
+      proactive = engine ? createProactive({
+        find: q => finder.find(q),
+        late: (name, argsJson) => live.late(name, argsJson),
+        context: () => prepared,
+        shown: () => engine?.bullets() ?? [],
+        onCard: (card, about) => {
+          if (meetingId !== m.id || !engine?.add(card)) return false
+          const shown = host.clock.now(), came = arrivals.get(about)
+          latency?.card(shown - saidAt(about), came === undefined ? null : shown - came, true)
+          return true
+        },
+        productTerms: () => productTermsOf(host.settings.get()),
+        competitorTerms: () => competitorTermsOf(host.settings.get()),
+        names: callNames,
+        material: () => engine?.lookedUp() ?? '',
+        saidAt,
+        recorder: () => latency,
+        now: () => host.clock.now(),
+      }) : null
       // while the briefing has no matched record, names the other side says are checked against the user's records
       // and offered as choices; a minute after the first one resolves, Ole prepares for it itself (#126)
       const token = pickToken
@@ -1136,6 +1164,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       summarizer?.push(line)
       topics?.push(line)
       enricher?.push(line, seg.track === 'me')
+      proactive?.push(line, seg.track === 'me')
       resolver?.push(line, seg.track === 'me')
     },
     meetingStopped(id) {
@@ -1144,6 +1173,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       summarizer?.stop()
       topics?.stop()
       enricher?.stop()
+      proactive?.stop()
+      proactive = null
       enricher = null
       resolver?.stop()
       resolver = null
