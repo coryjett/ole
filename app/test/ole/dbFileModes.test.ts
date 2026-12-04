@@ -1,12 +1,13 @@
 // Ole's database files are the person's only (0600) on macOS and Linux: yogurt.db, ole-context.db and their -wal and
-// -shm, new or left at 0644 by an earlier version (sqlite.ts, ownerOnly). Windows keeps the profile's own permissions.
+// -shm, new or left at 0644 by an earlier version (sqlite.ts, ownerOnly), made in a folder only the person can reach
+// (privateFolder), never through a symlink. Windows keeps the profile's own permissions.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openStore, type Store } from '../../src/main/store'
-import { encryptedCopy, openDb, plainSnapshot } from '../../src/main/sqlite'
+import { encryptedCopy, openDb, ownerOnly, plainSnapshot } from '../../src/main/sqlite'
 
 const modeOf = (f: string) => statSync(f).mode & 0o777
 const withSidecars = (f: string) => [f, `${f}-wal`, `${f}-shm`].filter(existsSync)
@@ -56,6 +57,27 @@ describe.skipIf(process.platform === 'win32')('database files are owner-only', (
     const enc = join(dir, 'encrypted.db')
     encryptedCopy(snap, enc, new Uint8Array(randomBytes(32)))
     expect(modeOf(enc)).toBe(0o600)
+  })
+  it('never follows a symlink in a WAL file\'s place', () => {
+    const file = join(dir, 'yogurt.db'), target = join(dir, 'elsewhere.txt')
+    writeFileSync(file, ''); chmodSync(file, 0o644)
+    writeFileSync(target, 'not a database'); chmodSync(target, 0o644)
+    symlinkSync(target, `${file}-wal`)
+    ownerOnly(file)
+    expect(modeOf(file)).toBe(0o600)
+    expect(modeOf(target)).toBe(0o644)
+    expect(lstatSync(`${file}-wal`).isSymbolicLink()).toBe(true)
+  })
+  it('makes the folder a database or snapshot is made in 0700 first', () => {
+    const data = join(dir, 'data'), staging = join(dir, 'staging')
+    mkdirSync(data, { mode: 0o755 }); mkdirSync(staging, { mode: 0o755 })
+    chmodSync(data, 0o755); chmodSync(staging, 0o755)
+    const s = openStore(join(data, 'yogurt.db')); stores.push(s)
+    meeting(s)
+    expect(modeOf(data)).toBe(0o700)
+    plainSnapshot(s.db, join(staging, 'yogurt.db'))
+    expect(modeOf(staging)).toBe(0o700)
+    expect(modeOf(join(staging, 'yogurt.db'))).toBe(0o600)
   })
   it('an in-memory database is left alone', () => {
     const db = openDb(':memory:')
