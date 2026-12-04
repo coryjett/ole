@@ -2,7 +2,8 @@
 // whole database can be encrypted (SQLCipher 4 format: every page, the FTS5 indexes and the WAL). The types below are
 // node:sqlite's, so the code written against DatabaseSync reads the same; nothing else here knows about keys.
 import Database from 'better-sqlite3-multiple-ciphers'
-import { closeSync, existsSync, openSync, readSync, rmSync, statSync } from 'node:fs'
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, openSync, readSync, rmSync, statSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 
 export type SqlValue = null | number | bigint | string | Uint8Array
 export type SqlRow = Record<string, SqlValue>
@@ -41,6 +42,45 @@ export function fileKind(file: string): 'missing' | 'plain' | 'encrypted' {
   } finally { closeSync(fd) }
 }
 
+/** a path SQLite treats as a file on disk (not in memory, not a URI) */
+const onDisk = (file: string) => file !== '' && file !== ':memory:' && !file.startsWith('file:')
+
+/**
+ * Takes away every group and other permission on path (0644 becomes 0600, 0755 becomes 0700; the person's own bits
+ * stay as they are) through a descriptor opened without following a symlink (and without blocking on a FIFO), only
+ * when it is the person's own regular file (or directory, for 'dir'). Anything else, or anything that can't be
+ * opened, is left as it is.
+ */
+function tighten(path: string, kind: 'file' | 'dir') {
+  let fd: number | undefined
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | (kind === 'dir' ? constants.O_DIRECTORY : 0))
+    const st = fstatSync(fd)
+    if ((kind === 'dir' ? st.isDirectory() : st.isFile()) && st.uid === process.getuid?.() && (st.mode & 0o077) !== 0) fchmodSync(fd, st.mode & 0o700)
+  } catch { /* missing, a symlink, or not the person's to change */ } finally { if (fd !== undefined) closeSync(fd) }
+}
+
+/**
+ * Ole: a database file and its -wal, -shm and -journal are the person's only (0600) on macOS and Linux, like the key
+ * file. SQLite gives the -wal, -shm and -journal it makes the main file's mode, so once the main file is 0600 they
+ * are too; files an earlier version left at 0644 are changed when the database opens. A symlink in any of their places
+ * is never followed. Windows: nothing (the profile folder's own permissions apply).
+ */
+export function ownerOnly(file: string) {
+  if (process.platform === 'win32' || !onDisk(file)) return
+  for (const f of [file, `${file}-wal`, `${file}-shm`, `${file}-journal`]) tighten(f, 'file')
+}
+
+/**
+ * Ole: the folder a database is made in is the person's only (no group or other access, so 0755 becomes 0700) on
+ * macOS and Linux, so a new file is never reachable by anyone else in the moment before ownerOnly sets its mode (SQLite
+ * and VACUUM INTO make it with the process's umask, which is process-wide and not ours to change). Windows: nothing.
+ */
+export function privateFolder(file: string) {
+  if (process.platform === 'win32' || !onDisk(file)) return
+  tighten(dirname(resolve(file)), 'dir')
+}
+
 const hexOf = (key: Uint8Array) => {
   if (key.length !== DB_KEY_BYTES) throw new Error('A database key is 32 bytes')
   return Buffer.from(key).toString('hex')
@@ -60,12 +100,15 @@ const notADatabase = (e: unknown) => (e as { code?: string })?.code === 'SQLITE_
  * opened without one, throws LockedDatabaseError here and not on some later query.
  */
 export function openDb(file: string, o: { key?: Uint8Array; readonly?: boolean; timeout?: number } = {}): Db {
+  privateFolder(file)
+  ownerOnly(file)
   const db = new Database(file, { readonly: !!o.readonly, ...(o.timeout == null ? {} : { timeout: o.timeout }) })
   try {
     const hex = o.key ? hexOf(o.key) : undefined
     if (hex) useKey(db, hex, 'key')
     db.prepare('SELECT count(*) FROM sqlite_master').get()
     if (hex) keys.set(db as unknown as Db, hex)
+    ownerOnly(file)
   } catch (e) {
     db.close()
     if (notADatabase(e)) throw new LockedDatabaseError(o.key ? 'wrong-key' : 'needs-key')
@@ -108,7 +151,9 @@ export const isEncrypted = (db: Db): boolean => keys.has(db)
  * computer. VACUUM INTO keeps the source's encryption, so an encrypted source's copy is decrypted in place after.
  */
 export function plainSnapshot(db: Db, file: string) {
+  privateFolder(file)
   db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`)
+  ownerOnly(file)
   const hex = keys.get(db)
   if (!hex) return
   const copy = new Database(file)
@@ -125,6 +170,7 @@ export function encryptedCopy(plainFile: string, out: string, key: Uint8Array) {
   // never through whatever is at out already: the caller clears it, and VACUUM INTO refuses a file that exists
   if (existsSync(out)) throw new Error('the encrypted copy\'s path is taken')
   for (const f of [`${out}-wal`, `${out}-shm`, `${out}-journal`]) rmSync(f, { force: true })
+  privateFolder(out)
   const src = new Database(plainFile)
   try { src.exec(`VACUUM INTO '${out.replace(/'/g, "''")}'`) } finally { src.close() }
   const copy = new Database(out)
@@ -132,5 +178,5 @@ export function encryptedCopy(plainFile: string, out: string, key: Uint8Array) {
     // SQLite3 Multiple Ciphers encrypts an existing file only outside WAL mode; the store turns WAL on again
     copy.pragma('journal_mode = DELETE')
     useKey(copy, hex, 'rekey')
-  } finally { copy.close() }
+  } finally { copy.close(); ownerOnly(out) }
 }

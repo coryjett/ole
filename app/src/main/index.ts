@@ -102,6 +102,7 @@ import { clearStaging } from './backup'
 import { hookFolders } from './foldersIpc'
 import { hookMcp } from './mcp'
 import { startedHidden } from './mcp/paths'
+import type { McpDeps } from './mcp/server'
 import { deleteRecording } from './deleteRecording'
 import { AUDIO_SCHEME, audioExts, createAudioHandler, trackFile, type AudioExt } from './audio'
 import { helperDecode, wavDecode } from './asr/backfill'
@@ -1005,8 +1006,8 @@ app.whenReady().then(() => {
     enabled: () => !!loadSettings(settingsFile).aiApps, setEnabled: (on) => { updateSettings(settingsFile, { aiApps: on || undefined }) },
     audio: async (id) => {
       await rejoined; await recordingSettled(id)
-      // Ole (#204): a sealed recording has no file another app could open
-      return (['me', 'them'] as const).flatMap((track) => { const path = trackFile(meetingDir(id), track, audioKinds); return path && !isSealedFile(path) ? [{ track, path }] : [] })
+      // Ole (#204): a sealed recording has no file another app could open; it is reported as encrypted, never as a path
+      return (['me', 'them'] as const).flatMap((track): Awaited<ReturnType<McpDeps['audio']>> => { const path = trackFile(meetingDir(id), track, audioKinds); return !path ? [] : isSealedFile(path) ? [{ track, encrypted: true as const }] : [{ track, path }] })
     },
     send: (clients) => win?.webContents.send('mcp:clients', clients),
   })
