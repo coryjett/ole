@@ -16,9 +16,10 @@ export type ToolCall = { id: string; type: 'function'; function: { name: string;
 export type ChatMessage = { role: 'system' | 'user' | 'assistant' | 'tool'; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string }
 /**
  * onDelta (#84): stream the answer, each content piece as it arrives. A ChatFn may ignore it and answer whole; the
- * reply it resolves with is the whole message either way.
+ * reply it resolves with is the whole message either way. fast: a short live request that has to answer within
+ * seconds (#198); the OpenAI chat sends reasoning_effort 'none' for it, tools or not.
  */
-export type ChatFn = (req: { messages: ChatMessage[]; tools?: unknown[]; response_format?: unknown; onDelta?: (text: string) => void; signal?: AbortSignal }) => Promise<{ content: string | null; tool_calls?: ToolCall[] }>
+export type ChatFn = (req: { messages: ChatMessage[]; tools?: unknown[]; response_format?: unknown; onDelta?: (text: string) => void; signal?: AbortSignal; fast?: boolean }) => Promise<{ content: string | null; tool_calls?: ToolCall[] }>
 /** opts.signal: the caller stopped waiting (#122, Ask's Stop) */
 export type CallToolFn = (name: string, argsJson: string, opts?: { signal?: AbortSignal }) => Promise<string>
 export type BulletsEngine = {
@@ -426,8 +427,40 @@ export function restatesCall(text: string, spoken: string): boolean {
 import { callKey } from './callKey'
 export { callKey }
 
-/** the shortest gap between turns when the other side asks something or names something new (#79) */
-export const FAST_MIN_MS = 10_000
+/**
+ * the shortest gap between turns when the other side asks something or names something new (#79): 3 s since #198, so
+ * the card about it is one reply away, not up to 10 s more (the reply itself takes seconds, and a turn never starts
+ * while one runs)
+ */
+export const FAST_MIN_MS = 3_000
+/**
+ * fast turns in any minute of the call (#198): with the 3 s floor this keeps the most turns a minute where the 10 s
+ * floor had it (6); past it a trigger waits until the oldest of them is a minute old, never longer than the usual rhythm
+ */
+export const FAST_PER_MINUTE = 6
+
+/** one bullets turn's timing (#198), numbers only: never a line, a bullet or a prompt's text */
+export type TurnTiming = {
+  /** from the turn's start to its end (the reply and any lookups) */
+  ms: number
+  /** from the turn's start to its first bullet on screen; null when it showed none */
+  firstMs: number | null
+  /** how long the turn waited on lookups */
+  lookupMs: number
+  /** characters in the turn's first request (system and user messages) */
+  promptChars: number
+  /** how long the oldest new line waited for the turn to start, from reaching Ole; null for a turn re-reading a slow lookup's lines */
+  waitedMs: number | null
+  fast: boolean
+  ok: boolean
+}
+
+/** one log line for a turn's timing (#198): numbers only */
+export function turnLine(t: TurnTiming): string {
+  const s = (ms: number) => `${(ms / 1000).toFixed(1)}s`
+  return `ole turn: ${t.ok ? '' : 'failed, '}took ${s(t.ms)}, first bullet ${t.firstMs === null ? 'none' : s(t.firstMs)}, lookups ${s(t.lookupMs)}, `
+    + `prompt ${(t.promptChars / 1000).toFixed(1)}k chars${t.waitedMs === null ? '' : `, oldest line waited ${s(t.waitedMs)}`}${t.fast ? ', fast' : ''}`
+}
 
 /** a line that opens like a question: an interrogative first word, after an optional filler ("so", "and", "okay") */
 const INTERROGATIVE = /^(?:(?:so|and|but|ok|okay|um|uh|well|right|also)[,\s]+)?(?:what|how|why|when|where|who|which|can|could|does|do|is|are|will|would|should)\b/i
@@ -556,9 +589,17 @@ export function createBulletsEngine(opts: {
   detailChat?: ChatFn
   /**
    * a bullet on screen (#198), once, with the line it is about: the one its "heard" matches, else the line that
-   * brought the turn forward, else the newest line the turn took
+   * brought the turn forward, else the newest line the turn took; fast: the turn was brought forward by a trigger
    */
-  onCard?: (b: OleBullet, about: TranscriptLine | null) => void
+  onCard?: (b: OleBullet, about: TranscriptLine | null, turn: { fast: boolean }) => void
+  /** each turn's timing when it ends (#198), numbers only */
+  onTurn?: (t: TurnTiming) => void
+  /**
+   * a moment in a line of the other side that the question and new-term rules miss (#198: a ticket or bug, a
+   * competitor, a number with its unit), as a key: a key not seen before this call brings the next turn forward like a
+   * question does. null when the line has none
+   */
+  urgentKey?: (line: TranscriptLine) => string | null
   /** each new part of the transcript, once, as a turn takes it (#198): other modules follow the call in increments */
   onIncrement?: (lines: TranscriptLine[]) => void
   /**
@@ -592,6 +633,10 @@ export function createBulletsEngine(opts: {
   // a question or a new term from the other side brings the next turn forward to fastMinMs (#79), never slower
   const fastMinMs = Math.min(Math.max(0, opts.fastMinMs ?? FAST_MIN_MS), minIntervalMs)
   let urgent = false
+  /** when this call's fast turns started, the last minute's: at most FAST_PER_MINUTE of them (#198) */
+  let fastStarts: number[] = []
+  /** when each line reached the engine, for how long it waited for its turn (#198) */
+  const reached = new WeakMap<TranscriptLine, number>()
   /** terms that already brought a turn forward: each does so once per call */
   const triggered = new Set<string>()
   let knownFor: { text: string; list: OleBullet[]; words: Set<string> } | null = null
@@ -604,7 +649,15 @@ export function createBulletsEngine(opts: {
 
   const schedule = () => {
     if (stopped || running || !dirty || timer !== null) return
-    const wait = lastRun + (urgent && fastMinMs > 0 ? fastMinMs : minIntervalMs) - now()
+    let at = lastRun + minIntervalMs
+    if (urgent && fastMinMs > 0) {
+      const t = now()
+      fastStarts = fastStarts.filter(x => t - x < 60_000)
+      // past the per-minute cap the trigger waits for the oldest fast turn to be a minute old (#198)
+      const free = fastStarts.length >= FAST_PER_MINUTE ? fastStarts[fastStarts.length - FAST_PER_MINUTE] + 60_000 : -Infinity
+      at = Math.min(at, Math.max(lastRun + fastMinMs, free))
+    }
+    const wait = at - now()
     if (wait <= 0) { void run(); return }
     timer = timers.set(() => { timer = null; schedule() }, wait)
   }
@@ -648,7 +701,7 @@ export function createBulletsEngine(opts: {
   /** one line of detail from a slow lookup's late result for a card already shown (#198); null when it adds nothing */
   const detailFor = async (b: OleBullet, late: string): Promise<string | null> => {
     try {
-      const reply = await (opts.detailChat ?? opts.chat)({ messages: [
+      const reply = await (opts.detailChat ?? opts.chat)({ fast: true, messages: [
         { role: 'system', content: DETAIL_SYSTEM },
         { role: 'user', content: `Card: ${b.text}\nIts source: ${b.source}\n\nThe lookup's result:\n${late.slice(0, 8000)}` },
       ], response_format: { type: 'json_object' } })
@@ -686,6 +739,10 @@ export function createBulletsEngine(opts: {
     const part = incoming.length ? incoming : retry ?? []
     if (!part.length) { dirty = false; urgent = false; return }
     running = true; dirty = false; urgent = false; lastRun = now()
+    const startedAt = lastRun
+    if (fast) fastStarts.push(startedAt)
+    const oldest = incoming.reduce<number | null>((min, l) => { const at = reached.get(l); return at === undefined ? min : min === null ? at : Math.min(min, at) }, null)
+    let firstAt: number | null = null, lookupMs = 0, promptChars = 0
     const trigger = triggerLine && part.includes(triggerLine) ? triggerLine : null
     triggerLine = null
     for (const l of incoming) covered.add(l)
@@ -699,6 +756,7 @@ export function createBulletsEngine(opts: {
     let ok = false
     try {
       const messages = buildBulletsPrompt({ context: opts.context(), lines: part, earlier, previous: list, feedback: opts.feedback?.(), summary: opts.summary?.(), notes: opts.notes?.(), directions: opts.directions?.(), corrections: opts.corrections?.(), mentioned: opts.mentioned?.() })
+      promptChars = messages.reduce((n, m) => n + (m.content?.length ?? 0), 0)
       const offered = opts.tools()
       const allowed = new Set(offered.map(t => t.name))
       const tools = offered.length ? { tools: toOpenAiTools(offered) } : {}
@@ -751,8 +809,9 @@ export function createBulletsEngine(opts: {
         const ids = new Set(fresh.map(b => b.id))
         list = [...fresh, ...list.filter(b => !ids.has(b.id))]
         shownCount = fresh.length
+        if (firstAt === null && fresh.length) firstAt = now()
         opts.onBullets([...list])
-        for (const b of fresh) if (!reported.has(b.id)) { reported.add(b.id); try { opts.onCard?.(b, aboutOf(b)) } catch { /* measuring never breaks a turn */ } }
+        for (const b of fresh) if (!reported.has(b.id)) { reported.add(b.id); try { opts.onCard?.(b, aboutOf(b), { fast }) } catch { /* measuring never breaks a turn */ } }
       }
       /** a model request whose answer streams (#84): each complete bullet is checked and shown as it arrives */
       const ask = (req: Parameters<ChatFn>[0]) => {
@@ -766,7 +825,7 @@ export function createBulletsEngine(opts: {
           consider(b)
           if (fresh.length > shownCount) show()
         })
-        return opts.chat({ ...req, onDelta: text => reader.push(text) })
+        return opts.chat({ ...req, fast: true, onDelta: text => reader.push(text) })
       }
       let reply = await ask({ messages, ...tools, response_format: { type: 'json_object' } })
       for (let round = 1; reply.tool_calls?.length; round++) {
@@ -774,7 +833,9 @@ export function createBulletsEngine(opts: {
         messages.push({ role: 'assistant', content: reply.content, tool_calls: reply.tool_calls })
         // a round's lookups are independent: they run together, answered in the order they were asked (#80)
         const calls = reply.tool_calls
+        const asked = now()
         const answered = await Promise.all(calls.map(call => lookup(call, allowed, lates)))
+        lookupMs += now() - asked
         calls.forEach((call, i) => messages.push({ role: 'tool', tool_call_id: call.id, content: answered[i] }))
         // The last round offers no tools, so the model has to answer.
         reply = await ask({ messages, ...(round < TOOL_ROUNDS ? tools : {}), response_format: { type: 'json_object' } })
@@ -816,6 +877,9 @@ export function createBulletsEngine(opts: {
     } finally {
       // a failed turn leaves its lines for the next one
       if (!ok) { for (const l of incoming) covered.delete(l); if (!incoming.length && retry) lateRetry = retry }
+      if (!stopped) try {
+        opts.onTurn?.({ ms: now() - startedAt, firstMs: firstAt === null ? null : firstAt - startedAt, lookupMs, promptChars, waitedMs: oldest === null ? null : Math.max(0, startedAt - oldest), fast, ok })
+      } catch { /* measuring never breaks a turn */ }
       running = false
       schedule()
     }
@@ -825,15 +889,22 @@ export function createBulletsEngine(opts: {
     push(line) {
       if (stopped || !line.text.trim()) return
       lines.push(line)
+      reached.set(line, now())
       if (lines.length > 1 && lines[lines.length - 2].startMs > line.startMs) lines.sort((a, b) => a.startMs - b.startMs)
       if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES)
       dirty = true
       if (fastMinMs > 0 && !urgent && !isOwnLine(line.speaker)) {
-        const hit = fastTrigger(line.text, known(), triggered)
+        let hit: { kind: string; term?: string } | null = fastTrigger(line.text, known(), triggered)
+        if (!hit && opts.urgentKey) {
+          // a ticket, a competitor or a number the string rules above miss (#198), once a call each
+          let key: string | null = null
+          try { key = opts.urgentKey(line) } catch { key = null }
+          if (key && !triggered.has(key)) hit = { kind: 'term', term: key }
+        }
         if (hit) {
           urgent = true
           triggerLine = line
-          if (hit.kind === 'term') triggered.add(hit.term)
+          if (hit.kind === 'term' && hit.term) triggered.add(hit.term)
           // a turn already waiting for the usual rhythm is brought forward
           if (timer !== null) { timers.clear(timer); timer = null }
         }

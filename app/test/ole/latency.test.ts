@@ -44,7 +44,7 @@ describe('call timing (#198)', () => {
     expect(savedTiming({ cards: { count: 'x' }, mcp: [{ server: 'CRM' }], prefetch: { calls: -1 } })).toBeUndefined()
     expect(savedTiming(null)).toBeUndefined()
     const line = timingLine(t)
-    expect(line).toBe('ole timing: cards p50 4.0s p95 4.0s (1/1 within 5.0s); mcp 1 requests, worst p95 0.3s, 0 timeouts, 0 local hits; prefetch 5/6 in 0.8s')
+    expect(line).toBe('ole timing: cards p50 4.0s p95 4.0s (1/1 within 5.0s), from arrival p50 2.0s; mcp 1 requests, worst p95 0.3s, 0 timeouts, 0 local hits; prefetch 5/6 in 0.8s')
     expect(timingLine(undefined)).toBe('ole timing: nothing measured')
   })
 })

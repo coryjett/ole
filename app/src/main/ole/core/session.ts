@@ -12,7 +12,7 @@ import { createMcpClient } from './mcp'
 import { collectTools, collectWarmupPrompts, createToolRunner, isLiveTool, type Unavailable } from './tools'
 import { prepareContext } from './prepare'
 import { createLocalChat, type LocalRun } from './localChat'
-import { createBulletsEngine, generalTools, hasMatchedRecord, pinnedNotes, stripMentioned, type BulletsEngine, type ChatFn } from './bullets'
+import { createBulletsEngine, generalTools, hasMatchedRecord, pinnedNotes, stripMentioned, turnLine, type BulletsEngine, type ChatFn } from './bullets'
 import { answerQuestion, askErrorKind } from './ask'
 import { createEnricher, mayGetNames, type Enricher } from './enrich'
 import { nextMeeting as pickNextMeeting, NOW_WINDOW_MS, pickAutoPrepare, sameEvent } from './calendarMatch'
@@ -35,7 +35,7 @@ import { inviteHints, type InviteHints } from './inviteHints'
 import { createDocsIndex, indexRequests, INDEX_DOCS_MAX, type IndexDoc } from './docsIndex'
 import { createFinder, deeperSubject, docsQuery, foundText, lookupKindOf, productTermsOf } from './finder'
 import { createIncrementFeed, type IncrementListener } from './increments'
-import { competitorTermsOf, createProactive, type Proactive } from './proactive'
+import { competitorTermsOf, createProactive, urgentKey, type Proactive } from './proactive'
 import { narrowForPrepare, type WarmupPrompt } from './tools'
 import type { CallToolFn, TranscriptLine } from './bullets'
 import type { LocalEntry } from './types'
@@ -385,6 +385,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     names: callNames,
     productTerms: () => productTermsOf(host.settings.get()),
     now: () => host.clock.now(), recorder: () => latency, index: () => docsIndex,
+    after: (ms, fn) => host.clock.after(ms, fn),
   })
 
   /**
@@ -1106,11 +1107,15 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         late: (name, argsJson) => live.late(name, argsJson),
         detailChat: chat,
         // time to card (#198): from when the line it is about was said, and from when it reached Ole
-        onCard: (b, about) => {
+        onCard: (b, about, turn) => {
           if (!about || meetingId !== m.id) return
           const shown = host.clock.now(), came = arrivals.get(about)
-          latency?.card(shown - saidAt(about), came === undefined ? null : shown - came, !!b.act)
+          latency?.card(shown - saidAt(about), came === undefined ? null : shown - came, !!b.act, turn.fast ? 'fast' : 'turn')
         },
+        // each turn's timing (#198): one log line of numbers, and the call's totals
+        onTurn: t => { if (meetingId !== m.id) return; latency?.turn(t); console.info(turnLine(t)) },
+        // a ticket, a competitor or a number said brings the next turn forward like a question (#198)
+        urgentKey: line => urgentKey(line, { productTerms: productTermsOf(host.settings.get()), competitorTerms: competitorTermsOf(host.settings.get()), names: callNames() }),
         onIncrement: lines => increments.publish(lines),
         // the moments the bullets reply named that the string rules missed (#198 part 4): same queue, caps and staleness
         onMoments: moments => { if (meetingId === m.id) proactive?.hint(moments) },
@@ -1156,7 +1161,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         onCard: (card, about) => {
           if (meetingId !== m.id || !engine?.add(card)) return false
           const shown = host.clock.now(), came = arrivals.get(about)
-          latency?.card(shown - saidAt(about), came === undefined ? null : shown - came, true)
+          latency?.card(shown - saidAt(about), came === undefined ? null : shown - came, true, 'proactive')
           return true
         },
         productTerms: () => productTermsOf(host.settings.get()),
@@ -1200,7 +1205,10 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       if (seg.speaker) speakers.add(seg.speaker)
       // a speaker a correction renamed keeps the corrected name (#185)
       const line = { speaker: renamed.get(heard) ?? heard, text: seg.text, startMs: seg.startMs }
-      arrivals.set(line, host.clock.now())
+      const came = host.clock.now()
+      arrivals.set(line, came)
+      // how long after it was said the line reached Ole (#198): its length, the pause that ends it, the transcription
+      if (callStartedAt !== null) latency?.heard(came - (callStartedAt + seg.startMs))
       engine.push(line)
       summarizer?.push(line)
       topics?.push(line)

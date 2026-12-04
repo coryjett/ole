@@ -177,7 +177,8 @@ describe('the one lookup entry point (#198)', () => {
     expect(call).not.toHaveBeenCalled()
     // the same lookup again in the call is a cache hit
     expect((await finder.find({ kind: 'question', query: 'Okta group mapping for SSO' })).cached).toBe(true)
-    expect(rec.timing()!.lookups).toEqual({ made: 1, cacheHits: 1, empty: 0, dropped: 0 })
+    // where it was found (#198): the local store
+    expect(rec.timing()!.lookups).toEqual({ made: 1, cacheHits: 1, empty: 0, dropped: 0, tiers: { local: 1, index: 0, docs: 0, server: 0, slow: 0 } })
   })
 
   it('then docs (never with a name), then the servers allowed to get names; a person never goes to docs', async () => {
