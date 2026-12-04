@@ -30,7 +30,7 @@ export function stat(samples: readonly number[]): OleLatencyStat | undefined {
 export type McpEvent = 'ok' | 'error' | 'timeout' | 'cache' | 'store'
 
 /** what happened to a proactive lookup (#198 part 4, proactive.ts) */
-export type ProactiveEvent = 'moment' | 'lookup' | 'cache' | 'shown' | 'quiet' | 'capped' | 'prefetch'
+export type ProactiveEvent = 'moment' | 'lookup' | 'cache' | 'shown' | 'quiet' | 'capped' | 'prefetch' | 'hint' | 'rewrite' | 'verbatim'
 
 export type LatencyRecorder = {
   /** a bullet shown: ms from the line it is about, ms from that line reaching Ole, and whether it is a Right now card */
@@ -41,7 +41,7 @@ export type LatencyRecorder = {
   prefetch(p: { calls: number; kept: number; ms: number }): void
   /** one lookup through the lookup entry point (finder.ts) */
   lookup(event: 'made' | 'cached' | 'empty' | 'dropped'): void
-  /** a proactive lookup event (#198 part 4); for 'shown', ms from the moment to the card */
+  /** a proactive lookup event (#198 part 4); for 'shown', ms from the moment to the card; for 'rewrite' and 'verbatim', ms the rewrite took */
   proactive(event: ProactiveEvent, ms?: number): void
   /** what was measured so far; undefined when nothing was */
   timing(): OleCallTiming | undefined
@@ -57,9 +57,10 @@ export function createLatencyRecorder(): LatencyRecorder {
   const mcp = new Map<string, { server: string; tool: string; ms: number[]; timeouts: number; errors: number; cacheHits: number; storeHits: number }>()
   let prefetch: OleCallTiming['prefetch']
   const lookups = { made: 0, cacheHits: 0, empty: 0, dropped: 0 }
-  const proactive = { moments: 0, lookups: 0, cacheHits: 0, shown: 0, quiet: 0, capped: 0, prefetched: 0 }
-  const toCard: number[] = []
-  const proactiveKey: Record<ProactiveEvent, keyof typeof proactive> = { moment: 'moments', lookup: 'lookups', cache: 'cacheHits', shown: 'shown', quiet: 'quiet', capped: 'capped', prefetch: 'prefetched' }
+  const proactive = { moments: 0, lookups: 0, cacheHits: 0, shown: 0, quiet: 0, capped: 0, prefetched: 0, hinted: 0, rewritten: 0, verbatim: 0 }
+  const toCard: number[] = [], rewrites: number[] = []
+  const proactiveKey: Record<ProactiveEvent, keyof typeof proactive> = { moment: 'moments', lookup: 'lookups', cache: 'cacheHits', shown: 'shown', quiet: 'quiet', capped: 'capped', prefetch: 'prefetched',
+    hint: 'hinted', rewrite: 'rewritten', verbatim: 'verbatim' }
   return {
     card(ms, fromArrivalMs, now) {
       push(bullets, ms)
@@ -93,6 +94,7 @@ export function createLatencyRecorder(): LatencyRecorder {
       if (!k) return
       proactive[k]++
       if (event === 'shown' && typeof ms === 'number') push(toCard, ms)
+      if ((event === 'rewrite' || event === 'verbatim') && typeof ms === 'number') push(rewrites, ms)
     },
     timing() {
       const t: OleCallTiming = {}
@@ -106,7 +108,7 @@ export function createLatencyRecorder(): LatencyRecorder {
       if (list.length) t.mcp = list
       if (prefetch) t.prefetch = prefetch
       if (lookups.made + lookups.cacheHits + lookups.dropped) t.lookups = { ...lookups }
-      if (Object.values(proactive).some(n => n > 0)) { const tc = stat(toCard); t.proactive = { ...proactive, ...(tc ? { toCard: tc } : {}) } }
+      if (Object.values(proactive).some(n => n > 0)) { const tc = stat(toCard), rw = stat(rewrites); t.proactive = { ...proactive, ...(tc ? { toCard: tc } : {}), ...(rw ? { rewrite: rw } : {}) } }
       return Object.keys(t).length ? t : undefined
     },
   }
@@ -149,9 +151,12 @@ export function savedTiming(v: unknown): OleCallTiming | undefined {
   if (l) t.lookups = { made: num(l.made) ?? 0, cacheHits: num(l.cacheHits) ?? 0, empty: num(l.empty) ?? 0, dropped: num(l.dropped) ?? 0 }
   const pr = o.proactive && typeof o.proactive === 'object' && !Array.isArray(o.proactive) ? o.proactive as Record<string, unknown> : null
   if (pr) {
-    const tc = statOf(pr.toCard)
+    const tc = statOf(pr.toCard), rw = statOf(pr.rewrite)
     t.proactive = { moments: num(pr.moments) ?? 0, lookups: num(pr.lookups) ?? 0, cacheHits: num(pr.cacheHits) ?? 0, shown: num(pr.shown) ?? 0,
-      quiet: num(pr.quiet) ?? 0, capped: num(pr.capped) ?? 0, prefetched: num(pr.prefetched) ?? 0, ...(tc ? { toCard: tc } : {}) }
+      quiet: num(pr.quiet) ?? 0, capped: num(pr.capped) ?? 0, prefetched: num(pr.prefetched) ?? 0, ...(tc ? { toCard: tc } : {}),
+      // counted since the card rewrite and the bullets reply's moments (#198); absent on calls saved before
+      ...(num(pr.hinted) !== null ? { hinted: num(pr.hinted)! } : {}), ...(num(pr.rewritten) !== null ? { rewritten: num(pr.rewritten)! } : {}),
+      ...(num(pr.verbatim) !== null ? { verbatim: num(pr.verbatim)! } : {}), ...(rw ? { rewrite: rw } : {}) }
   }
   return Object.keys(t).length ? t : undefined
 }
@@ -175,7 +180,8 @@ export function timingLine(t: OleCallTiming | undefined): string {
   if (t.lookups) parts.push(`lookups ${t.lookups.made} made, ${t.lookups.cacheHits} cached, ${t.lookups.empty} empty, ${t.lookups.dropped} dropped`)
   if (t.proactive) {
     const p = t.proactive
-    parts.push(`proactive ${p.moments} moments, ${p.lookups} lookups, ${p.cacheHits} reused, ${p.shown} shown, ${p.quiet} quiet, ${p.capped} capped, ${p.prefetched} ahead${p.toCard ? `, to card p50 ${secs(p.toCard.p50Ms)}` : ''}`)
+    parts.push(`proactive ${p.moments} moments, ${p.lookups} lookups, ${p.cacheHits} reused, ${p.shown} shown, ${p.quiet} quiet, ${p.capped} capped, ${p.prefetched} ahead${p.toCard ? `, to card p50 ${secs(p.toCard.p50Ms)}` : ''}`
+      + `${p.hinted ? `, ${p.hinted} from the bullets reply` : ''}${p.rewritten || p.verbatim ? `, ${p.rewritten ?? 0} rewritten, ${p.verbatim ?? 0} kept as found` : ''}${p.rewrite ? `, rewrite p50 ${secs(p.rewrite.p50Ms)}` : ''}`)
   }
   return `ole timing: ${parts.join('; ') || 'nothing measured'}`
 }

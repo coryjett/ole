@@ -141,9 +141,13 @@ export type OleCallTiming = {
    * proactive lookups (#198 part 4): moments detected in the transcript, lookups started, answers reused from earlier
    * in the call (no lookup), cards shown, lookups that found nothing useful now (quiet, no card), moments dropped by
    * the per-minute cap, lookups made ahead for a trending topic, and the time from the moment (the line it is about)
-   * to its card
+   * to its card. hinted: moments the bullets reply named that the string rules missed (also counted in moments).
+   * rewritten / verbatim: cards the model rewrote, and cards whose rewrite was tried and the line from the result was
+   * shown as it is (no answer, a failure, the 2 s timeout, or a rewrite not grounded in the result); rewrite: how long
+   * those rewrites took. Absent on calls saved before these were counted
    */
-  proactive?: { moments: number; lookups: number; cacheHits: number; shown: number; quiet: number; capped: number; prefetched: number; toCard?: OleLatencyStat }
+  proactive?: { moments: number; lookups: number; cacheHits: number; shown: number; quiet: number; capped: number; prefetched: number; toCard?: OleLatencyStat
+    hinted?: number; rewritten?: number; verbatim?: number; rewrite?: OleLatencyStat }
 };
 
 /** a tool offered to the model: name is the OpenAI function name (`<serverId>__<tool>`, [A-Za-z0-9_-], max 64) */

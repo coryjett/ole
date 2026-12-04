@@ -1109,6 +1109,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
           latency?.card(shown - saidAt(about), came === undefined ? null : shown - came, !!b.act)
         },
         onIncrement: lines => increments.publish(lines),
+        // the moments the bullets reply named that the string rules missed (#198 part 4): same queue, caps and staleness
+        onMoments: moments => { if (meetingId === m.id) proactive?.hint(moments) },
       }) : null
       // the running summary updates in the background from the live model (#75)
       // open questions and commitments show in the panel as they change (#82)
@@ -1159,6 +1161,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         names: callNames,
         material: () => engine?.lookedUp() ?? '',
         saidAt,
+        // a card's short rewrite (#198 part 4): the bullets' own provider, not the turn recorder's, so a replay keeps
+        // bullets turns only; 2 s at most, else the line from the result as it is
+        chat,
         recorder: () => latency,
         now: () => host.clock.now(),
       }) : null
