@@ -6,6 +6,7 @@ import { ChevronDown } from 'lucide-react'
 import { forOs } from '../../../shared/platform'
 import { t } from '../../../shared/i18n'
 import { inRange, RETENTION_DAYS, RETENTION_DAYS_RANGE } from '../../../main/ole/core/limits'
+import { termProblem, TERM_MAX_CHARS, TERMS_MAX, tidyTerm, type TermKind } from '../../../main/ole/core/terms'
 import type { AssistantChoice, GoogleCalendarStatus, McpServerConfig, OleProviders, ProviderChoice, SecretName } from '../../../main/ole/core/types'
 import { OleGoogleCalendar } from './OleGoogleCalendar'
 
@@ -395,6 +396,63 @@ export function LocalDataRows({ prefetchRetentionDays, disabled, patch }: { pref
   </div>
 }
 
+/**
+ * Why a term typed into a Terms list can't be added, or '' when it can (terms.ts, checked again in the main process):
+ * never an email, a domain or a URL, one word for a product, no second copy in another case, and room in the list
+ */
+export function termError(draft: string, list: readonly string[], kind: TermKind): string {
+  const term = tidyTerm(draft)
+  if (!term) return ''
+  const problem = termProblem(term, kind)
+  if (problem === 'email' || problem === 'url' || problem === 'domain') return t('No emails, domains or web addresses.')
+  if (problem === 'words') return t('One word per product.')
+  if (problem) return t('2 to {max} characters: letters, numbers, + # . or -.', { max: TERM_MAX_CHARS })
+  if (list.some(x => x.toLowerCase() === term.toLowerCase())) return t('Already in the list.')
+  if (list.length >= TERMS_MAX[kind]) return t('The list is full.')
+  return ''
+}
+
+/** one Terms list: the saved terms, each with Remove, and a field that adds one on Enter; every change saves the whole list */
+function TermList({ id, kind, label, description, terms, disabled, onSave }: {
+  id: string; kind: TermKind; label: string; description: string; terms: string[]; disabled: boolean; onSave: (terms: string[]) => void
+}) {
+  const [draft, setDraft] = useState('')
+  const error = termError(draft, terms, kind)
+  const add = () => { const term = tidyTerm(draft); if (term && !error) { onSave([...terms, term]); setDraft('') } }
+  return <div data-testid={id} className="settings-row">
+    <div className="settings-row-copy" style={{ flex: 1, minWidth: 0 }}>
+      <label htmlFor={`${id}-input`} className="settings-label">{label}</label>
+      <p className="settings-description">{description}</p>
+      {terms.length > 0 && <ul data-testid={`${id}-list`} aria-label={label} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8, padding: 0, listStyle: 'none' }}>
+        {terms.map(term => <li key={term.toLowerCase()} className="settings-description"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 4px 1px 8px', border: '1px solid var(--line)', borderRadius: 6 }}>
+          <span>{term}</span>
+          <button data-testid={`${id}-remove-${term.toLowerCase()}`} className="text-action" aria-label={t('Remove {name}', { name: term })} disabled={disabled}
+            onClick={() => onSave(terms.filter(x => x !== term))}>×</button>
+        </li>)}
+      </ul>}
+      {error && <p data-testid={`${id}-error`} role="alert" className="settings-description" style={{ color: '#ff6b6b' }}>{error}</p>}
+    </div>
+    <div className="flex shrink-0 items-center gap-2">
+      <input id={`${id}-input`} data-testid={`${id}-input`} type="text" value={draft} disabled={disabled} spellCheck={false} autoComplete="off"
+        maxLength={TERM_MAX_CHARS + 20} placeholder={t('Add a term and press Enter')} aria-invalid={!!error}
+        onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add() }} className="settings-name-field" />
+    </div>
+  </div>
+}
+
+/** Terms: the person's own product names and competitors' names, saved as settings.json lists (terms.ts) */
+export function TermsRows({ productTerms, competitorTerms, disabled, patch }: {
+  productTerms: string[]; competitorTerms: string[]; disabled: boolean; patch: (p: Partial<OleProviders>) => void
+}) {
+  return <>
+    <TermList id="ole-product-terms" kind="product" label={t('Your products')} terms={productTerms} disabled={disabled} onSave={(v) => patch({ productTerms: v })}
+      description={t('Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.')} />
+    <TermList id="ole-competitor-terms" kind="competitor" label={t('Competitors')} terms={competitorTerms} disabled={disabled} onSave={(v) => patch({ competitorTerms: v })}
+      description={t('When a competitor on this list comes up on a call, Ole looks it up and may show a card.')} />
+  </>
+}
+
 const MAX_WARMUP = 8000
 const WARMUP_PLACEHOLDER = "How should Ole prepare? For example: Sales: the account, its open deals and the last two calls, risks first. Support: the customer's open tickets and recent incidents. Recruiting: the candidate's profile, feedback so far and the role's must-haves."
 
@@ -528,6 +586,10 @@ export function OleSettings({ api, initialProviders, initialStatus, initialServe
       <h3 className="settings-section-heading">MCP servers</h3>
       <OleServers api={api} initialServers={initialServers} initialStatus={initialStatus}
         note={providers?.assistant === 'local' ? <p data-testid="ole-servers-local" role="status" className="settings-description">Used only when Assistant is OpenAI or a Custom server. With Local, Ole doesn't call these servers.</p> : undefined} />
+      <h3 className="settings-section-heading">{t('Terms')}</h3>
+      <div data-testid="ole-terms" className="settings-group">
+        <TermsRows productTerms={providers?.productTerms ?? []} competitorTerms={providers?.competitorTerms ?? []} disabled={off} patch={patch} />
+      </div>
       <h3 className="settings-section-heading">{t('Local data')}</h3>
       <div data-testid="ole-local-data" className="settings-group">
         <LocalDataRows prefetchRetentionDays={providers?.prefetchRetentionDays ?? RETENTION_DAYS} disabled={off} patch={patch} />

@@ -707,5 +707,14 @@
   "Keep account data for": "アカウントデータの保持期間",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "通話の前に Ole がアカウント用に取得したレコードで、このコンピュータに保存されます。この期間使われなかったアカウントのレコードは削除され、必要なときに Ole が再取得します。デフォルトは {days} 日です。",
   "days": "日",
-  "Enter a whole number from {min} to {max}.": "{min}〜{max} の整数を入力してください。"
+  "Enter a whole number from {min} to {max}.": "{min}〜{max} の整数を入力してください。",
+  "Terms": "用語",
+  "Your products": "自社製品",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "自社製品の名前（それぞれ1語）。Ole はドキュメント検索に使うことがあり、これをもとにローカルのドキュメント索引を作ります。",
+  "Competitors": "競合",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "このリストの競合が通話で話題に出ると、Ole が調べてカードを表示することがあります。",
+  "No emails, domains or web addresses.": "メールアドレス、ドメイン、Web アドレスは使えません。",
+  "One word per product.": "製品ごとに1語です。",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2〜{max} 文字：文字、数字、+ # . または -。",
+  "Already in the list.": "すでにリストにあります。"
 }

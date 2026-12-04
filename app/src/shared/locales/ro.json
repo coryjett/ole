@@ -766,5 +766,14 @@
   "Keep account data for": "Păstrează datele contului timp de",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Înregistrările pe care Ole le-a preluat pentru un cont înaintea apelurilor sale, păstrate pe acest computer. Un cont nefolosit atâta timp le pierde, iar Ole le preia din nou când e nevoie. Implicit {days} zile.",
   "days": "zile",
-  "Enter a whole number from {min} to {max}.": "Introdu un număr întreg de la {min} la {max}."
+  "Enter a whole number from {min} to {max}.": "Introdu un număr întreg de la {min} la {max}.",
+  "Terms": "Termeni",
+  "Your products": "Produsele tale",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Numele produselor tale, câte un cuvânt. Ole le poate folosi în căutările din documentație și construiește din ele indexul local al documentației.",
+  "Competitors": "Concurenți",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Când un concurent din această listă apare într-un apel, Ole îl caută și poate afișa un card.",
+  "No emails, domains or web addresses.": "Fără e-mailuri, domenii sau adrese web.",
+  "One word per product.": "Un cuvânt pentru fiecare produs.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "Între 2 și {max} caractere: litere, cifre, + # . sau -.",
+  "Already in the list.": "Este deja în listă."
 }

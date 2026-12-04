@@ -44,7 +44,7 @@ describe('near real-time on screen (#198)', () => {
   it('Settings offer no shared knowledge choice: nothing a server returns is shared across calls or accounts', () => {
     const servers: McpServerConfig[] = [{ id: 'docs', name: 'Docs', url: 'https://docs.example/mcp', enabled: true }, { id: 'src', name: 'Source', url: 'https://source.example/mcp', enabled: true }]
     const api = { getProviders: vi.fn(), setProviders: vi.fn(), setSecret: vi.fn(), secretStatus: vi.fn(), getServers: vi.fn(), setServers: vi.fn(), testServer: vi.fn(), testOpenAI: vi.fn() } as unknown as OleSettingsApi
-    const html = renderToStaticMarkup(createElement(OleSettings, { api, initialServers: servers, initialStatus: {}, initialProviders: { transcription: 'local', assistant: 'openai', openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null, openaiStreaming: true, openaiChatModel: 'm', openaiPrepareModel: 'm', customBaseUrl: '', customModel: '', prepareOn: 'assistant', warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, autoPrepareLead: 10, prefetchRetentionDays: 90 } }))
+    const html = renderToStaticMarkup(createElement(OleSettings, { api, initialServers: servers, initialStatus: {}, initialProviders: { transcription: 'local', assistant: 'openai', openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null, openaiStreaming: true, openaiChatModel: 'm', openaiPrepareModel: 'm', customBaseUrl: '', customModel: '', prepareOn: 'assistant', warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, autoPrepareLead: 10, prefetchRetentionDays: 90, productTerms: [] as string[], competitorTerms: [] as string[] } }))
     expect(html).not.toContain('-knowledge"')
     expect(html).not.toContain('Shared knowledge')
   })

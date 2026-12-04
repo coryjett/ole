@@ -777,5 +777,14 @@
   "Keep account data for": "Хранить данные аккаунта",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Записи, которые Ole загрузил для аккаунта перед его звонками, хранятся на этом компьютере. Аккаунт, не использовавшийся так долго, теряет их, и Ole загрузит их снова, когда понадобится. По умолчанию {days} дней.",
   "days": "дней",
-  "Enter a whole number from {min} to {max}.": "Введите целое число от {min} до {max}."
+  "Enter a whole number from {min} to {max}.": "Введите целое число от {min} до {max}.",
+  "Terms": "Термины",
+  "Your products": "Ваши продукты",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Названия ваших собственных продуктов, по одному слову. Ole может использовать их в поиске по документации и строит из них локальный индекс документации.",
+  "Competitors": "Конкуренты",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Когда в звонке упоминается конкурент из этого списка, Ole ищет его и может показать карточку.",
+  "No emails, domains or web addresses.": "Без адресов почты, доменов и веб-адресов.",
+  "One word per product.": "Одно слово на продукт.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "От 2 до {max} символов: буквы, цифры, + # . или -.",
+  "Already in the list.": "Уже есть в списке."
 }

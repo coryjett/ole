@@ -780,5 +780,14 @@
   "Keep account data for": "Uchovávat data účtu po dobu",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Záznamy, které Ole načetl pro účet před jeho hovory, uložené v tomto počítači. Účet nepoužitý takto dlouho o ně přijde a Ole je v případě potřeby načte znovu. Výchozí {days} dní.",
   "days": "dní",
-  "Enter a whole number from {min} to {max}.": "Zadejte celé číslo od {min} do {max}."
+  "Enter a whole number from {min} to {max}.": "Zadejte celé číslo od {min} do {max}.",
+  "Terms": "Termíny",
+  "Your products": "Vaše produkty",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Názvy vašich vlastních produktů, každý jedním slovem. Ole je může použít při hledání v dokumentaci a sestaví z nich místní index dokumentace.",
+  "Competitors": "Konkurenti",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Když během hovoru padne jméno konkurenta z tohoto seznamu, Ole ho vyhledá a může zobrazit kartu.",
+  "No emails, domains or web addresses.": "Žádné e-maily, domény ani webové adresy.",
+  "One word per product.": "Jedno slovo na produkt.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 až {max} znaků: písmena, číslice, + # . nebo -.",
+  "Already in the list.": "Už je v seznamu."
 }

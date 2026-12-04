@@ -707,5 +707,14 @@
   "Keep account data for": "Simpan data akun selama",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Catatan yang diambil Ole untuk sebuah akun sebelum panggilannya, disimpan di komputer ini. Akun yang tidak digunakan selama ini akan kehilangannya, dan Ole mengambilnya lagi saat diperlukan. Default {days} hari.",
   "days": "hari",
-  "Enter a whole number from {min} to {max}.": "Masukkan bilangan bulat dari {min} sampai {max}."
+  "Enter a whole number from {min} to {max}.": "Masukkan bilangan bulat dari {min} sampai {max}.",
+  "Terms": "Istilah",
+  "Your products": "Produk Anda",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Nama produk Anda sendiri, masing-masing satu kata. Ole dapat memakainya dalam pencarian dokumen dan membangun indeks dokumen lokal darinya.",
+  "Competitors": "Pesaing",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Saat pesaing dari daftar ini disebut dalam panggilan, Ole mencarinya dan dapat menampilkan kartu.",
+  "No emails, domains or web addresses.": "Tanpa email, domain, atau alamat web.",
+  "One word per product.": "Satu kata per produk.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 sampai {max} karakter: huruf, angka, + # . atau -.",
+  "Already in the list.": "Sudah ada di daftar."
 }

@@ -737,5 +737,14 @@
   "Keep account data for": "Fiókadatok megőrzése",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "A rekordok, amelyeket az Ole egy fiókhoz a hívásai előtt lekért, ezen a számítógépen tárolva. Az ennyi ideig nem használt fiók elveszíti őket, és az Ole szükség esetén újra lekéri. Alapértelmezés: {days} nap.",
   "days": "nap",
-  "Enter a whole number from {min} to {max}.": "Adj meg egy egész számot {min} és {max} között."
+  "Enter a whole number from {min} to {max}.": "Adj meg egy egész számot {min} és {max} között.",
+  "Terms": "Kifejezések",
+  "Your products": "Saját termékeid",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "A saját termékeid neve, mindegyik egy szó. Az Ole használhatja őket a dokumentációban való kereséshez, és ezekből építi a helyi dokumentációs indexet.",
+  "Competitors": "Versenytársak",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Ha a lista egyik versenytársa szóba kerül egy hívásban, az Ole utánanéz, és kártyát mutathat.",
+  "No emails, domains or web addresses.": "Nem lehet e-mail, domain vagy webcím.",
+  "One word per product.": "Termékenként egy szó.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2–{max} karakter: betűk, számok, + # . vagy -.",
+  "Already in the list.": "Már szerepel a listán."
 }

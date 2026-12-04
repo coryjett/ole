@@ -20,9 +20,21 @@ export function onOleRetentionChanged(fn: () => void, now: OleProviders): void {
   retentionSeen = now.prefetchRetentionDays
 }
 
+/** told when a save changes the product terms, so the session rebuilds the docs index for them (yogurt/session.ts) */
+let termsChanged: (() => void) | undefined
+let termsSeen: string | undefined
+const termsKey = (p: OleProviders) => p.productTerms.map(t => t.toLowerCase()).join('\n')
+
+/** the session follows saved changes to the product terms; one listener, the latest session's */
+export function onOleProductTermsChanged(fn: () => void, now: OleProviders): void {
+  termsChanged = fn
+  termsSeen = termsKey(now)
+}
+
 const handlers = (file: string) => providerHandlers({ settings: fileSettings(file), secrets: fileSecrets(file), onChange: p => {
   changed?.(p)
   if (p.prefetchRetentionDays !== retentionSeen) { retentionSeen = p.prefetchRetentionDays; retentionChanged?.() }
+  if (termsKey(p) !== termsSeen) { termsSeen = termsKey(p); termsChanged?.() }
 } })
 
 export const setProviders = (file: string, patch: unknown): OleProviders => handlers(file).set(patch)

@@ -752,5 +752,14 @@
   "Keep account data for": "Διατήρηση δεδομένων λογαριασμού για",
   "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Εγγραφές που έφερε το Ole για έναν λογαριασμό πριν από τις κλήσεις του, αποθηκευμένες σε αυτόν τον υπολογιστή. Ένας λογαριασμός που δεν χρησιμοποιείται τόσο καιρό τις χάνει, και το Ole τις φέρνει ξανά όταν χρειαστεί. Προεπιλογή {days} ημέρες.",
   "days": "ημέρες",
-  "Enter a whole number from {min} to {max}.": "Εισαγάγετε έναν ακέραιο αριθμό από {min} έως {max}."
+  "Enter a whole number from {min} to {max}.": "Εισαγάγετε έναν ακέραιο αριθμό από {min} έως {max}.",
+  "Terms": "Όροι",
+  "Your products": "Τα προϊόντα σας",
+  "Your own product names, one word each. Ole may use them in docs searches and builds its local docs index from them.": "Τα ονόματα των δικών σας προϊόντων, μία λέξη το καθένα. Το Ole μπορεί να τα χρησιμοποιεί σε αναζητήσεις τεκμηρίωσης και φτιάχνει από αυτά το τοπικό ευρετήριο τεκμηρίωσης.",
+  "Competitors": "Ανταγωνιστές",
+  "When a competitor on this list comes up on a call, Ole looks it up and may show a card.": "Όταν ένας ανταγωνιστής αυτής της λίστας αναφερθεί σε μια κλήση, το Ole τον αναζητά και μπορεί να δείξει μια κάρτα.",
+  "No emails, domains or web addresses.": "Χωρίς email, τομείς ή διευθύνσεις ιστού.",
+  "One word per product.": "Μία λέξη ανά προϊόν.",
+  "2 to {max} characters: letters, numbers, + # . or -.": "2 έως {max} χαρακτήρες: γράμματα, αριθμοί, + # . ή -.",
+  "Already in the list.": "Υπάρχει ήδη στη λίστα."
 }
