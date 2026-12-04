@@ -702,5 +702,10 @@
   "This backup is encrypted. Enter its passphrase.": "このバックアップは暗号化されています。パスフレーズを入力してください。",
   "Passphrase": "パスフレーズ",
   "Passphrase again": "パスフレーズ（確認）",
-  "Export without a passphrase…": "パスフレーズなしで書き出す…"
+  "Export without a passphrase…": "パスフレーズなしで書き出す…",
+  "Local data": "ローカルデータ",
+  "Keep account data for": "アカウントデータの保持期間",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "通話の前に Ole がアカウント用に取得したレコードで、このコンピュータに保存されます。この期間使われなかったアカウントのレコードは削除され、必要なときに Ole が再取得します。デフォルトは {days} 日です。",
+  "days": "日",
+  "Enter a whole number from {min} to {max}.": "{min}〜{max} の整数を入力してください。"
 }

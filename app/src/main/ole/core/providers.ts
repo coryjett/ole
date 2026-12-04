@@ -3,6 +3,8 @@
 import type { OleSettings, SettingsStore } from './host'
 import type { AssistantChoice, OleProviders, ProviderChoice, TranscribeModelSwitch } from './types'
 import { TRANSCRIBE_SUCCESSOR, migrateTranscribeModel } from './transcribeModels'
+import { retentionDaysOf } from './accountStore'
+import { inRange, RETENTION_DAYS, RETENTION_DAYS_RANGE } from './limits'
 
 /** as read from a file that may have been edited by hand: any string */
 type OleProviderSettings = Omit<OleSettings, 'oleTranscription' | 'oleAssistant' | 'olePrepareOn'> & {
@@ -32,6 +34,7 @@ export const PROVIDER_DEFAULTS: OleProviders = {
   hideWhileSharing: false,
   autoPrepare: true,
   autoPrepareLead: 10,
+  prefetchRetentionDays: RETENTION_DAYS,
 }
 
 export const AUTO_PREPARE_LEADS = [5, 10, 15] as const
@@ -102,7 +105,10 @@ export function providersOf(s: OleSettings): OleProviders {
   const autoPrepare = s.oleAutoPrepare !== false
   const autoPrepareLead = (AUTO_PREPARE_LEADS as readonly number[]).includes(s.oleAutoPrepareLead ?? -1) ? s.oleAutoPrepareLead! : PROVIDER_DEFAULTS.autoPrepareLead
 
-  return { transcription, assistant, openaiTranscribeModel, transcribeModelSwitched, openaiStreaming, openaiChatModel, openaiPrepareModel, warmupInstructions, customBaseUrl, customModel, prepareOn, hideWhileSharing, autoPrepare, autoPrepareLead }
+  // as the purge reads it: a hand-edited value outside Settings' range is shown as it applies
+  const prefetchRetentionDays = retentionDaysOf(s)
+
+  return { transcription, assistant, openaiTranscribeModel, transcribeModelSwitched, openaiStreaming, openaiChatModel, openaiPrepareModel, warmupInstructions, customBaseUrl, customModel, prepareOn, hideWhileSharing, autoPrepare, autoPrepareLead, prefetchRetentionDays }
 }
 
 export function setProviders(store: SettingsStore, patch: unknown): OleProviders {
@@ -163,6 +169,8 @@ export function setProviders(store: SettingsStore, patch: unknown): OleProviders
   if ('hideWhileSharing' in p && typeof p.hideWhileSharing === 'boolean') settingsPatch.oleHideWhileSharing = p.hideWhileSharing
   if ('autoPrepare' in p && typeof p.autoPrepare === 'boolean') settingsPatch.oleAutoPrepare = p.autoPrepare
   if ('autoPrepareLead' in p && (AUTO_PREPARE_LEADS as readonly unknown[]).includes(p.autoPrepareLead)) settingsPatch.oleAutoPrepareLead = p.autoPrepareLead
+  // a whole number of days from 1 to 365, else not saved; the default is saved as no value
+  if ('prefetchRetentionDays' in p && inRange(p.prefetchRetentionDays, RETENTION_DAYS_RANGE)) settingsPatch.olePrefetchRetentionDays = p.prefetchRetentionDays === RETENTION_DAYS ? undefined : p.prefetchRetentionDays
 
   if ('warmupInstructions' in p && typeof p.warmupInstructions === 'string') {
     const text = warmupOf(p.warmupInstructions)

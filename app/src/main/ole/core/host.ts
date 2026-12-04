@@ -37,8 +37,6 @@ export type OleSettings = {
   olePrefetchFreshHours?: number
   /** an account's prefetched records go after this many days unused (#198); 90 unless set (accountStore.ts) */
   olePrefetchRetentionDays?: number
-  /** the shared knowledge cache's size in MB (#198); 200 unless set (knowledge.ts) */
-  oleKnowledgeCacheMb?: number
   /** product and feature names a docs search may carry (#198, finder.ts); the person's own list, never server content */
   oleProductTerms?: string[]
 }
@@ -102,7 +100,7 @@ export type OleHost = {
   clock: { now(): number; after(ms: number, fn: () => void): void; every(ms: number, fn: () => void): void }
   log: { warn(message: string, error?: unknown): void }
   /**
-   * Ole's own database for prefetched records and the knowledge cache (#198, contextDb.ts); absent: nothing is kept
+   * Ole's own database for prefetched records and the docs index (#198, contextDb.ts); absent: nothing is kept
    * beyond the call. The host's opener decides whether it may write to disk (only while the run is encrypted, #201).
    */
   contextDb?: ContextDb

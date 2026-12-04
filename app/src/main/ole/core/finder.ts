@@ -13,7 +13,7 @@ import { mayGetNames } from './enrich'
 import { searchArgs } from './subject'
 import { mentions } from './anonymize'
 import { overlap } from './bullets'
-import { knowledgeKindOf, type KnowledgeCache, type KnowledgeIndex } from './knowledge'
+import { docsSourceKindOf, type DocsIndex } from './docsIndex'
 
 export type LookupKind = 'product' | 'competitor' | 'ticket' | 'person' | 'question'
 export const LOOKUP_KINDS: readonly LookupKind[] = ['product', 'competitor', 'ticket', 'person', 'question']
@@ -96,15 +96,11 @@ export function createFinder(o: {
    * query may keep besides product-shaped ones. Never learned from what a server returns
    */
   productTerms?: () => ReadonlySet<string>
-  /** the servers the person marked as knowledge: the docs tier asks and shares only their tools (knowledge.ts) */
-  knowledgeServers?: () => ReadonlySet<string>
   now?: () => number
   recorder?: () => LatencyRecorder | null
   maxPerMinute?: number
-  /** the in-memory search index over the most used docs and release notes (knowledge.ts): no network */
-  index?: () => KnowledgeIndex | null
-  /** the shared cache: a docs answer found on an earlier call is reused on any later one */
-  knowledge?: () => KnowledgeCache | null
+  /** the local search index over docs and release notes, built on a schedule (docsIndex.ts): no network */
+  index?: () => DocsIndex | null
 }): Finder {
   const now = o.now ?? Date.now
   const max = o.maxPerMinute ?? LOOKUPS_PER_MINUTE
@@ -145,32 +141,20 @@ export function createFinder(o: {
           .map(({ e }) => ({ from: 'local' as const, name: e.name, argsJson: JSON.stringify(e.args), server: e.server, tool: e.tool, result: e.result }))
       }
       const live = o.tools().filter(t => isLiveTool(t) && SEARCH.test(t.tool))
-      const shared = kind !== 'person' && kind !== 'competitor'
-      // 2. the local search index over docs and release notes, then an earlier docs answer: no network
-      if (!hits.length && shared) {
+      const docsOk = kind !== 'person' && kind !== 'competitor'
+      // 2. the local search index over docs and release notes: no network
+      if (!hits.length && docsOk) {
         try {
           hits = (o.index?.()?.search(q, HITS_MAX) ?? []).map(h => ({ from: 'index' as const, name: h.name, argsJson: JSON.stringify(h.args), server: h.server, tool: h.tool, result: h.text }))
         } catch { hits = [] }
       }
-      const answerKey = { name: `finder__${kind}`, args: { query: docsQuery(q, o.names(), o.productTerms?.() ?? new Set()) } }
-      if (!hits.length && shared && answerKey.args.query) {
-        let before: string | undefined
-        try { before = o.knowledge?.()?.get(answerKey.name, answerKey.args) } catch { before = undefined }
-        if (before) hits = [{ from: 'docs', name: answerKey.name, argsJson: JSON.stringify(answerKey.args), server: 'Ole', tool: 'earlier docs answer', result: before }]
-      }
-      // 3. docs and product notes, never with a name in the query; never for a person or a competitor
-      if (!hits.length && shared) {
-        // only knowledge tools (an allowed server, never one that may get names or holds customer data): what they
-        // answer may be shared by every call, and nothing else ever is
-        const marked = o.knowledgeServers?.() ?? new Set<string>()
-        const docs = live.filter(t => SEARCH.test(t.tool) && knowledgeKindOf(t, marked) !== null && !mayGetNames(t))
-        const dq = answerKey.args.query
-        if (docs.length && dq) {
-          hits = await ask('docs', docs, dq, signal)
-          // the answer docs gave is shared by every later call, as fresh as docs are (knowledge.ts)
-          const text = hits.filter(h => h.result).map(h => h.result).join('\n\n')
-          if (text) try { o.knowledge?.()?.put({ ...answerKey, server: 'Ole', tool: 'earlier docs answer', result: text.slice(0, 12_000), kind: 'answer', source: 'docs' }) } catch { /* never breaks a lookup */ }
-        }
+      // 3. docs and product notes, never with a name in the query; never for a person or a competitor. Only docs and
+      // release-notes tools (docsIndex.ts: never one that may get names or says customer data); what they answer is
+      // kept for this call only, like every lookup
+      if (!hits.length && docsOk) {
+        const docs = live.filter(t => SEARCH.test(t.tool) && docsSourceKindOf(t) !== null)
+        const dq = docsQuery(q, o.names(), o.productTerms?.() ?? new Set())
+        if (docs.length && dq) hits = await ask('docs', docs, dq, signal)
       }
       // 4. the servers' own searches, only those allowed to get names (#86, #91), the kind's own first
       if (!hits.some(h => !h.slow)) {

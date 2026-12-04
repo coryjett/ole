@@ -11,6 +11,8 @@ import { errorForLog } from '../core/logSafe'
 import { dirname, join } from 'node:path'
 import { genericTitle } from '../../titles'
 import { fileSecrets, fileSettings } from './settingsFile'
+import { onOleRetentionChanged } from './providers'
+import { providersOf } from '../core/providers'
 import { createContextDb } from '../core/contextDb'
 import { openSiblingDatabase } from './dataProtection'
 import { openDb } from '../../sqlite'
@@ -83,11 +85,13 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
     },
     // an error's kind, never its message (#201): messages can carry what was said or a server's values
     log: { warn: (message, error) => { if (error === undefined) console.warn(message); else console.warn(message, errorForLog(error)) } },
-    // prefetched records and the knowledge cache (#198): Ole's own file beside yogurt.db, encrypted with its key (#201);
+    // prefetched records and the docs index (#198): Ole's own file beside yogurt.db, encrypted with its key (#201);
     // openSiblingDatabase is null when this run isn't encrypted, and then nothing is written
     contextDb: d.contextFile === null ? undefined : createContextDb({ file: d.contextFile ?? join(dirname(d.file), 'ole-context.db'), open: (file) => openSiblingDatabase(file, { cache: true }), memory: () => openDb(':memory:') }),
   }
   const { handlers: h, ...session } = createOleSession(host, { checkEveryMs: d.checkEveryMs, summaryEveryMs: d.summaryEveryMs, autoEveryMs: d.autoEveryMs })
+  // a shorter "Keep account data for" in Settings applies on save, not at the next daily tidy
+  onOleRetentionChanged(() => session.applyRetention(), providersOf(host.settings.get()))
 
   ipcMain.handle('ole:state', () => h.state())
   ipcMain.handle('ole:briefing', (_e, id: unknown) => h.briefing(id))

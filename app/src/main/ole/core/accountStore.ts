@@ -7,6 +7,7 @@ import type { LocalEntry } from './types'
 import { recordKindOf } from './prefetch'
 import { exactKey } from './callKey'
 import { inTransaction, type ContextDb } from './contextDb'
+import { RETENTION_DAYS } from './limits'
 
 /** a kept record is used without asking the server again for this long after it was fetched */
 export const FRESH_MS = 4 * 60 * 60_000
@@ -17,7 +18,7 @@ export function freshMsOf(settings: { olePrefetchFreshHours?: unknown }): number
   const v = settings.olePrefetchFreshHours
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(FRESH_MAX_HOURS, Math.max(FRESH_MIN_HOURS, v)) * 60 * 60_000 : FRESH_MS
 }
-export const RETENTION_DAYS = 90
+export { RETENTION_DAYS }
 const RETENTION_MIN_DAYS = 1, RETENTION_MAX_DAYS = 3650
 const DAY_MS = 24 * 60 * 60_000
 /** records kept per account; the newest stay */

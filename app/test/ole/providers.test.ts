@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 const handlers = vi.hoisted(() => new Map<string, (...args: any[]) => any>())
 vi.mock('electron', () => ({ ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) } }))
-import { hookOleProviders, providersOf, setProviders } from '../../src/main/ole/yogurt/providers'
+import { hookOleProviders, onOleRetentionChanged, providersOf, setProviders } from '../../src/main/ole/yogurt/providers'
 import { loadSettings, updateSettings, type Settings } from '../../src/main/settings'
 
 let dir = ''
@@ -13,7 +13,7 @@ let file = ''
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ole-providers-')); file = join(dir, 'settings.json'); hookOleProviders({ file }) })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); handlers.clear() })
 
-const DEFAULTS = { transcription: 'local', assistant: 'local', openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null, openaiStreaming: true, openaiChatModel: 'gpt-5.6-luna', openaiPrepareModel: 'gpt-5.6-terra', customBaseUrl: '', customModel: '', prepareOn: 'assistant', warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, autoPrepareLead: 10 }
+const DEFAULTS = { transcription: 'local', assistant: 'local', openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null, openaiStreaming: true, openaiChatModel: 'gpt-5.6-luna', openaiPrepareModel: 'gpt-5.6-terra', customBaseUrl: '', customModel: '', prepareOn: 'assistant', warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, autoPrepareLead: 10, prefetchRetentionDays: 90 }
 
 it('defaults to local for both and the documented OpenAI models', () => {
   expect(providersOf({})).toEqual(DEFAULTS)
@@ -113,4 +113,31 @@ it('a saved or chosen model named like an object property never makes a notice (
     expect(setProviders(file, { openaiTranscribeModel: name }).transcribeModelSwitched).toBeNull()
     expect(loadSettings(file).oleTranscribeModelSwitched).toBeUndefined()
   }
+})
+
+it('Keep account data for (#198): a whole number of days from 1 to 365 is saved; anything else is not', () => {
+  const set = (v: unknown) => handlers.get('ole:providers:set')!(null, { prefetchRetentionDays: v })
+  expect(set(30).prefetchRetentionDays).toBe(30)
+  expect((loadSettings(file) as Record<string, unknown>).olePrefetchRetentionDays).toBe(30)
+  for (const bad of [0, 366, 2.5, -3, '45', null, Number.NaN]) {
+    expect(set(bad).prefetchRetentionDays).toBe(30)
+    expect((loadSettings(file) as Record<string, unknown>).olePrefetchRetentionDays).toBe(30)
+  }
+  expect(set(1).prefetchRetentionDays).toBe(1)
+  expect(set(365).prefetchRetentionDays).toBe(365)
+  // the default is saved as no value
+  expect(set(90).prefetchRetentionDays).toBe(90)
+  expect(loadSettings(file)).not.toHaveProperty('olePrefetchRetentionDays')
+})
+
+it('a saved change to the retention tells the session at once; other settings do not', () => {
+  const changed = vi.fn()
+  onOleRetentionChanged(changed, providersOf(loadSettings(file)))
+  handlers.get('ole:providers:set')!(null, { hideWhileSharing: true })
+  expect(changed).not.toHaveBeenCalled()
+  handlers.get('ole:providers:set')!(null, { prefetchRetentionDays: 7 })
+  expect(changed).toHaveBeenCalledTimes(1)
+  handlers.get('ole:providers:set')!(null, { prefetchRetentionDays: 7 })
+  handlers.get('ole:providers:set')!(null, { prefetchRetentionDays: 400 })
+  expect(changed).toHaveBeenCalledTimes(1)
 })

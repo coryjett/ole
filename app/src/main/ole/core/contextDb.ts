@@ -1,12 +1,12 @@
 // Ole: its own SQLite file for what it fetches during calls (#198): ole-context.db beside Yogurt's database, never
-// inside it. Prefetched records per account (accountStore.ts), the shared cache of docs, release notes and issues and
-// the search index over them (knowledge.ts). Encrypted at rest like yogurt.db (#201): the whole file, FTS5 index and
+// inside it. Prefetched records per account (accountStore.ts) and the docs search index built on a schedule
+// (docsIndex.ts). Encrypted at rest like yogurt.db (#201): the whole file, FTS5 index and
 // WAL included, with the same key. Nothing outside core/ here: the openers come in from yogurt/session.ts (the file
 // through dataProtection.ts's openSiblingDatabase, the in-memory one through sqlite.ts).
 //
 // One rule: the opener is the only judge of whether anything may be written. When it returns null (this run is not
 // encrypted: no keystore, or the person chose to run unencrypted) nothing is written. The prefetched records then live
-// in memory for the call, and the knowledge cache and its index in an in-memory database for this run; one log line
+// in memory for the call, and the docs index in an in-memory database for this run; one log line
 // says so. A plain ole-context.db left from an earlier build is deleted then (it is only a cache, refetched as needed),
 // so the retention purge, which can't open it, never leaves old records lying around; an encrypted one is kept for a
 // run that has the key again.
@@ -31,7 +31,10 @@ export type ContextDb = {
   close(): void
 }
 
-/** the schema, in one transaction as Yogurt's store does since #192 */
+/**
+ * the schema, in one transaction as Yogurt's store does since #192. The cache of lookups once shared across calls and
+ * accounts (ole_knowledge) is dropped here, so nothing from it lingers; secure_delete (prepared) zeroes its pages
+ */
 function migrate(d: Db): void {
   d.exec('BEGIN')
   try {
@@ -43,11 +46,8 @@ function migrate(d: Db): void {
         lookup TEXT NOT NULL, meeting_id TEXT, kind TEXT, name TEXT NOT NULL, server TEXT NOT NULL, server_id TEXT, tool TEXT NOT NULL,
         args TEXT NOT NULL, result TEXT NOT NULL, fetched_at INTEGER NOT NULL, ttl_ms INTEGER NOT NULL,
         PRIMARY KEY (account, lookup));
-      CREATE TABLE IF NOT EXISTS ole_knowledge (
-        lookup TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, server TEXT NOT NULL, tool TEXT NOT NULL,
-        args TEXT NOT NULL, result TEXT NOT NULL, fetched_at INTEGER NOT NULL, last_used INTEGER NOT NULL,
-        ttl_ms INTEGER NOT NULL, version TEXT, size INTEGER NOT NULL);
-      CREATE INDEX IF NOT EXISTS ole_knowledge_used ON ole_knowledge(last_used);
+      DROP INDEX IF EXISTS ole_knowledge_used;
+      DROP TABLE IF EXISTS ole_knowledge;
       CREATE VIRTUAL TABLE IF NOT EXISTS ole_docs_index USING fts5(text, meta UNINDEXED);`)
     d.exec('COMMIT')
   } catch (e) {
@@ -59,7 +59,8 @@ function migrate(d: Db): void {
 /** the pragmas and schema on an opened database; closes it and throws when that fails */
 function prepared(d: Db): Db {
   try {
-    d.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON')
+    // secure_delete: what a purge or a dropped table removes is overwritten, not left in free pages
+    d.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON')
     migrate(d)
   } catch (e) { d.close(); throw e }
   return d
@@ -114,7 +115,7 @@ export function createContextDb(o: {
     get() {
       const d = openDisk()
       if (d) return { db: d, persistent: true }
-      if (!warned) { warned = true; log('ole context: this run is not encrypted, so prefetched records and looked-up docs are not saved (kept in memory only)') }
+      if (!warned) { warned = true; log('ole context: this run is not encrypted, so prefetched records and the docs index are not saved (kept in memory only)') }
       memory ??= prepared(o.memory())
       return { db: memory, persistent: false }
     },

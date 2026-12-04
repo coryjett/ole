@@ -183,14 +183,10 @@ describe('the one lookup entry point (#198)', () => {
   it('then docs (never with a name), then the servers allowed to get names; a person never goes to docs', async () => {
     const call = vi.fn(async (name: string, args: string) => `${name} ${args}`)
     const live = createLiveLookup({ call, tools: () => [docs, people], store: () => null, account: () => null, after: () => {} })
-    const put = vi.fn()
-    const knowledge = { get: () => undefined, put, mostUsed: () => [] }
-    const finder = createFinder({ live, tools: () => [docs, people], store: () => null, names: () => ['Example Org', 'Dana Whitfield'], knowledgeServers: () => new Set(['docs']), knowledge: () => knowledge })
+    const finder = createFinder({ live, tools: () => [docs, people], store: () => null, names: () => ['Example Org', 'Dana Whitfield'] })
     const f = await finder.find({ kind: 'product', query: 'Does Example Org get SAML in Gateway 2.3?' })
     expect(f.hits[0]).toMatchObject({ from: 'docs' })
     expect(call.mock.calls[0][1]).toBe('{"query":"get SAML 2.3"}')
-    // the docs answer is shared: it came from a knowledge server's docs tool
-    expect(put).toHaveBeenCalledWith(expect.objectContaining({ kind: 'answer', source: 'docs' }))
     const p = await finder.find({ kind: 'person', query: 'Dana Whitfield' })
     expect(p.hits.map(h => h.from)).toEqual(['server'])
     expect(call.mock.calls.at(-1)![0]).toBe('src__search_people')
@@ -211,15 +207,25 @@ describe('the one lookup entry point (#198)', () => {
     expect(docsQuery('how does sso work for dana', ['Dana Whitfield'])).toBe('sso work')
   })
 
-  it('docs on a server not marked as knowledge are never asked, and nothing is shared', async () => {
-    const call = vi.fn(async () => 'docs page')
-    const put = vi.fn()
-    const live = createLiveLookup({ call, tools: () => [docs], store: () => null, account: () => null, after: () => {} })
-    const finder = createFinder({ live, tools: () => [docs], store: () => null, names: () => [], knowledgeServers: () => new Set(), knowledge: () => ({ get: () => undefined, put, mostUsed: () => [] }) })
-    const f = await finder.find({ kind: 'product', query: 'saml setup' })
-    expect(f.hits).toEqual([])
+  it('a docs answer is kept for its call only: the next call, whatever its account, asks again (nothing shared)', async () => {
+    const call = vi.fn(async () => 'SAML setup page')
+    let account = 'Acme'
+    const live = createLiveLookup({ call, tools: () => [docs], store: () => null, account: () => account, after: () => {} })
+    const finder = createFinder({ live, tools: () => [docs], store: () => null, names: () => [] })
+    expect((await finder.find({ kind: 'product', query: 'saml setup' })).hits[0]).toMatchObject({ from: 'docs', result: 'SAML setup page' })
+    live.newCall(); finder.newCall(); account = 'Globex'
+    expect((await finder.find({ kind: 'product', query: 'saml setup' })).hits[0]).toMatchObject({ from: 'docs' })
+    expect(call).toHaveBeenCalledTimes(2)
+  })
+
+  it('a docs search that says customer data, or may receive names, is never asked as docs', async () => {
+    const call = vi.fn(async () => 'page')
+    const customerDocs = tool('search_docs', { serverId: 'crm', serverName: 'CRM', description: '[CRM] Search account documents', openWorld: true })
+    const namedDocs = tool('search_knowledge', { description: 'Knowledge records by organization', openWorld: false })
+    const live = createLiveLookup({ call, tools: () => [customerDocs, namedDocs], store: () => null, account: () => null, after: () => {} })
+    const finder = createFinder({ live, tools: () => [customerDocs, namedDocs], store: () => null, names: () => [] })
+    await finder.find({ kind: 'product', query: 'saml setup' })
     expect(call).not.toHaveBeenCalled()
-    expect(put).not.toHaveBeenCalled()
   })
 
   it('a per-minute cap drops lookups past it, and says so in the numbers', async () => {
