@@ -101,6 +101,17 @@ export async function discardResumeCopies(files: readonly string[]) {
   for (const f of files) await rm(f, { force: true })
 }
 
+/**
+ * A resume that never started: when it opened the folder itself (copies, from openForResume), its decrypted tracks go,
+ * then the folder unless it holds parts. When it never opened it (null), nothing is touched; the start-up sealing
+ * deals with whatever is there.
+ */
+export async function cleanupFailedResume(workDir: string, copies: readonly string[] | null): Promise<'untouched' | 'removed' | 'parts'> {
+  if (!copies) return 'untouched'
+  await discardResumeCopies(copies)
+  return removeWorkDir(workDir)
+}
+
 /** a meeting's working folder goes with its recording (deleteRecording); one with parts is kept (failed), like the meeting folder's */
 export async function removeWorkDir(dir: string): Promise<'removed' | 'parts'> {
   if (hasParts(dir)) return 'parts'
@@ -111,8 +122,8 @@ export async function removeWorkDir(dir: string): Promise<'removed' | 'parts'> {
 /**
  * At start: recordings a quit or crash left in working folders are joined (when they have parts) and sealed, each on
  * its own; one failing never stops the others. busy: a meeting that is recording again (left alone). A folder whose
- * meeting no longer exists (known false) is deleted, its plain audio belonging to nothing, unless it holds parts never
- * joined; known 'unknown' (the store failed) leaves it.
+ * meeting no longer exists (known false) is deleted, its plain audio belonging to nothing; one that holds parts never
+ * joined is kept with its audio sealed in place; known 'unknown' (the store failed) leaves it as it is.
  */
 export async function settleWorkFolders(dataDir: string, o: { key: Uint8Array; join: (dir: string) => Promise<void>; busy: (id: string) => boolean; known: (id: string) => boolean | 'unknown'; log?: (message: string, error?: unknown) => void }) {
   const root = recordingRoot(dataDir)
@@ -124,8 +135,12 @@ export async function settleWorkFolders(dataDir: string, o: { key: Uint8Array; j
       // the store couldn't say: never taken as gone
       if (known === 'unknown') continue
       if (!known) {
-        // parts never joined may hold words the transcript lacks: kept even without a meeting
-        if (hasParts(dir)) { o.log?.('a working folder with parts never joined has no meeting; kept'); continue }
+        // parts never joined may hold words the transcript lacks: kept even without a meeting, but sealed where they are
+        if (hasParts(dir)) {
+          const sealed = await sealAudioInPlace(dir, o.key)
+          o.log?.(`a working folder with parts never joined has no meeting; kept, ${sealed.sealed} files sealed, ${sealed.failed} failed and left as they were`)
+          continue
+        }
         await rm(dir, { recursive: true, force: true })
         continue
       }
@@ -133,6 +148,19 @@ export async function settleWorkFolders(dataDir: string, o: { key: Uint8Array; j
       await sealRecording(dir, join(dataDir, 'meetings', id), o.key, o.log)
     } catch (e) { o.log?.('a left-over recording could not be finished; kept for the next start', errorForLog(e)) }
   }
+}
+
+/** every plain audio file in a folder and its original/, sealed in place (each verified before the plain one goes) */
+async function sealAudioInPlace(dir: string, key: Uint8Array): Promise<{ sealed: number; failed: number }> {
+  const r = { sealed: 0, failed: 0 }
+  for (const d of [dir, join(dir, 'original')]) {
+    for (const f of list(d).filter((x) => AUDIO_FILE.test(x))) {
+      const file = join(d, f)
+      if (isSealedFile(file)) continue
+      try { await sealInPlace(file, key); r.sealed++ } catch { r.failed++ }
+    }
+  }
+  return r
 }
 
 /** a meeting folder's files that are sealed at rest: the tracks, the originals a join kept, Ole's files */

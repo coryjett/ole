@@ -57,7 +57,7 @@ import { protectFromCapture, shouldProtect } from './ole/yogurt/capture'
 import { openOleDataStore, quitUnopened } from './ole/yogurt/dataKeystore'
 import { filesKey } from './ole/yogurt/dataProtection'
 import { isSealedFile, sealVerifiedTo } from './ole/yogurt/fileCrypt'
-import { discardResumeCopies, removeWorkDir, makeWorkDir, migrateMeetingFolders, openForResume, openSealedTrack, sealRecording, settleWorkFolders, workDirOf } from './ole/yogurt/audioAtRest'
+import { cleanupFailedResume, makeWorkDir, migrateMeetingFolders, openForResume, openSealedTrack, sealRecording, settleWorkFolders, workDirOf } from './ole/yogurt/audioAtRest'
 import { loginItemOn, openedAtLogin, setLoginItem, syncLoginItem } from './loginItem'
 import { createMedia } from './media'
 import { createTray, linuxTrayHost } from './tray'
@@ -917,11 +917,11 @@ app.whenReady().then(() => {
     } finally {
       clearTimeout(timer)
       // Ole (#204): a resume that never started takes back only the tracks it decrypted, while it still holds the lock
-      if (!started && filesKey() && activeMeeting()?.id !== id) {
+      // only when this resume opened the folder itself; otherwise it is left to the start-up sealing
+      if (!started && resumeCopies && filesKey() && activeMeeting()?.id !== id) {
         try {
-          if (resumeCopies) await discardResumeCopies(resumeCopies)
           // fail closed: a working folder without parts holds nothing that isn't sealed elsewhere
-          await removeWorkDir(workDirOf(userDataDir(), id))
+          await cleanupFailedResume(workDirOf(userDataDir(), id), resumeCopies)
         } catch (e) { console.warn('DATA', 'removing a resume\'s decrypted tracks failed', e instanceof Error ? e.name : 'error') }
       }
       resumingId = null; analysis.release(!started)

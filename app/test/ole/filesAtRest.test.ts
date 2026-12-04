@@ -208,7 +208,7 @@ describe("the recorder's working folder", () => {
     expect(existsSync(join(data, 'meetings'))).toBe(false)
   })
 
-  it('a gone meeting\'s working folder with parts never joined is kept, and a store error never counts as gone', async () => {
+  it('a gone meeting\'s working folder with parts never joined is kept sealed, and a store error never counts as gone', async () => {
     const data = tmp(), a = workDirOf(data, ID), b = workDirOf(data, '00000000-0000-4000-8000-000000000210')
     mkdirSync(a, { recursive: true }); mkdirSync(b, { recursive: true })
     writeFileSync(join(a, 'part.1.json'), '{}'); writeFileSync(join(a, 'me.1.m4a'), m4a(100))
@@ -216,23 +216,33 @@ describe("the recorder's working folder", () => {
     const logged: string[] = []
     await settleWorkFolders(data, { key: KEY, busy: () => false, known: (id) => (id === ID ? false : 'unknown'), join: async () => { throw new Error('no join for a gone meeting') }, log: (m) => logged.push(m) })
     expect(readdirSync(a).sort()).toEqual(['me.1.m4a', 'part.1.json'])
+    // kept, but no plain audio: the part is sealed where it is
+    expect(isSealedFile(join(a, 'me.1.m4a'))).toBe(true)
+    expect(readFileSync(join(a, 'me.1.m4a')).includes('ftyp')).toBe(false)
+    // the store failed: untouched, still plain
     expect(readdirSync(b)).toEqual(['me.m4a'])
-    expect(logged.join()).toContain('kept')
+    expect(isSealedFile(join(b, 'me.m4a'))).toBe(false)
+    expect(logged.join()).toContain('1 files sealed')
   })
 
-  it('the sweep after a failed resume removes a working folder without parts and keeps one with parts', async () => {
-    const { removeWorkDir } = await import('../../src/main/ole/yogurt/audioAtRest')
+  it('the sweep after a failed resume: removes a folder it opened, keeps parts, and touches nothing it never opened', async () => {
+    const { cleanupFailedResume } = await import('../../src/main/ole/yogurt/audioAtRest')
     const data = tmp(), work = workDirOf(data, ID), meeting = join(data, 'meetings', ID)
     mkdirSync(meeting, { recursive: true })
     writeFileSync(join(meeting, 'me.m4a'), m4a(500))
     await sealInPlace(join(meeting, 'me.m4a'), KEY)
-    const copies = await openForResume(meeting, work, KEY)
-    await discardResumeCopies(copies)
-    expect(await removeWorkDir(work)).toBe('removed')
+    expect(await cleanupFailedResume(work, await openForResume(meeting, work, KEY))).toBe('removed')
     expect(existsSync(work)).toBe(false)
-    mkdirSync(work, { recursive: true }); writeFileSync(join(work, 'part.1.json'), '{}')
-    expect(await removeWorkDir(work)).toBe('parts')
-    expect(existsSync(join(work, 'part.1.json'))).toBe(true)
+    // opened, then parts appeared: the folder stays
+    const copies = await openForResume(meeting, work, KEY)
+    writeFileSync(join(work, 'part.1.json'), '{}')
+    expect(await cleanupFailedResume(work, copies)).toBe('parts')
+    expect(readdirSync(work)).toEqual(['part.1.json'])
+    // failed before it opened (openForResume refused or never ran): nothing touched
+    writeFileSync(join(work, 'me.m4a'), 'unsealed recording')
+    await expect(openForResume(meeting, work, KEY)).rejects.toThrow()
+    expect(await cleanupFailedResume(work, null)).toBe('untouched')
+    expect(readdirSync(work).sort()).toEqual(['me.m4a', 'part.1.json'])
   })
 
   it('deleting a recording removes its working folder too, unless that holds parts never joined', async () => {
