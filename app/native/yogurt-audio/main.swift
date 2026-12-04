@@ -17,7 +17,11 @@
 //   {"t":"speech","track":"me"|"them","final":bool,"startMs","endMs","text","words":[{"text","startMs","endMs"}]}  Apple's on-device speech (record --speech LOCALE, macOS 26)
 // yogurt-audio speech-locales → {"available","supported":[bcp47],"installed":[bcp47]}; speech-install LOCALE → {"installed":bool}
 // stdin: pause, resume, stop (end of input also stops), mic UID or mic auto (switch without stopping). Problems go to stderr.
+// Ole (#204 follow-up): --sealed (record, join, inspect): keys come first on stdin (see Sealing below) and the files are
+// written and read sealed in Ole's format; without it everything is exactly as before.
 import AVFoundation
+import CryptoKit
+import UniformTypeIdentifiers
 import Speech
 import CoreAudio
 import Darwin
@@ -64,6 +68,177 @@ func send(_ obj: [String: Any], payload: Data? = nil) {
   outQ.async { if !writeAll(d) { work.async { recorder.finish() } } }
 }
 
+// MARK: Sealing (Ole, #204 follow-up)
+// With --sealed, Yogurt sends keys on stdin before anything else, never in argv or env:
+//   key NAME HEX      the 32-byte key of a sealed file already in DIR (join and inspect read it)
+//   new KEY HEADER    a fresh key and its 78-byte header (hex), one per file this run creates
+//   go                the end of the keys (record's commands follow)
+// A new file is the header, then records: plain length n (u32 BE, 1 to 1 MiB) | ciphertext | 16-byte tag, record i
+// sealed with AES-256-GCM under the file's key, IV 4 zero bytes then i (u64 BE). The m4a is written as fragmented MP4
+// through AVAssetWriter's segment output (5 s segments, each one record), since a sealed file can't be seeked back into
+// to write a moov at the end; a crash cuts at most the last record, so a reader keeps every whole segment before it.
+// Yogurt turns the stream into a finished file (version 1: 64 KiB blocks, plain size in the header) when the recording
+// ends; openSealed here reads both. Keys are never logged.
+
+let sealedRun = args.contains("--sealed")
+let sealedMagic = Data("OLEFILE".utf8) + Data([0])
+let sealedHeaderSize = 78
+let sealedRecordMax = 1 << 20
+
+final class SealKeys {
+  let lock = NSLock()
+  var known: [String: SymmetricKey] = [:]
+  var fresh: [(SymmetricKey, Data)] = []
+  func key(for url: URL) -> SymmetricKey? { lock.lock(); defer { lock.unlock() }; return known[url.lastPathComponent] }
+  /// the next fresh key and header, remembered under the file's name so this run can read back what it wrote
+  func take(for url: URL) -> (SymmetricKey, Data)? {
+    lock.lock(); defer { lock.unlock() }
+    guard !fresh.isEmpty else { return nil }
+    let f = fresh.removeFirst()
+    known[url.lastPathComponent] = f.0
+    return f
+  }
+  /// a file renamed in this run (a join's new track over the old one): its key goes with it
+  func moved(_ from: URL, _ to: URL) { lock.lock(); defer { lock.unlock() }; if let k = known.removeValue(forKey: from.lastPathComponent) { known[to.lastPathComponent] = k } }
+}
+let sealKeys = SealKeys()
+
+func hexData(_ s: Substring) -> Data? {
+  guard s.count % 2 == 0 else { return nil }
+  var d = Data(capacity: s.count / 2)
+  var i = s.startIndex
+  while i < s.endIndex {
+    let j = s.index(i, offsetBy: 2)
+    guard let b = UInt8(s[i..<j], radix: 16) else { return nil }
+    d.append(b); i = j
+  }
+  return d
+}
+
+/// --sealed: the keys, up to "go"; anything else is refused before a byte is written
+func readSealKeys() {
+  while let line = readLine() {
+    let p = line.trimmingCharacters(in: .whitespaces).split(separator: " ")
+    if p.count == 1, p[0] == "go" { return }
+    if p.count == 3, p[0] == "key", let k = hexData(p[2]), k.count == 32 { sealKeys.known[String(p[1])] = SymmetricKey(data: k); continue }
+    if p.count == 3, p[0] == "new", let k = hexData(p[1]), k.count == 32, let h = hexData(p[2]), h.count == sealedHeaderSize, h.prefix(8) == sealedMagic, h[h.startIndex + 8] == 2 {
+      sealKeys.fresh.append((SymmetricKey(data: k), h)); continue
+    }
+    fail("sealed: unexpected line among the keys")
+  }
+}
+
+func blockNonce(_ i: UInt64) -> AES.GCM.Nonce {
+  var iv = Data(count: 4)
+  withUnsafeBytes(of: i.bigEndian) { iv.append(contentsOf: $0) }
+  return try! AES.GCM.Nonce(data: iv)
+}
+
+/// A file being written sealed: each append is a record (a segment is split only past 1 MiB)
+final class SealedWriter {
+  let url: URL
+  let fh: FileHandle
+  let key: SymmetricKey
+  var index: UInt64 = 0
+  var failed = false
+  let lock = NSLock()
+  /// replace false refuses a file that is there (a later part never touches what exists)
+  init?(url: URL, key: SymmetricKey, header: Data, replace: Bool) {
+    let fd = open(url.path, O_WRONLY | O_CREAT | (replace ? O_TRUNC : O_EXCL), 0o600)
+    guard fd >= 0 else { log("can't write \(url.lastPathComponent)"); return nil }
+    self.url = url; self.key = key
+    fh = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    do { try fh.write(contentsOf: header) } catch { log("can't write \(url.lastPathComponent)"); return nil }
+  }
+  func append(_ d: Data) {
+    lock.lock(); defer { lock.unlock() }
+    if failed { return }
+    var at = d.startIndex
+    while at < d.endIndex {
+      let end = min(d.endIndex, at + sealedRecordMax)
+      let chunk = d[at..<end]
+      do {
+        let box = try AES.GCM.seal(chunk, using: key, nonce: blockNonce(index))
+        var rec = Data(capacity: 4 + chunk.count + 16)
+        withUnsafeBytes(of: UInt32(chunk.count).bigEndian) { rec.append(contentsOf: $0) }
+        rec.append(box.ciphertext); rec.append(box.tag)
+        try fh.write(contentsOf: rec)
+        index += 1
+      } catch { failed = true; log("\(url.lastPathComponent): can't write a sealed record"); return }
+      at = end
+    }
+  }
+  func close() { lock.lock(); defer { lock.unlock() }; try? fh.synchronize(); try? fh.close() }
+}
+
+/// AVAssetWriter's segments (fragmented MP4) into a sealed file, one record each
+final class SegmentSink: NSObject, AVAssetWriterDelegate {
+  let file: SealedWriter
+  init(_ file: SealedWriter) { self.file = file }
+  func assetWriter(_ writer: AVAssetWriter, didOutputSegmentData segmentData: Data, segmentType: AVAssetSegmentType, segmentReport: AVAssetSegmentReport?) { file.append(segmentData) }
+}
+
+func openRecord(_ key: SymmetricKey, _ i: UInt64, _ sealed: Data) -> Data? {
+  guard sealed.count >= 16 else { return nil }
+  let body = sealed.prefix(sealed.count - 16), tag = sealed.suffix(16)
+  guard let box = try? AES.GCM.SealedBox(nonce: blockNonce(i), ciphertext: body, tag: tag) else { return nil }
+  return try? AES.GCM.open(box, using: key)
+}
+
+/// A sealed file's plain bytes (either version) with its key. A stream cut by a crash gives every whole record before the cut.
+func openSealedData(_ b: Data, key: SymmetricKey) -> Data? {
+  let b = Data(b)
+  guard b.count >= sealedHeaderSize, b.prefix(8) == sealedMagic else { return nil }
+  func u32(_ at: Int) -> Int { b[at..<at + 4].reduce(0) { $0 << 8 | Int($1) } }
+  func u64(_ at: Int) -> UInt64 { b[at..<at + 8].reduce(0) { $0 << 8 | UInt64($1) } }
+  var out = Data()
+  switch b[8] {
+  case 1:
+    let log2 = Int(b[9])
+    guard (12...24).contains(log2) else { return nil }
+    let block = 1 << log2
+    guard u64(10) <= UInt64(b.count) else { return nil }
+    var left = Int(u64(10)), at = sealedHeaderSize, i: UInt64 = 0
+    while left > 0 {
+      let n = min(left, block), end = at + n + 16
+      guard end <= b.count, let p = openRecord(key, i, b[at..<end]) else { return nil }
+      out.append(p); at = end; left -= n; i += 1
+    }
+    return at == b.count ? out : nil
+  case 2:
+    var at = sealedHeaderSize, i: UInt64 = 0
+    while at < b.count {
+      if b.count - at < 4 { break }
+      let n = u32(at), end = at + 4 + n + 16
+      // a cut last record (too short, zeros, or a tag that fails at the very end) is where a crash stopped
+      if n == 0 || end > b.count { if n > sealedRecordMax && end < b.count { return nil }; break }
+      if n > sealedRecordMax { return nil }
+      if let p = openRecord(key, i, b[at + 4..<end]) { out.append(p) } else if end == b.count { break } else { return nil }
+      at = end; i += 1
+    }
+    return out
+  default: return nil
+  }
+}
+
+/// the plain bytes of a file this run has the key of; nil when it has none (the file is read as it is)
+func sealedBytes(_ url: URL) -> Data?? {
+  guard let key = sealKeys.key(for: url) else { return nil }
+  guard let raw = try? Data(contentsOf: url) else { return .some(nil) }
+  return .some(openSealedData(raw, key: key))
+}
+
+/// A sealed track decoded in memory to 48 kHz mono, a buffer at a time into each; the frames, nil when it can't be read
+func decodeSealed48(_ data: Data, _ each: (AVAudioPCMBuffer) -> Bool) -> Int64? {
+  guard let memory = MemoryAudio(data, client: mono48) else { return nil }
+  var total: Int64 = 0
+  while let b = memory.read(4800), b.frameLength > 0 {
+    total += Int64(b.frameLength)
+    if !each(b) { return nil }
+  }
+  return memory.failed ? nil : total
+}
+
 // MARK: one track: a file and a stream
 
 let mono16 = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
@@ -105,6 +280,8 @@ final class Track {
   let url: URL
   var writer: AVAssetWriter?
   var input: AVAssetWriterInput?
+  /// Ole (#204 follow-up): in a sealed run, where the writer's segments go
+  var sink: SegmentSink?
   var conv16: AVAudioConverter?, conv48: AVAudioConverter?
   var srcRate: Double = 0
   var pts: Int64 = 0
@@ -128,6 +305,7 @@ final class Track {
   init(_ name: String, file: URL) { self.name = name; fresh = true; url = file }
 
   func openWriter() {
+    if sealedRun { openSealedWriter(); return }
     // part 0 starts a meeting's folder fresh; a later part never touches what is there
     if fresh { try? FileManager.default.removeItem(at: url) }
     // HE-AAC keeps the same playable container and crash-safe fragments. Some encoders require 32 kHz.
@@ -152,6 +330,35 @@ final class Track {
 
   /// A new run of audio (start, resume, a rebuilt device): times follow the meeting clock again
   func resync() { flushPending(); baseMs = nil }
+
+  /// Ole (#204 follow-up): the same HE-AAC, written as fragmented MP4 through the segment output into a sealed file
+  func openSealedWriter() {
+    guard let (key, header) = sealKeys.take(for: url) else { log("no key for \(url.lastPathComponent)"); return }
+    var made = false
+    for rate in [48000, 32000] {
+      guard let file = SealedWriter(url: url, key: key, header: header, replace: fresh || made) else { return }
+      made = true
+      let w = AVAssetWriter(contentType: UTType.mpeg4Movie)
+      w.outputFileTypeProfile = .mpeg4AppleHLS
+      w.preferredOutputSegmentInterval = CMTime(value: 5, timescale: 1)
+      w.initialSegmentStartTime = .zero
+      let s = SegmentSink(file)
+      w.delegate = s
+      let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC_HE, AVSampleRateKey: rate,
+                                    AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 16000]
+      guard w.canApply(outputSettings: settings, forMediaType: .audio) else { file.close(); continue }
+      let i = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
+      i.expectsMediaDataInRealTime = true
+      guard w.canAdd(i) else { file.close(); continue }
+      w.add(i)
+      guard w.startWriting() else { log("can't start HE-AAC at \(rate): \(w.error?.localizedDescription ?? "")"); file.close(); continue }
+      w.startSession(atSourceTime: .zero)
+      writer = w; input = i; sink = s
+      return
+    }
+    if made { try? FileManager.default.removeItem(at: url) }
+    log("can't start HE-AAC audio for \(url.lastPathComponent)")
+  }
 
   /// heardMs: when the device heard this buffer, on meeting time, if it says
   func append(_ buf: AVAudioPCMBuffer, heardMs: Double? = nil) {
@@ -233,17 +440,22 @@ final class Track {
     return min(1, max(0, (db + 60) / 60)).rounded(toPlaces: 3)
   }
 
-  var writerCompleted: Bool { writer?.status == .completed }
-  func cancel() { writer?.cancelWriting(); try? FileManager.default.removeItem(at: url) }
+  var writerCompleted: Bool { writer?.status == .completed && !(sink?.file.failed ?? false) }
+  func cancel() { writer?.cancelWriting(); sink?.file.close(); try? FileManager.default.removeItem(at: url) }
 
   func finish(_ group: DispatchGroup) {
     flushPending()
     guard let writer, let input else { return }
     if writer.status != .writing { return }
-    if pts == 0 { writer.cancelWriting(); try? FileManager.default.removeItem(at: url); return }
+    if pts == 0 { writer.cancelWriting(); sink?.file.close(); try? FileManager.default.removeItem(at: url); return }
     input.markAsFinished()
     group.enter()
-    writer.finishWriting { if writer.status != .completed { log("\(self.name): \(writer.error?.localizedDescription ?? "not finished")") }; group.leave() }
+    writer.finishWriting {
+      if writer.status != .completed { log("\(self.name): \(writer.error?.localizedDescription ?? "not finished")") }
+      // the last segment has gone out: the sealed file is complete
+      self.sink?.file.close()
+      group.leave()
+    }
   }
 }
 
@@ -921,9 +1133,9 @@ func joinParts(_ dir: URL) -> Int32 {
     // a join that died after replacing the main file but before removing the parts: the main file already covers every
     // part, so appending them again would repeat audio. Just clean up.
     if let first = parts.first, first.0 == 0 {
-      let mainEnd = CMTimeGetSeconds(AVURLAsset(url: first.1).duration)
+      let mainEnd = audioSeconds(first.1)
       let covered = parts.dropFirst().allSatisfy { p in
-        let d = CMTimeGetSeconds(AVURLAsset(url: p.1).duration)
+        let d = audioSeconds(p.1)
         return d.isFinite && p.2 / 1000 < mainEnd - 0.001 && p.2 / 1000 + d <= mainEnd + 0.1
       }
       if mainEnd.isFinite && covered {
@@ -945,6 +1157,18 @@ func joinParts(_ dir: URL) -> Int32 {
     for (n, url, startMs) in parts {
       // a recorder that died before writing a byte (it crashed as it started) leaves an empty part: nothing to keep
       if n > 0, ((try? fm.attributesOfItem(atPath: url.path)[.size]) as? Int) == 0 { log("join: \(url.lastPathComponent) is empty; skipped"); continue }
+      // Ole (#204 follow-up): a sealed part is opened with its key and decoded in memory; a stream a crash cut keeps its whole segments
+      if case .some(let sealed) = sealedBytes(url) {
+        guard let sealed else { log("join: unreadable \(url.lastPathComponent); keeping all parts"); unreadable = true; break }
+        if n > 0 && sealed.isEmpty { log("join: \(url.lastPathComponent) is empty; skipped"); continue }
+        let target = Int64(startMs * 48)
+        out.padTo(target)
+        if out.pts < target { unreadable = true; break }
+        let got = decodeSealed48(sealed) { b in let before = out.pts; out.write(b); return out.pts - before == Int64(b.frameLength) }
+        if got == nil { log("join: can't read \(url.lastPathComponent)"); unreadable = true; break }
+        used += 1
+        continue
+      }
       let asset = AVURLAsset(url: url)
       guard let src = asset.tracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset) else { log("join: unreadable \(url.lastPathComponent); keeping all parts"); unreadable = true; break }
       let o = AVAssetReaderTrackOutput(track: src, outputSettings: [
@@ -981,11 +1205,18 @@ func joinParts(_ dir: URL) -> Int32 {
       for (_, url, _) in parts { try retainAudio(url, in: dir) }
       if fm.fileExists(atPath: main.path) { _ = try fm.replaceItemAt(main, withItemAt: tmp) } else { try fm.moveItem(at: tmp, to: main) }
     } catch { log("join: can't write \(main.path): \(error.localizedDescription)"); failed = true; continue }
+    sealKeys.moved(tmp, main)
     // part.N.json is shared by both tracks, so it goes after the last one
     for (n, url, _) in parts where n > 0 { try? fm.removeItem(at: url); joinedParts.insert(n) }
   }
   if !failed { for n in joinedParts { try? fm.removeItem(at: dir.appendingPathComponent("part.\(n).json")) } }
   return failed ? 1 : 0
+}
+
+/// A track's length in seconds: the container's for a plain file, decoded in memory for a sealed one (Ole, #204 follow-up)
+func audioSeconds(_ url: URL) -> Double {
+  if case .some = sealedBytes(url) { return decodedAudio(url).map { $0 / 1000 } ?? .nan }
+  return CMTimeGetSeconds(AVURLAsset(url: url).duration)
 }
 
 /// Read-only append offset. Existing parts must be joined successfully before another session starts.
@@ -997,6 +1228,15 @@ func inspectAudio(_ dir: URL) {
     let parts = partsOf(name, in: dir)
     guard !parts.contains(where: { $0.0 > 0 }) else { fail("inspect: recording still has unjoined parts") }
     for (_, url, _) in parts {
+      // Ole (#204 follow-up): a sealed track's length, decoded in memory with its key
+      if case .some(let sealed) = sealedBytes(url) {
+        guard let sealed, let frames = decodeSealed48(sealed, { _ in true }) else { fail("inspect: unreadable \(url.lastPathComponent)") }
+        let ms = Double(frames) / 48
+        duration = max(duration, ms)
+        tracks[name] = ["formatID": kAudioFormatMPEG4AAC_HE, "sampleRate": 48000, "channels": 1,
+                        "bitsPerSecond": ms > 0 ? (Double(sealed.count) * 8 / (ms / 1000)).rounded() : 0, "durationMs": ms]
+        continue
+      }
       let asset = AVURLAsset(url: url)
       let seconds = CMTimeGetSeconds(asset.duration)
       guard seconds.isFinite && seconds >= 0 && !asset.tracks(withMediaType: .audio).isEmpty else { fail("inspect: unreadable \(url.lastPathComponent)") }
@@ -1032,6 +1272,15 @@ func isCompactAudio(_ url: URL) -> Bool {
 
 /// Decoding measures audible samples, not just a container header, and handles legacy AAC and HE-AAC alike.
 func decodedAudio(_ url: URL, into out: Track? = nil) -> Double? {
+  // Ole (#204 follow-up): a file this run has the key of is decoded in memory
+  if case .some(let sealed) = sealedBytes(url) {
+    guard let sealed else { return nil }
+    let frames = decodeSealed48(sealed) { b in
+      guard let out else { return true }
+      let before = out.pts; out.write(b); return out.pts - before == Int64(b.frameLength)
+    }
+    return frames.map { Double($0) / 48 }
+  }
   let asset = AVURLAsset(url: url)
   guard let track = asset.tracks(withMediaType: .audio).first, let reader = try? AVAssetReader(asset: asset) else { return nil }
   let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
@@ -1087,6 +1336,8 @@ func argValue(_ name: String) -> String? {
 // It opens no devices and waits before finishWriting, so a test can inspect/kill a genuinely unfinished file.
 if args.count >= 2, args[1] == "writer-probe" {
   guard testing, let output = argValue("--dir"), let mic = argValue("--me"), let call = argValue("--them") else { fail("writer-probe requires YOGURT_AUDIO_TEST=1 and fixture paths") }
+  // Ole (#204 follow-up): --sealed probes the sealed writer the same way
+  if sealedRun { readSealKeys() }
   let dir = URL(fileURLWithPath: output)
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
   var sources: [(AVAudioFile, Track)] = []
@@ -1110,7 +1361,7 @@ if args.count >= 2, args[1] == "writer-probe" {
     usleep(100_000)
   }
   send(["t": "writer-fed", "inputMs": sources.map { Double($0.0.length) / $0.0.processingFormat.sampleRate * 1000 }.max() ?? 0,
-        "fragmentMs": CMTimeGetSeconds(sources[0].1.writer!.movieFragmentInterval) * 1000])
+        "fragmentMs": sealedRun ? 5000 : CMTimeGetSeconds(sources[0].1.writer!.movieFragmentInterval) * 1000])
   // Only an explicit finish finalizes. EOF/kill preserves the same unfinished bytes as a recorder crash.
   if readLine() == "finish" {
     let done = DispatchGroup(); for (_, track) in sources { track.finish(done) }; done.wait()
@@ -1125,11 +1376,14 @@ final class MemoryAudio {
   var ext: ExtAudioFileRef?
   let format: AVAudioFormat
   var failed = false
-  init?(_ data: Data) {
+  /// what the AudioFile callbacks read from: this decode's own (a join decodes one file after another)
+  let box = MemoryAudioBox()
+  /// client: the format to read in (a join reads 48 kHz mono); nil for the file's own rate and channels
+  init?(_ data: Data, client wanted: AVAudioFormat? = nil) {
     self.data = data
     var fid: AudioFileID?
-    let me = Unmanaged.passUnretained(MemoryAudioBox.shared).toOpaque()
-    MemoryAudioBox.shared.data = data
+    let me = Unmanaged.passUnretained(box).toOpaque()
+    box.data = data
     let read: AudioFile_ReadProc = { box, position, count, buffer, actual in
       let d = Unmanaged<MemoryAudioBox>.fromOpaque(box).takeUnretainedValue().data
       let start = Int(position)
@@ -1148,7 +1402,7 @@ final class MemoryAudio {
     var src = AudioStreamBasicDescription()
     var sz = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
     guard ExtAudioFileGetProperty(e, kExtAudioFileProperty_FileDataFormat, &sz, &src) == noErr, src.mSampleRate > 0,
-          let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: src.mSampleRate, channels: max(1, src.mChannelsPerFrame), interleaved: false) else { ExtAudioFileDispose(e); AudioFileClose(fid); return nil }
+          let fmt = wanted ?? AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: src.mSampleRate, channels: max(1, src.mChannelsPerFrame), interleaved: false) else { ExtAudioFileDispose(e); AudioFileClose(fid); return nil }
     var client = fmt.streamDescription.pointee
     guard ExtAudioFileSetProperty(e, kExtAudioFileProperty_ClientDataFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &client) == noErr else { ExtAudioFileDispose(e); AudioFileClose(fid); return nil }
     format = fmt
@@ -1166,8 +1420,8 @@ final class MemoryAudio {
   }
   deinit { if let ext { ExtAudioFileDispose(ext) }; if let file { AudioFileClose(file) } }
 }
-/** what the AudioFile callbacks read from (one decode per process) */
-final class MemoryAudioBox { static let shared = MemoryAudioBox(); var data = Data() }
+/** what the AudioFile callbacks read from */
+final class MemoryAudioBox { var data = Data() }
 // Tests: where buffers go on Apple speech's timeline, "ms frames" lines in, one start sample per line out
 if args.count >= 3, args[1] == "speech-clock", let rate = Double(args[2]) {
   var c = SpeechClock(rate: rate)
@@ -1293,9 +1547,11 @@ if args.count >= 2, args[1] == "speech-locales" || args[1] == "speech-install" {
   #endif
 }
 guard args.count >= 4, (args[1] == "record" || args[1] == "join" || args[1] == "inspect" || args[1] == "compact"), let dirArg = argValue("--dir") else {
-  fail("usage: yogurt-audio record --dir DIR [--part N --start-ms X] [--speech LOCALE] | join --dir DIR | inspect --dir DIR | compact --dir DIR --out STAGING | speech-locales | speech-install LOCALE")
+  fail("usage: yogurt-audio record --dir DIR [--part N --start-ms X] [--speech LOCALE] [--sealed] | join --dir DIR [--sealed] | inspect --dir DIR [--sealed] | compact --dir DIR --out STAGING | speech-locales | speech-install LOCALE")
 }
 let dir = URL(fileURLWithPath: dirArg)
+// Ole (#204 follow-up): the keys come first on stdin; the files are then written and read sealed
+if sealedRun { readSealKeys() }
 if args[1] == "inspect" { inspectAudio(dir); exit(0) }
 if args[1] == "compact" {
   guard let output = argValue("--out") else { fail("compact: --out is required") }

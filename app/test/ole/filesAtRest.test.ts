@@ -151,19 +151,22 @@ describe("the recorder's working folder", () => {
     expect(readFileSync(join(work2, 'them.m4a')).equals(audio)).toBe(true)
   })
 
-  it('a resumed recording gets the old tracks back in its working folder, decrypted there only', async () => {
+  it('a resumed recording gets the old tracks back in its working folder, still sealed (a plain one is sealed on its way in)', async () => {
     const data = tmp(), work = workDirOf(data, ID), meeting = join(data, 'meetings', ID)
     mkdirSync(meeting, { recursive: true })
-    const me = m4a(70_000)
+    const me = m4a(70_000), them = m4a(30_000)
     writeFileSync(join(meeting, 'me.m4a'), me)
     await sealInPlace(join(meeting, 'me.m4a'), KEY)
+    // not migrated yet
+    writeFileSync(join(meeting, 'them.m4a'), them)
     await openForResume(meeting, work, KEY)
-    expect(readFileSync(join(work, 'me.m4a')).equals(me)).toBe(true)
+    assertNothingPlain(work)
+    expect((await readAll((await openSealedTrack(join(work, 'me.m4a'), KEY))!.range())).equals(me)).toBe(true)
+    expect((await readAll((await openSealedTrack(join(work, 'them.m4a'), KEY))!.range())).equals(them)).toBe(true)
     if (process.platform !== 'win32') expect(statSync(work).mode & 0o777).toBe(0o700)
-    assertNothingPlain(meeting)
   })
 
-  it('a resume that never starts takes back only the tracks it decrypted', async () => {
+  it('a resume that never starts takes back only the tracks it copied', async () => {
     const data = tmp(), work = workDirOf(data, ID), meeting = join(data, 'meetings', ID)
     mkdirSync(meeting, { recursive: true })
     writeFileSync(join(meeting, 'me.m4a'), m4a(9000))
@@ -184,7 +187,7 @@ describe("the recorder's working folder", () => {
     mkdirSync(meeting, { recursive: true })
     writeFileSync(join(meeting, 'me.m4a'), m4a(9000))
     await sealInPlace(join(meeting, 'me.m4a'), KEY)
-    // them sealed with another key: decrypting it fails after me was written
+    // them sealed with another key: checking its copy fails after me was written
     writeFileSync(join(meeting, 'them.m4a'), m4a(9000))
     await sealInPlace(join(meeting, 'them.m4a'), OTHER)
     mkdirSync(join(work, 'original'), { recursive: true })

@@ -1,16 +1,17 @@
 //! Ogg Opus files (RFC 7845), 48 kHz mono. A page goes to disk every second, so a crash loses at most that.
-use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
 use crate::ogg::{self, PageWriter};
 use crate::opus::{Decoder, Encoder, FRAME};
+use crate::sealed::{self, Sink};
 
 /// Packets per page: 50 x 20 ms
 const PAGE_PACKETS: usize = 50;
 
 pub struct OpusWriter {
-    file: File,
+    /// Ole (#204 follow-up): sealed from the first byte in a sealed run (each page one record), plain otherwise
+    file: Sink,
     pages: PageWriter,
     enc: Encoder,
     preskip: u16,
@@ -50,14 +51,7 @@ impl OpusWriter {
     /// new: false refuses to replace a file that is there (a later part never touches what exists)
     pub fn create(path: &Path, replace: bool) -> io::Result<OpusWriter> {
         let enc = Encoder::new().ok_or_else(|| io::Error::new(io::ErrorKind::Other, "opus encoder"))?;
-        let mut o = OpenOptions::new();
-        o.write(true);
-        if replace {
-            o.create(true).truncate(true);
-        } else {
-            o.create_new(true);
-        }
-        let mut file = o.open(path)?;
+        let mut file = Sink::create(path, replace)?;
         let preskip = enc.lookahead();
         let mut pages = PageWriter::new(serial());
         pages.add(&head(preskip));
@@ -132,7 +126,8 @@ fn preskip_of(head: &[u8]) -> Option<u16> {
 
 /// Length from the last intact page's granule position; None when it is not an Ogg Opus file
 pub fn info(path: &Path) -> Option<Info> {
-    let b = std::fs::read(path).ok()?;
+    // Ole (#204 follow-up): a sealed file is opened with the key Yogurt gave (sealed::read), in memory only
+    let b = sealed::read(path).ok()?;
     let ps = ogg::pages(&b);
     let first = ps.first()?;
     let preskip = preskip_of(ogg::packets(std::slice::from_ref(first)).first()?)? as i64;
@@ -142,7 +137,7 @@ pub fn info(path: &Path) -> Option<Info> {
 
 /// Decodes a file a packet at a time into each(samples); the number of samples, None when it can't be read
 pub fn decode(path: &Path, each: impl FnMut(&[f32]) -> bool) -> Option<u64> {
-    let b = std::fs::read(path).ok()?;
+    let b = sealed::read(path).ok()?;
     decode_bytes(&b, each)
 }
 

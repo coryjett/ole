@@ -10,12 +10,15 @@
 //   {"t":"warn","code":"no-system-audio"|"device-changed"|"no-mic"|"mic-gone"}   {"t":"mic","uid","name"}
 //   {"t":"speech-off"} when --speech was asked for: there is no Apple speech here, whisper reads everything
 // stdin: pause, resume, stop (end of input also stops), mic UID or mic auto. A mic's UID is its PulseAudio source name.
+// Ole (#204 follow-up): --sealed (record, join, inspect): keys come first on stdin and the files are written and read
+// sealed in Ole's format (sealed.rs); without it everything is exactly as before.
 
 mod join;
 mod json;
 mod ogg_opus;
 mod pulse;
 mod resample;
+mod sealed;
 mod track;
 
 use json::{n, obj, opt, s, J};
@@ -308,9 +311,13 @@ fn main() {
     }
     let dir_arg = arg_value(&args, "--dir");
     if args.len() < 4 || !matches!(sub, "record" | "join" | "inspect" | "compact") || dir_arg.is_none() {
-        fail("usage: yogurt-audio record --dir DIR [--part N --start-ms X] [--mic UID] [--speech LOCALE] | join --dir DIR | inspect --dir DIR | compact --dir DIR --out STAGING | decode FILE | speech-locales | speech-install LOCALE | mic-devices");
+        fail("usage: yogurt-audio record --dir DIR [--part N --start-ms X] [--mic UID] [--speech LOCALE] [--sealed] | join --dir DIR [--sealed] | inspect --dir DIR [--sealed] | compact --dir DIR --out STAGING | decode FILE | speech-locales | speech-install LOCALE | mic-devices");
     }
     let dir = PathBuf::from(dir_arg.unwrap());
+    // Ole (#204 follow-up): the keys come first on stdin; the files are then written and read sealed
+    if args.iter().any(|a| a == "--sealed") {
+        if let Err(e) = sealed::read_from_stdin() { fail(&format!("sealed: {e}")) }
+    }
     match sub {
         "inspect" => match join::inspect(&dir) { Ok(j) => { println!("{j}"); return } Err(e) => fail(&e) },
         // Ogg Opus at 20 kb/s is already compact: nothing to convert (the Mac's legacy AAC migration)

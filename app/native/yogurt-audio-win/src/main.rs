@@ -13,6 +13,8 @@
 //   {"t":"mic","uid":string|null,"name":string|null}   the mic recording now, after each start: uid null is Auto
 //   {"t":"speech-off"}   for --speech: Apple's speech is Mac only, Whisper gives the live words
 // stdin: pause, resume, stop (end of input also stops), mic ID or mic auto (switch without stopping). Problems go to stderr.
+// Ole (#204 follow-up): --sealed (record, join, inspect): keys come first on stdin and the files are written and read
+// sealed in Ole's format (sealed.rs); without it everything is exactly as before.
 mod gap;
 mod join;
 mod ogg;
@@ -22,6 +24,7 @@ mod out;
 #[cfg(windows)]
 mod record;
 mod resample;
+mod sealed;
 mod track;
 mod wav;
 #[cfg(windows)]
@@ -40,7 +43,7 @@ fn testing() -> bool {
     std::env::var("YOGURT_AUDIO_TEST").as_deref() == Ok("1")
 }
 
-const USAGE: &str = "usage: yogurt-audio record --dir DIR [--part N --start-ms X] [--mic ID] [--speech LOCALE] | join --dir DIR | inspect --dir DIR | compact --dir DIR --out STAGING | decode FILE|- | mic-devices | speech-locales | speech-install LOCALE";
+const USAGE: &str = "usage: yogurt-audio record --dir DIR [--part N --start-ms X] [--mic ID] [--speech LOCALE] [--sealed] | join --dir DIR [--sealed] | inspect --dir DIR [--sealed] | compact --dir DIR --out STAGING | decode FILE|- | mic-devices | speech-locales | speech-install LOCALE";
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -55,6 +58,12 @@ fn main() {
         "record" | "join" | "inspect" | "compact" if args.len() >= 4 => {
             let Some(dir) = arg_value(&args, "--dir") else { fail(USAGE) };
             let dir = PathBuf::from(dir);
+            // Ole (#204 follow-up): the keys come first on stdin; the files are then written and read sealed
+            if args.iter().any(|a| a == "--sealed") {
+                if let Err(e) = sealed::read_from_stdin() {
+                    fail(&format!("sealed: {e}"));
+                }
+            }
             match cmd {
                 "inspect" => match join::inspect(&dir) {
                     Ok(j) => println!("{j}"),

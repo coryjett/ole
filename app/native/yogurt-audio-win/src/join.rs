@@ -164,6 +164,7 @@ pub fn join(dir: &Path) -> i32 {
             failed = true;
             continue;
         }
+        crate::sealed::moved(&tmp, &main);
         // part.N.json is shared by both tracks, so it goes after the last one
         for p in &parts[..] {
             if p.0 > 0 {
@@ -300,6 +301,40 @@ mod tests {
         assert!(dir.join("me.1.ogg").exists());
         assert!(dir.join("part.1.json").exists());
         assert!(!dir.join("me.joined.ogg").exists());
+    }
+
+    #[test]
+    fn a_sealed_recording_joins_sealed_and_a_crash_cut_part_keeps_its_whole_pages() {
+        // Ole (#204 follow-up): four fresh keys for the recording's files, two for the join's
+        crate::sealed::tests::sealed_run(6);
+        let dir = crate::testdir("join-sealed");
+        record(&dir, "me", 0, 1000, 0.3);
+        record(&dir, "them", 0, 1000, 0.3);
+        record(&dir, "me", 1, 1000, 0.3);
+        record(&dir, "them", 1, 2000, 0.3);
+        fs::write(dir.join("part.1.json"), "{\"startMs\":3000}").unwrap();
+        // the recorder died mid-page: them.1.ogg lost its last record
+        let cut = dir.join("them.1.ogg");
+        let b = fs::read(&cut).unwrap();
+        fs::write(&cut, &b[..b.len() - 7]).unwrap();
+        for e in fs::read_dir(&dir).unwrap().flatten() {
+            let b = fs::read(e.path()).unwrap_or_default();
+            assert!(!b.windows(4).any(|w| w == b"OggS"), "{}", e.path().display());
+        }
+        assert_eq!(join(&dir), 0);
+        for f in ["me.ogg", "them.ogg"] {
+            let raw = fs::read(dir.join(f)).unwrap();
+            assert!(raw.starts_with(b"OLEFILE\0") && !raw.windows(4).any(|w| w == b"OggS"), "{f}");
+        }
+        assert_eq!(fs::read_dir(dir.join("original")).unwrap().count(), 4);
+        assert_eq!(duration_ms(&dir.join("me.ogg")), Some(4000.0));
+        // every whole page of the cut part: up to a second short of the 2 s it had
+        let them = duration_ms(&dir.join("them.ogg")).unwrap();
+        assert!((4000.0..5000.0).contains(&them), "{them}");
+        assert!(rms_between(&dir.join("me.ogg"), 3100, 3900) > 0.1);
+        let j = inspect(&dir).unwrap();
+        assert!(j.starts_with("{\"durationMs\":4"), "{j}");
+        crate::sealed::tests::plain_run();
     }
 
     #[test]

@@ -4,8 +4,9 @@
 use ogg::reading::PacketReader;
 use ogg::writing::{PacketWriteEndInfo, PacketWriter};
 use opus::{Application, Bitrate, Channels, Decoder, Encoder};
+use crate::sealed::{self, Sink};
 use std::fs::File;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Cursor};
 use std::path::Path;
 
 pub const RATE: u64 = 48000;
@@ -17,7 +18,8 @@ pub const BITRATE: i32 = 20000;
 fn bad(e: impl std::fmt::Display) -> io::Error { io::Error::new(io::ErrorKind::Other, e.to_string()) }
 
 pub struct OpusWriter {
-    pw: PacketWriter<'static, File>,
+    /// Ole (#204 follow-up): sealed from the first byte in a sealed run (each write one record), plain otherwise
+    pw: PacketWriter<'static, Sink>,
     enc: Encoder,
     serial: u32,
     pre_skip: u64,
@@ -35,7 +37,7 @@ impl OpusWriter {
         let mut enc = Encoder::new(RATE as u32, Channels::Mono, Application::Audio).map_err(bad)?;
         enc.set_bitrate(Bitrate::Bits(BITRATE)).map_err(bad)?;
         let pre_skip = enc.get_lookahead().map_err(bad)?.max(0) as u64;
-        let file = File::create(path)?;
+        let file = Sink::create(path, true)?;
         let serial = std::process::id() ^ (crate::random_u32());
         let mut w = OpusWriter { pw: PacketWriter::new(file), enc, serial, pre_skip, frame: Vec::with_capacity(FRAME), encoded: 0, total: 0, in_page: 0, out: vec![0; 4000] };
         let mut head = b"OpusHead".to_vec();
@@ -106,8 +108,13 @@ fn head(data: &[u8]) -> io::Result<(u8, u64)> {
 }
 
 pub fn info(path: &Path) -> io::Result<Info> {
-    let bytes = std::fs::metadata(path)?.len();
-    let mut r = PacketReader::new(BufReader::new(File::open(path)?));
+    // Ole (#204 follow-up): a sealed file is opened in memory with the key Yogurt gave
+    if let Some(b) = sealed::read_if_sealed(path)? { return info_from(Cursor::new(b.clone()), b.len() as u64) }
+    info_from(BufReader::new(File::open(path)?), std::fs::metadata(path)?.len())
+}
+
+fn info_from<R: io::Read + io::Seek>(input: R, bytes: u64) -> io::Result<Info> {
+    let mut r = PacketReader::new(input);
     let first = r.read_packet().map_err(bad)?.ok_or_else(|| bad("empty file"))?;
     let (channels, pre_skip) = head(&first.data)?;
     let mut last_gp = 0u64;
@@ -121,6 +128,7 @@ pub fn info(path: &Path) -> io::Result<Info> {
 /// Decodes a file into 48 kHz mono, giving the audio to sink in pieces; returns how many samples there were.
 /// A file a crash cut short gives what it has.
 pub fn decode(path: &Path, sink: impl FnMut(&[f32]) -> io::Result<()>) -> io::Result<u64> {
+    if let Some(b) = sealed::read_if_sealed(path)? { return decode_from(Cursor::new(b), &path.display().to_string(), sink) }
     decode_from(BufReader::new(File::open(path)?), &path.display().to_string(), sink)
 }
 

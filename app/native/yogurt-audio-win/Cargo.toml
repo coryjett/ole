@@ -17,6 +17,9 @@ path = "src/main.rs"
 [dependencies]
 # libopus 1.3.1, built from its bundled source as a static library
 audiopus_sys = "=0.2.2"
+# Ole (#204 follow-up): AES-256-GCM for the call audio sealed while it records (RustCrypto, no randomness needed here:
+# the keys come from Yogurt)
+aes-gcm = { version = "=0.10.3", default-features = false, features = ["aes"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "=0.62.2"
