@@ -34,6 +34,12 @@ export type BulletsEngine = {
   busy(): boolean
   /** what this call's lookups returned so far (#109: the enricher tells products from names with it) */
   lookedUp(): string
+  /**
+   * a card made outside a bullets turn (#198 part 4: a proactive lookup), on top of the list like a turn's own, so pin,
+   * rate, notes, corrections, topics and saving treat it as any bullet; later turns see it and do not repeat it.
+   * false when it was not added (stopped, or that id is there already)
+   */
+  add(b: OleBullet): boolean
 }
 /** what the person rated on earlier calls (#55) */
 export type BulletFeedback = { useful: string[]; notUseful: string[] }
@@ -798,5 +804,11 @@ export function createBulletsEngine(opts: {
     },
     busy: () => running,
     lookedUp: () => [...results.values()].join('\n'),
+    add(b) {
+      if (stopped || list.some(x => x.id === b.id)) return false
+      list = [correctBullet(b, opts.corrections?.() ?? []), ...list]
+      opts.onBullets([...list])
+      return true
+    },
   }
 }
