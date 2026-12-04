@@ -193,9 +193,19 @@ function speechWords(x: unknown): { words?: SpeechFrame['words'] } {
 }
 
 /** A restart is the next part of the same meeting's files, starting at meeting time startMs; speech: Apple's live words in this locale; mic: the chosen mic's UID (none: Auto) */
-export type CaptureOpts = { part?: number; startMs?: number; speech?: string | null; mic?: string | null }
+export type CaptureOpts = { part?: number; startMs?: number; speech?: string | null; mic?: string | null
+  /** Ole (#204): the helper writes its files sealed; these lines (keys, never logged) go to its stdin first */
+  sealed?: string[] }
 export const captureArgs = (dir: string, o?: CaptureOpts): string[] =>
-  ['record', '--dir', dir, ...(o?.part ? ['--part', String(o.part), '--start-ms', String(Math.round(o.startMs ?? 0))] : []), ...(o?.speech ? ['--speech', o.speech] : []), ...(o?.mic ? ['--mic', o.mic] : [])]
+  ['record', '--dir', dir, ...(o?.part ? ['--part', String(o.part), '--start-ms', String(Math.round(o.startMs ?? 0))] : []), ...(o?.speech ? ['--speech', o.speech] : []), ...(o?.mic ? ['--mic', o.mic] : []), ...(o?.sealed ? ['--sealed'] : [])]
+
+/**
+ * Ole (#204): the lines a helper reads on stdin before anything else when it runs sealed (--sealed), for the files in
+ * dir and fresh new files; null when this run writes plain. The keys travel only over the pipe, never in argv or env.
+ */
+export type SealKeys = (dir: string, fresh: number) => string[] | null
+/** Ole (#204): hands a sealed helper its keys, then "go" */
+function giveKeys(stdin: Writable, lines: string[]) { stdin.write(lines.map((l) => l + '\n').join('') + 'go\n') }
 
 export function startCapture(meetingDir: string, o?: CaptureOpts): Capture {
   mkdirSync(meetingDir, { recursive: true })
@@ -203,28 +213,36 @@ export function startCapture(meetingDir: string, o?: CaptureOpts): Capture {
   // straight from Yogurt, never through a shell: Windows leaves the helper's parent's process tree (Yogurt) out of the call audio
   const child = spawn(audioHelperPath(), captureArgs(meetingDir, o), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   child.stderr.on('data', (d: Buffer) => console.error('yogurt-audio:', d.toString().trim()))
+  if (o?.sealed) { child.stdin.on('error', () => {}); giveKeys(child.stdin, o.sealed) }
   // a missing or broken helper is a crash, not an exception in the main process
   child.on('error', (e) => { console.error('yogurt-audio failed to start', e); child.emit('exit', null, null) })
   return new Capture(child, { startMs: o?.startMs })
 }
 
-/** Stitches the parts of a crashed-and-restarted recording into one me.m4a and one them.m4a on meeting time */
-export function joinParts(meetingDir: string): Promise<void> {
+/**
+ * Stitches the parts of a crashed-and-restarted recording into one me.m4a and one them.m4a on meeting time.
+ * Ole (#204): keys, when the run is encrypted: the helper reads the sealed parts with their keys and writes the joined
+ * tracks sealed.
+ */
+export function joinParts(meetingDir: string, keys?: SealKeys): Promise<void> {
   if (isFake()) { joinFakeParts(meetingDir); return Promise.resolve() }
+  const sealed = keys?.(meetingDir, 2) ?? null
   return new Promise((resolve, reject) => {
-    const child = spawn(audioHelperPath(), ['join', '--dir', meetingDir], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
-    child.stderr.on('data', (d: Buffer) => console.error('yogurt-audio join:', d.toString().trim()))
+    const child = spawn(audioHelperPath(), ['join', '--dir', meetingDir, ...(sealed ? ['--sealed'] : [])], { stdio: [sealed ? 'pipe' : 'ignore', 'ignore', 'pipe'], windowsHide: true })
+    child.stderr?.on('data', (d: Buffer) => console.error('yogurt-audio join:', d.toString().trim()))
     child.on('error', reject)
     child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`yogurt-audio join exited with ${code}`))))
+    if (sealed && child.stdin) { child.stdin.on('error', () => {}); giveKeys(child.stdin, sealed); child.stdin.end() }
   })
 }
 
-/** Finish any retained parts, then read the real audio end before an explicit append session. */
-export async function prepareAppend(meetingDir: string): Promise<{ part: number; startMs: number }> {
+/** Finish any retained parts, then read the real audio end before an explicit append session. Ole (#204): keys as for joinParts. */
+export async function prepareAppend(meetingDir: string, keys?: SealKeys): Promise<{ part: number; startMs: number }> {
   mkdirSync(meetingDir, { recursive: true })
-  await joinParts(meetingDir)
+  await joinParts(meetingDir, keys)
+  const sealed = isFake() ? null : keys?.(meetingDir, 0) ?? null
   const durationMs = isFake() ? fakeAudioDuration(meetingDir) : await new Promise<number>((resolve, reject) => {
-    execFile(audioHelperPath(), ['inspect', '--dir', meetingDir], { timeout: 15_000, maxBuffer: 16_384, windowsHide: true }, (error, stdout) => {
+    const child = execFile(audioHelperPath(), ['inspect', '--dir', meetingDir, ...(sealed ? ['--sealed'] : [])], { timeout: 15_000, maxBuffer: 16_384, windowsHide: true }, (error, stdout) => {
       if (error) { reject(error); return }
       try {
         const value = JSON.parse(stdout).durationMs
@@ -232,6 +250,7 @@ export async function prepareAppend(meetingDir: string): Promise<{ part: number;
         resolve(Math.ceil(value))
       } catch (e) { reject(e) }
     })
+    if (sealed && child.stdin) { child.stdin.on('error', () => {}); giveKeys(child.stdin, sealed); child.stdin.end() }
   })
   return { part: 1, startMs: durationMs }
 }
@@ -361,6 +380,8 @@ export function hookCapture(p: {
   join?: (dir: string) => Promise<void>
   /** Ole (#204): after the recorder finishes (and any parts are joined), seals its files out of dir into the meeting's folder */
   seal?: (id: string, dir: string) => Promise<void>
+  /** Ole (#204): the keys for a recorder (and the join) that writes its files sealed; null for a plain run */
+  keys?: SealKeys
 }) {
   const begin = p.start ?? startCapture
   p.onStart((m) => {
@@ -368,17 +389,19 @@ export function hookCapture(p: {
     const dir = p.dirOf(m.id)
     let settle!: () => void
     const settled: Promise<void> = new Promise<void>((r) => { settle = r }).finally(() => { inFlight.delete(settled); if (finished.get(m.id) === settled) finished.delete(m.id) })
-    const s: NonNullable<typeof session> = session = { id: m.id, dir, parts: m.resume?.part ?? 0, paused: false, startedAt: Date.now() - (m.resume?.startMs ?? 0), join: p.join ?? joinParts, ...(p.seal ? { seal: p.seal } : {}), settled, settle }
+    const s: NonNullable<typeof session> = session = { id: m.id, dir, parts: m.resume?.part ?? 0, paused: false, startedAt: Date.now() - (m.resume?.startMs ?? 0), join: p.join ?? ((d: string) => joinParts(d, p.keys)), ...(p.seal ? { seal: p.seal } : {}), settled, settle }
     finished.set(m.id, settled)
     const speech = p.speech?.(m.id) ?? null
     const micOpt = () => { const mic = p.mic?.() ?? null; return mic ? { mic } : {} }
+    // Ole (#204): each start (a restart too) gets its own fresh keys
+    const sealOpt = () => { const sealed = p.keys?.(dir, 2) ?? null; return sealed ? { sealed } : {} }
     const policy = createCrashPolicy({
       // the new helper writes the next part, with meeting time carried on from where the last audio ended
       restart: () => {
         const prev = active!
         const restart = () => {
           const startMs = Math.max(prev.endMs, Date.now() - s.startedAt)
-          attach(begin(dir, { part: s.parts + 1, startMs, ...(speech ? { speech } : {}), ...micOpt() })); s.parts++
+          attach(begin(dir, { part: s.parts + 1, startMs, ...(speech ? { speech } : {}), ...micOpt(), ...sealOpt() })); s.parts++
         }
         if (s.paused) s.restart = restart
         else restart()
@@ -406,8 +429,8 @@ export function hookCapture(p: {
       for (const fn of [...captureListeners]) { try { fn(c, m.id) } catch (err) { console.error('capture listener failed', err) } }
     }
     const base = m.resume ? { part: m.resume.part, startMs: m.resume.startMs, ...(speech ? { speech } : {}) } : speech ? { speech } : undefined
-    const mic = micOpt()
-    attach(begin(dir, base || mic.mic ? { ...base, ...mic } : undefined))
+    const mic = micOpt(), seal = sealOpt()
+    attach(begin(dir, base || mic.mic || seal.sealed ? { ...base, ...mic, ...seal } : undefined))
   })
   p.onStop((m) => { if (session?.id === m.id) void finish() })
 }

@@ -21,7 +21,7 @@ import { capabilities, micListHelper, platformOf, supportedKinds } from '../shar
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, powerMonitor, protocol, safeStorage, shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isFake, userDataDir } from './paths'
 import { logToFile } from './log'
@@ -56,7 +56,7 @@ import { protectFromCapture, shouldProtect } from './ole/yogurt/capture'
 import { openOleDataStore, quitUnopened } from './ole/yogurt/dataKeystore'
 import { filesKey } from './ole/yogurt/dataProtection'
 import { createSealedWriter, isSealedFile } from './ole/yogurt/fileCrypt'
-import { cleanupFailedResume, makeWorkDir, migrateMeetingFolders, openForResume, openSealedTrack, sealRecording, settleWorkFolders, workDirOf } from './ole/yogurt/audioAtRest'
+import { cleanupFailedResume, helperKeyLines, makeWorkDir, migrateMeetingFolders, openForResume, openSealedTrack, recordingRoot, sealRecording, settleWorkFolders, workDirOf } from './ole/yogurt/audioAtRest'
 import { loginItemOn, openedAtLogin, setLoginItem, syncLoginItem } from './loginItem'
 import { createMedia } from './media'
 import { createTray, linuxTrayHost } from './tray'
@@ -757,7 +757,13 @@ app.whenReady().then(() => {
     makeWorkDir(dir)
     return dir
   }
-  hookCapture({ dirOf: (id) => recordingDirOf(id), onStart: onMeetingStart, onStop: onMeetingStop, speech: (id) => speechLocaleFor(id),
+  // Ole (#204 follow-up): in an encrypted run a recorder working in its working folder writes and reads its files sealed,
+  // with keys handed over its stdin (never for a meeting's own folder: those are plain runs or older parts)
+  const helperKeys = (dir: string, fresh: number): string[] | null => {
+    const key = filesKey()
+    return key && dirname(dir) === recordingRoot(userDataDir()) ? helperKeyLines(dir, fresh, key) : null
+  }
+  hookCapture({ dirOf: (id) => recordingDirOf(id), onStart: onMeetingStart, onStop: onMeetingStop, speech: (id) => speechLocaleFor(id), keys: helperKeys,
     seal: async (id, dir) => { const key = filesKey(); if (key && dir !== join(userDataDir(), 'meetings', id)) await sealRecording(dir, join(userDataDir(), 'meetings', id), key, (m, e) => console.warn('DATA', m, e ?? '')) },
     mic: () => loadSettings(settingsFile).mic ?? null,
     // recording that can't go on ends the meeting, with the notes kept
@@ -900,10 +906,10 @@ app.whenReady().then(() => {
       clearTimeout(timer)
       await rejoined
       if (finishing || !store.meeting(id)) return { error: 'failed' }
-      // Ole (#204): a sealed recording is opened into the working folder the recorder appends in (sealed again when it ends)
+      // Ole (#204): a sealed recording is copied, still sealed, into the working folder the recorder appends in
       const resumeKey = filesKey()
       if (resumeKey) resumeCopies = await openForResume(join(userDataDir(), 'meetings', id), workDirOf(userDataDir(), id), resumeKey)
-      const append = await prepareAppend(resumeKey ? recordingDirOf(id) : join(userDataDir(), 'meetings', id))
+      const append = await prepareAppend(resumeKey ? recordingDirOf(id) : join(userDataDir(), 'meetings', id), helperKeys)
       // Deleted audio must not restart a retained transcript at zero.
       if (!append.startMs) append.startMs = store.segments(id, { hidden: true }).reduce((end, s) => Math.max(end, s.endMs), Math.max(append.startMs, store.meeting(id)?.durationMs ?? 0))
       // Another explicit start may have happened while the old files were settling.
@@ -917,13 +923,13 @@ app.whenReady().then(() => {
       return { error: 'failed' }
     } finally {
       clearTimeout(timer)
-      // Ole (#204): a resume that never started takes back only the tracks it decrypted, while it still holds the lock
+      // Ole (#204): a resume that never started takes back only the tracks it copied, while it still holds the lock
       // only when this resume opened the folder itself; otherwise it is left to the start-up sealing
       if (!started && resumeCopies && filesKey() && activeMeeting()?.id !== id) {
         try {
           // fail closed: a working folder without parts holds nothing that isn't sealed elsewhere
           await cleanupFailedResume(workDirOf(userDataDir(), id), resumeCopies)
-        } catch (e) { console.warn('DATA', 'removing a resume\'s decrypted tracks failed', e instanceof Error ? e.name : 'error') }
+        } catch (e) { console.warn('DATA', 'removing a resume\'s copied tracks failed', e instanceof Error ? e.name : 'error') }
       }
       resumingId = null; analysis.release(!started)
     }
@@ -1035,7 +1041,7 @@ app.whenReady().then(() => {
     if (!key) return
     const log = (m: string, e?: unknown) => console.warn('DATA', m, e ?? '')
     const busy = (id: string) => activeMeeting()?.id === id || resumingId === id
-    await settleWorkFolders(userDataDir(), { key, join: joinParts, busy, known: (id) => { try { return !!store.meeting(id) } catch { return 'unknown' } }, log })
+    await settleWorkFolders(userDataDir(), { key, join: (dir) => joinParts(dir, helperKeys), busy, known: (id) => { try { return !!store.meeting(id) } catch { return 'unknown' } }, log })
     const r = await migrateMeetingFolders(join(userDataDir(), 'meetings'), { key, skip: busy, log })
     if (r.sealed || r.failed || r.waiting) console.info('DATA', `meeting files sealed: ${r.sealed}, failed and kept as they were: ${r.failed}, folders waiting for a join: ${r.waiting}`)
   }

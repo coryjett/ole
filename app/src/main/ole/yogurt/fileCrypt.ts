@@ -8,13 +8,26 @@
 // Header (78 bytes): magic "OLEFILE\0" | version 1 | log2 block size | plain size (u64 BE) | wrap IV (12) | wrapped key (32) | wrap tag (16).
 // The wrap's AAD is the first 18 bytes, so the plain size is authenticated and a cut file fails. Block i's IV is
 // 4 zero bytes then i (u64 BE): the file key is never reused across files, and a block moved elsewhere fails.
+//
+// Version 2 is the recorders' stream (#204 follow-up): a recorder appends to it while a call records, so its size is
+// not known up front. The header is the same 78 bytes with version 2 and plain size 0 (both under the wrap's AAD, so
+// a stream is never read as a finished file). Main makes the file key and header and hands them to the recorder over
+// its stdin. Then come records: plain length n (u32 BE, 1 to 1 MiB) | n bytes of ciphertext | 16-byte tag, record i
+// sealed under the file key with the same IV as block i. A crash can only cut the last record, so a reader keeps every
+// whole record before it (a sealed prefix). Fixed 64 KiB blocks (version 1, createSealedWriter) can't serve a recorder:
+// at 16 to 20 kb/s a crash would lose the unfinished block, up to half a minute of audio, and writing a part-filled
+// block early, then again, would reuse its IV. A stream is never played or backed up: when the recording ends it is
+// turned into a version 1 file in the meeting's folder (sealStreamTo), without any plain copy on disk.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, openSync, readSync, renameSync, rmSync, writeFileSync, fsyncSync } from 'node:fs'
-import { open, rename, rm, stat } from 'node:fs/promises'
+import { copyFile, open, rename, rm, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 
 const MAGIC = Buffer.from('OLEFILE\u0000', 'latin1')
 const VERSION = 1
+const STREAM_VERSION = 2
+/** the largest record a recorder may write (a bigger one is damage) */
+export const STREAM_RECORD_MAX = 1 << 20
 const BLOCK_LOG2 = 16
 const BLOCK = 1 << BLOCK_LOG2
 const TAG = 16
@@ -31,7 +44,7 @@ export class SealedFileError extends Error {
   }
 }
 
-type Header = { plainSize: number; blockSize: number; prefix: Buffer; wrapIv: Buffer; wrapped: Buffer; wrapTag: Buffer }
+type Header = { version: number; plainSize: number; blockSize: number; prefix: Buffer; wrapIv: Buffer; wrapped: Buffer; wrapTag: Buffer }
 
 /** whether bytes start like a sealed file */
 export const looksSealed = (head: Uint8Array): boolean => head.length >= MAGIC.length && Buffer.from(head.subarray(0, MAGIC.length)).equals(MAGIC)
@@ -51,20 +64,22 @@ export const sealedSize = (plainSize: number, blockSize = BLOCK): number => SEAL
 
 function parseHeader(b: Buffer): Header {
   if (b.length < SEALED_HEADER || !looksSealed(b)) throw new SealedFileError('not-sealed')
-  if (b[MAGIC.length] !== VERSION) throw new SealedFileError('damaged')
+  const version = b[MAGIC.length]
+  if (version !== VERSION && version !== STREAM_VERSION) throw new SealedFileError('damaged')
   const log2 = b[MAGIC.length + 1]
   if (log2 < 12 || log2 > 24) throw new SealedFileError('damaged')
   const size = b.readBigUInt64BE(MAGIC.length + 2)
   if (size > BigInt(Number.MAX_SAFE_INTEGER)) throw new SealedFileError('damaged')
   let at = PREFIX
   const wrapIv = b.subarray(at, at += IV), wrapped = b.subarray(at, at += KEY), wrapTag = b.subarray(at, at += TAG)
-  return { plainSize: Number(size), blockSize: 1 << log2, prefix: b.subarray(0, PREFIX), wrapIv, wrapped, wrapTag }
+  if (version === STREAM_VERSION && size !== 0n) throw new SealedFileError('damaged')
+  return { version, plainSize: Number(size), blockSize: 1 << log2, prefix: b.subarray(0, PREFIX), wrapIv, wrapped, wrapTag }
 }
 
-function makeHeader(plainSize: number, fileKey: Buffer, master: Uint8Array): Buffer {
+function makeHeader(plainSize: number, fileKey: Buffer, master: Uint8Array, version = VERSION): Buffer {
   const prefix = Buffer.alloc(PREFIX)
   MAGIC.copy(prefix, 0)
-  prefix[MAGIC.length] = VERSION
+  prefix[MAGIC.length] = version
   prefix[MAGIC.length + 1] = BLOCK_LOG2
   prefix.writeBigUInt64BE(BigInt(plainSize), MAGIC.length + 2)
   return Buffer.concat([prefix, wrap(prefix, fileKey, master)])
@@ -82,6 +97,12 @@ function unwrap(h: Header, master: Uint8Array): Buffer {
     const d = createDecipheriv('aes-256-gcm', master, h.wrapIv).setAAD(h.prefix).setAuthTag(h.wrapTag)
     return Buffer.concat([d.update(h.wrapped), d.final()])
   } catch { throw new SealedFileError('wrong-key') }
+}
+
+/** a stream is only ever read by the stream readers below; anything else takes it as damaged */
+function finished(h: Header): Header {
+  if (h.version !== VERSION) throw new SealedFileError('damaged')
+  return h
 }
 
 const blockIv = (i: number) => { const iv = Buffer.alloc(IV); iv.writeBigUInt64BE(BigInt(i), 4); return iv }
@@ -109,7 +130,7 @@ export function sealBuffer(plain: Uint8Array, master: Uint8Array): Buffer {
 
 /** Opens bytes sealed by sealBuffer or sealFile; throws SealedFileError when they aren't sealed, the key is wrong, or they changed */
 export function openBuffer(sealed: Buffer, master: Uint8Array): Buffer {
-  const h = parseHeader(sealed)
+  const h = finished(parseHeader(sealed))
   if (sealed.length !== sealedSize(h.plainSize, h.blockSize)) throw new SealedFileError('damaged')
   const fileKey = unwrap(h, master)
   const out: Buffer[] = []
@@ -243,7 +264,7 @@ export async function openSealed(path: string, master: Uint8Array): Promise<Seal
   try {
     const head = Buffer.alloc(SEALED_HEADER)
     const { bytesRead } = await fh.read(head, 0, SEALED_HEADER, 0)
-    const h = parseHeader(head.subarray(0, bytesRead))
+    const h = finished(parseHeader(head.subarray(0, bytesRead)))
     if ((await fh.stat()).size !== sealedSize(h.plainSize, h.blockSize)) throw new SealedFileError('damaged')
     const fileKey = unwrap(h, master)
     let closed = false
@@ -341,7 +362,7 @@ export async function rewrapFile(path: string, from: Uint8Array, to: Uint8Array)
   try {
     const head = Buffer.alloc(SEALED_HEADER)
     const { bytesRead } = await fh.read(head, 0, SEALED_HEADER, 0)
-    const h = parseHeader(head.subarray(0, bytesRead))
+    const h = finished(parseHeader(head.subarray(0, bytesRead)))
     if ((await fh.stat()).size !== sealedSize(h.plainSize, h.blockSize)) throw new SealedFileError('damaged')
     const fileKey = unwrap(h, from)
     const next = Buffer.concat([Buffer.from(h.prefix), wrap(Buffer.from(h.prefix), fileKey, to)])
@@ -357,6 +378,128 @@ export function sealedPlainSize(path: string): number | null {
   try {
     const head = Buffer.alloc(SEALED_HEADER)
     const n = readSync(fd, head, 0, SEALED_HEADER, 0)
-    return parseHeader(head.subarray(0, n)).plainSize
+    const h = parseHeader(head.subarray(0, n))
+    return h.version === VERSION ? h.plainSize : null
   } finally { closeSync(fd) }
+}
+
+// --- Version 2: the recorders' stream ---
+
+/** A new stream's file key and its header, for a recorder that writes the stream itself (the key goes to it over stdin) */
+export function newStreamKey(master: Uint8Array): { fileKey: Buffer; header: Buffer } {
+  const fileKey = randomBytes(KEY)
+  return { fileKey, header: makeHeader(0, fileKey, master, STREAM_VERSION) }
+}
+
+/** record i of a stream: its length, ciphertext and tag (what a recorder appends) */
+export function streamRecord(fileKey: Uint8Array, i: number, plain: Uint8Array): Buffer {
+  if (plain.length < 1 || plain.length > STREAM_RECORD_MAX) throw new RangeError('a record holds 1 byte to 1 MiB')
+  const len = Buffer.alloc(4)
+  len.writeUInt32BE(plain.length)
+  return Buffer.concat([len, sealBlock(Buffer.from(fileKey), i, plain)])
+}
+
+function readHeaderSync(path: string): Header {
+  const fd = openSync(path, 'r')
+  try {
+    const head = Buffer.alloc(SEALED_HEADER)
+    const n = readSync(fd, head, 0, SEALED_HEADER, 0)
+    return parseHeader(head.subarray(0, n))
+  } finally { closeSync(fd) }
+}
+
+/** whether the file is a recorder's stream (version 2) */
+export function isStreamFile(path: string): boolean {
+  try { return readHeaderSync(path).version === STREAM_VERSION } catch { return false }
+}
+
+/** A sealed file's own key (either version), for a recorder that must read it (joining parts, inspecting a resume) */
+export function fileKeyOf(path: string, master: Uint8Array): Buffer {
+  return unwrap(readHeaderSync(path), master)
+}
+
+/**
+ * Reads a stream's plain bytes, record by record. A cut last record (a crash mid-write: too short, a zero length,
+ * or a tag that fails on the record that runs to the end of the file) ends it, and torn says so: every whole record
+ * before it is still read. Any other bad record is damage (SealedFileError).
+ */
+export async function* readStream(path: string, master: Uint8Array, result?: { torn: boolean; plainSize: number }): AsyncGenerator<Buffer> {
+  const fh = await open(path, 'r')
+  try {
+    const head = Buffer.alloc(SEALED_HEADER)
+    const { bytesRead } = await fh.read(head, 0, SEALED_HEADER, 0)
+    const h = parseHeader(head.subarray(0, bytesRead))
+    if (h.version !== STREAM_VERSION) throw new SealedFileError('damaged')
+    const fileKey = unwrap(h, master)
+    const size = (await fh.stat()).size
+    let at = SEALED_HEADER, plainSize = 0, torn = false
+    const len = Buffer.alloc(4)
+    for (let i = 0; at < size; i++) {
+      if (size - at < 4) { torn = true; break }
+      await readFully(fh, len, at)
+      const n = len.readUInt32BE(0)
+      if (n === 0) { torn = true; break }
+      if (n > STREAM_RECORD_MAX) {
+        // a length that runs past the end is a cut record; one that fits but is too big is damage
+        if (at + 4 + n + TAG >= size) { torn = true; break }
+        throw new SealedFileError('damaged')
+      }
+      if (at + 4 + n + TAG > size) { torn = true; break }
+      const sealed = Buffer.alloc(n + TAG)
+      await readFully(fh, sealed, at + 4)
+      let plain: Buffer
+      try { plain = openBlock(fileKey, i, sealed) } catch (e) {
+        if (at + 4 + n + TAG === size) { torn = true; break }
+        throw e
+      }
+      at += 4 + n + TAG
+      plainSize += plain.length
+      yield plain
+    }
+    if (result) { result.torn = torn; result.plainSize = plainSize }
+  } finally { await fh.close() }
+}
+
+async function readFully(fh: Awaited<ReturnType<typeof open>>, buf: Buffer, at: number) {
+  let got = 0
+  while (got < buf.length) {
+    const r = await fh.read(buf, got, buf.length - got, at + got)
+    if (!r.bytesRead) throw new SealedFileError('damaged')
+    got += r.bytesRead
+  }
+}
+
+/**
+ * Turns a recorder's stream into a finished (version 1) file at dest, never writing a plain byte: each record is
+ * decrypted in memory and sealed again in 64 KiB blocks into dest.sealing, which is then decrypted again and compared
+ * (SHA-256) before it is renamed over dest. A cut last record (a crash) is left out; torn says so.
+ */
+export async function sealStreamTo(src: string, dest: string, master: Uint8Array): Promise<{ plainSize: number; torn: boolean }> {
+  const tmp = `${dest}.sealing`
+  const result = { torn: false, plainSize: 0 }
+  // the streaming writer imports use (#214): each 64 KiB block sealed as it fills, read back through its tags at finish
+  const out = await createSealedWriter(tmp, master)
+  try {
+    const hash = createHash('sha256')
+    for await (const plain of readStream(src, master, result)) { hash.update(plain); await out.append(plain) }
+    await out.finish()
+    await verifySealed(tmp, master, hash.digest('hex'))
+    await rename(tmp, dest)
+    return result
+  } catch (e) {
+    await out.abort().catch(() => {})
+    await rm(tmp, { force: true })
+    throw e
+  }
+}
+
+/** A finished sealed file copied to dest the verified way (every block opened in the copy before it is renamed in) */
+export async function copySealedTo(src: string, dest: string, master: Uint8Array) {
+  const tmp = `${dest}.sealing`
+  try {
+    await copyFile(src, tmp)
+    const { stream } = await sealedStream(tmp, master)
+    for await (const _ of stream) { /* every block's tag is checked as it is read */ }
+    await rename(tmp, dest)
+  } catch (e) { await rm(tmp, { force: true }); throw e }
 }

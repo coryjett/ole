@@ -100,6 +100,7 @@ pub fn join_parts(dir: &Path) -> i32 {
             fs::rename(&tmp, &main)
         })();
         if let Err(e) = r { eprintln!("join: can't write {}: {e}", main.display()); failed = true; continue }
+        crate::sealed::moved(&tmp, &main);
         // part.N.json is shared by both tracks, so it goes after the last one
         for p in &parts { if p.0 > 0 { let _ = fs::remove_file(&p.1); joined.push(p.0) } }
     }
@@ -201,6 +202,38 @@ mod tests {
         assert_eq!(dur(&d.join("me.ogg")), 3000.0);
         assert!(!d.join("me.1.ogg").exists() && !d.join("part.1.json").exists());
         assert_eq!(fs::read_dir(d.join("original")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_sealed_recording_joins_sealed_and_a_crash_cut_part_keeps_its_whole_pages() {
+        // Ole (#204 follow-up): four fresh keys for the recording's files, two for the join's
+        crate::sealed::tests::sealed_run(6);
+        let d = dir();
+        for t in ["me", "them"] { write(&d.join(format!("{t}.ogg")), 2000, 0.2) }
+        write(&d.join("me.1.ogg"), 1500, 0.2);
+        // them.1.ogg: the recorder died with 2.5 s written and no last page, and mid-record
+        let mut w = OpusWriter::create(&d.join("them.1.ogg")).unwrap();
+        w.write(&vec![0.2; 2500 * 48]).unwrap();
+        drop(w);
+        let cut = d.join("them.1.ogg");
+        let b = fs::read(&cut).unwrap();
+        fs::write(&cut, &b[..b.len() - 5]).unwrap();
+        fs::write(d.join("part.1.json"), r#"{"startMs":3000}"#).unwrap();
+        for e in fs::read_dir(&d).unwrap().flatten() {
+            let b = fs::read(e.path()).unwrap();
+            assert!(!b.windows(4).any(|w| w == b"OggS"), "{}", e.path().display());
+        }
+        assert_eq!(join_parts(&d), 0);
+        for t in ["me.ogg", "them.ogg"] {
+            let raw = fs::read(d.join(t)).unwrap();
+            assert!(raw.starts_with(b"OLEFILE\0") && !raw.windows(4).any(|w| w == b"OggS"), "{t}");
+        }
+        assert_eq!(dur(&d.join("me.ogg")), 4500.0);
+        // the cut part's whole pages: its unfinished last second and the cut page are lost, the rest is there
+        let them = dur(&d.join("them.ogg"));
+        assert!((3900.0..5500.0).contains(&them), "{them}");
+        assert!(inspect(&d).unwrap().starts_with(r#"{"durationMs":4500,"#));
+        crate::sealed::tests::plain_run();
     }
 
     #[test]

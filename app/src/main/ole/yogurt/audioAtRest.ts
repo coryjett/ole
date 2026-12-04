@@ -1,16 +1,19 @@
 // Ole on Yogurt (#204): call audio and Ole's per-meeting files sealed at rest (fileCrypt.ts) when the run is encrypted.
 //
-// The recorders (Swift on macOS, Rust on Windows and Linux) still write plain audio while a call records, but only into
-// a working folder of their own, <data>/recording/<id>/ (0700, never the meeting's folder and never the system temp
-// folder). When the recording ends, and any restarted parts are joined there, each track (and each original the join
-// kept) is sealed into the meeting's folder, decrypted again and compared, and only then is the working folder removed.
-// A failure keeps the working folder for the next start. No Electron here; the key comes in from the caller.
+// The recorders (Swift on macOS, Rust on Windows and Linux) write into a working folder of their own,
+// <data>/recording/<id>/ (0700, never the meeting's folder and never the system temp folder). In an encrypted run they
+// write it sealed from the first byte: main hands each recorder a fresh file key and header per file over its stdin
+// (helperKeyLines), and the recorder appends sealed records (fileCrypt.ts, version 2). Joining restarted parts and
+// inspecting a resume read the sealed files the same way, with their keys, so no plain audio reaches the disk. When
+// the recording ends, each track (and each original the join kept) is turned into a finished sealed file in the
+// meeting's folder, decrypted again and compared, and only then is the working folder removed. A failure keeps the
+// working folder for the next start. No Electron here; the key comes in from the caller.
 import { existsSync, mkdirSync, chmodSync, readdirSync, statSync } from 'node:fs'
-import { copyFile, mkdir, readdir, rm } from 'node:fs/promises'
+import { mkdir, readdir, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { Readable } from 'node:stream'
 import { errorForLog } from '../core/logSafe'
-import { isSealedFile, openSealed, sealInPlace, sealVerifiedTo, unsealFile } from './fileCrypt'
+import { copySealedTo, fileKeyOf, isSealedFile, isStreamFile, newStreamKey, openSealed, sealInPlace, sealStreamTo, sealVerifiedTo } from './fileCrypt'
 import { OLE_MEETING_FILES } from './meetingFiles'
 
 const MEETING_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -18,6 +21,8 @@ const MEETING_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 export const TRACK_FILE = /^(me|them)\.(m4a|ogg|wav)$/
 /** what a recorder leaves until its parts are joined */
 const PART_FILE = /^part\.\d+\.json$|^(me|them)\.\d+\.(m4a|ogg|wav)$/
+/** a track or a part's audio: what a recorder may need the key of */
+const RECORDER_AUDIO = /^(me|them)(\.\d+)?\.(m4a|ogg|wav)$/
 const AUDIO_FILE = /\.(m4a|ogg|wav)$/i
 /**
  * Every name a track goes by in a meeting's folder: the final track, and what a join, an older version or a crash
@@ -46,6 +51,37 @@ export const hasParts = (dir: string): boolean => list(dir).some((f) => PART_FIL
 export type SealResult = 'sealed' | 'kept' | 'empty'
 
 /**
+ * What a recorder reads on its stdin before anything else when it runs sealed (--sealed): "key NAME HEX" for each
+ * sealed track or part already in dir (a join or an inspect reads them), then "new KEY HEADER" (hex) for each file it
+ * may create (fresh: a recording makes two, a join two). The caller ends the list with "go". Keys never go on the
+ * command line or in the environment, and nothing here is logged.
+ */
+export function helperKeyLines(dir: string, fresh: number, key: Uint8Array): string[] {
+  const lines: string[] = []
+  for (const f of list(dir)) {
+    if (!RECORDER_AUDIO.test(f)) continue
+    const file = join(dir, f)
+    if (isSealedFile(file)) lines.push(`key ${f} ${fileKeyOf(file, key).toString('hex')}`)
+  }
+  for (let i = 0; i < fresh; i++) {
+    const s = newStreamKey(key)
+    lines.push(`new ${s.fileKey.toString('hex')} ${s.header.toString('hex')}`)
+  }
+  return lines
+}
+
+/**
+ * One working-folder file into its place in the meeting's folder, verified: a recorder's stream becomes a finished
+ * sealed file (a crash's cut last record left out), a finished sealed file (a resume's copy) is copied, and a plain one
+ * (left by an older version) is sealed.
+ */
+async function sealInto(src: string, dest: string, key: Uint8Array) {
+  if (!isSealedFile(src)) await sealVerifiedTo(src, dest, key)
+  else if (isStreamFile(src)) await sealStreamTo(src, dest, key)
+  else await copySealedTo(src, dest, key)
+}
+
+/**
  * Seals a finished recording's working folder into the meeting's folder: each track, then each original a join kept
  * (original/). Every file is sealed beside its destination, verified, then renamed in. The working folder goes only
  * after all of them; parts that were never joined, or any failure, keep it (kept) for the next start.
@@ -58,13 +94,13 @@ export async function sealRecording(workDir: string, meetingDir: string, key: Ui
   try {
     if (tracks.length || originals.length) await mkdir(meetingDir, { recursive: true })
     for (const f of tracks) {
-      await sealVerifiedTo(join(workDir, f), join(meetingDir, f), key)
+      await sealInto(join(workDir, f), join(meetingDir, f), key)
       // the other kind of the same track (a meeting recorded elsewhere, then resumed here) would shadow the new one
       for (const other of list(meetingDir)) if (other !== f && TRACK_FILE.test(other) && other.split('.')[0] === f.split('.')[0]) await rm(join(meetingDir, other), { force: true })
     }
     if (originals.length) {
       await mkdir(join(meetingDir, 'original'), { recursive: true })
-      for (const f of originals) await sealVerifiedTo(join(workDir, 'original', f), join(meetingDir, 'original', f), key)
+      for (const f of originals) await sealInto(join(workDir, 'original', f), join(meetingDir, 'original', f), key)
     }
   } catch (e) {
     log?.('sealing a recording failed; its working folder is kept for the next start', errorForLog(e))
@@ -76,9 +112,9 @@ export async function sealRecording(workDir: string, meetingDir: string, key: Ui
 
 /**
  * Resuming a sealed meeting's recording (append): the recorder joins the new part onto the old tracks, so those are
- * decrypted into the working folder (0700), where the new part is recorded too. Like the new audio, they stay there
- * only until the recording ends and is sealed again. Returns the files written, for discardResumeCopies when the
- * resume never starts. A working folder that already holds tracks or parts (a recording not yet sealed) is refused,
+ * copied into the working folder (0700), where the new part is recorded too. They stay sealed: the recorder reads them
+ * with their keys (helperKeyLines). A track still plain (not yet migrated) is sealed on its way in. Returns the files
+ * written, for discardResumeCopies when the resume never starts. A working folder that already holds tracks or parts (a recording not yet sealed) is refused,
  * never written over; a failure part way removes what this call wrote and nothing else.
  */
 export async function openForResume(meetingDir: string, workDir: string, key: Uint8Array): Promise<string[]> {
@@ -88,21 +124,21 @@ export async function openForResume(meetingDir: string, workDir: string, key: Ui
   try {
     for (const f of list(meetingDir).filter((x) => TRACK_FILE.test(x))) {
       const src = join(meetingDir, f), dest = join(workDir, f)
-      if (isSealedFile(src)) await unsealFile(src, dest, key)
-      else await copyFile(src, dest)
+      if (isSealedFile(src)) await copySealedTo(src, dest, key)
+      else await sealVerifiedTo(src, dest, key)
       written.push(dest)
     }
   } catch (e) { await discardResumeCopies(written); throw e }
   return written
 }
 
-/** a resume that never started: only the tracks openForResume decrypted go (the folder, its parts and originals stay) */
+/** a resume that never started: only the tracks openForResume copied go (the folder, its parts and originals stay) */
 export async function discardResumeCopies(files: readonly string[]) {
   for (const f of files) await rm(f, { force: true })
 }
 
 /**
- * A resume that never started: when it opened the folder itself (copies, from openForResume), its decrypted tracks go,
+ * A resume that never started: when it opened the folder itself (copies, from openForResume), its copied tracks go,
  * then the folder unless it holds parts. When it never opened it (null), nothing is touched; the start-up sealing
  * deals with whatever is there.
  */
