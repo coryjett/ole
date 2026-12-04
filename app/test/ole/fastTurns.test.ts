@@ -1,6 +1,7 @@
-// #79: a question or a new term from the other side brings the next bullets turn forward to 10 s, at most once per 10 s.
+// #79: a question or a new term from the other side brings the next bullets turn forward. #198: to 3 s after the last
+// turn started (was 10 s), at most FAST_PER_MINUTE fast turns a minute.
 import { describe, expect, it, vi } from 'vitest'
-import { candidateTerms, createBulletsEngine, FAST_MIN_MS, fastTrigger, isQuestion, knownWords, type ChatFn } from '../../src/main/ole/core/bullets'
+import { candidateTerms, createBulletsEngine, FAST_MIN_MS, FAST_PER_MINUTE, fastTrigger, isQuestion, knownWords, type ChatFn } from '../../src/main/ole/core/bullets'
 import { virtualClock } from '../../src/main/ole/core/replay'
 import type { PreparedContext } from '../../src/main/ole/core/types'
 
@@ -64,27 +65,42 @@ describe('fast turns in the engine (#79)', () => {
     expect(h.logs.every(l => !l.endsWith(', fast'))).toBe(true)
   })
 
-  it('a question from the other side runs the next turn 10 s after the last, and the log says fast', async () => {
+  it('a question from the other side runs the next turn 3 s after the last, and the log says fast', async () => {
     const h = harness()
     await h.at(0, 'Them', 'hello there')
-    await h.at(3_000, 'Them', 'how does failover work?')
+    await h.at(1_000, 'Them', 'how does failover work?')
     await h.until(60_000)
     h.engine.stop()
-    expect(FAST_MIN_MS).toBe(10_000)
-    expect(h.starts).toEqual([0, 10_000])
+    expect(FAST_MIN_MS).toBe(3_000)
+    expect(h.starts).toEqual([0, 3_000])
     expect(h.logs[1]).toBe('ole bullets: 0 back, 0 shown, 0 without a source, 0 repeated, 0 lookups, fast')
   })
 
-  it('a trigger after the floor has passed runs at once; at most one fast turn per 10 s', async () => {
+  it('a trigger after the floor has passed runs at once; at most one fast turn per 3 s', async () => {
     const h = harness()
     await h.at(0, 'Them', 'hello there')
     await h.at(12_000, 'Them', 'what about pricing?')
-    await h.at(14_000, 'Them', 'and who signs off?')
-    await h.at(16_000, 'Them', 'which regions?')
+    await h.at(13_000, 'Them', 'and who signs off?')
+    await h.at(14_000, 'Them', 'which regions?')
     await h.until(40_000)
     h.engine.stop()
-    // 12 s: at once; the next two questions wait for 22 s, one turn for both
-    expect(h.starts).toEqual([0, 12_000, 22_000])
+    // 12 s: at once; the next two questions wait for 15 s, one turn for both
+    expect(h.starts).toEqual([0, 12_000, 15_000])
+  })
+
+  it(`at most ${FAST_PER_MINUTE} fast turns a minute (#198): past it a trigger waits for the oldest to be a minute old`, async () => {
+    const h = harness()
+    await h.at(0, 'Them', 'hello there')
+    // a question every 4 s: each one past the 3 s floor
+    for (let i = 1; i <= 9; i++) await h.at(i * 4_000, 'Them', `what about item ${i}?`)
+    await h.until(80_000)
+    h.engine.stop()
+    const fast = h.starts.slice(1)
+    expect(FAST_PER_MINUTE).toBe(6)
+    // six fast turns at 4 s to 24 s; the questions after that wait until the oldest of them (4 s) is a minute old, at
+    // 64 s, sooner than the usual rhythm (24 s + 45 s), one turn for all three
+    expect(fast).toEqual([4_000, 8_000, 12_000, 16_000, 20_000, 24_000, 64_000])
+    expect(h.logs.filter(l => l.endsWith(', fast'))).toHaveLength(7)
   })
 
   it('the user\'s own lines never bring a turn forward', async () => {
@@ -105,11 +121,11 @@ describe('fast turns in the engine (#79)', () => {
     expect(h.starts).toEqual([0])
     await h.at(46_000, 'Them', 'we also run Nomad')
     await h.until(60_000)
-    // the 45 s turn ran at 45 s; Nomad brings the next one to 55 s
-    expect(h.starts).toEqual([0, 45_000, 55_000])
+    // the 45 s turn ran at 45 s; Nomad brings the next one to 48 s
+    expect(h.starts).toEqual([0, 45_000, 48_000])
     await h.at(70_000, 'Them', 'Nomad is a pain')
-    await h.until(99_000)
-    expect(h.starts).toEqual([0, 45_000, 55_000])
+    await h.until(92_000)
+    expect(h.starts).toEqual([0, 45_000, 48_000])
     h.engine.stop()
   })
 
@@ -150,6 +166,7 @@ describe('fast turns in the engine (#79)', () => {
     engine.push({ speaker: 'Them', text: 'can it run on-prem?', startMs: 2_000 })
     await clock.advanceTo(30_000, settle)
     engine.stop()
-    expect(starts).toEqual([0, 10_000])
+    // the first turn ends at 6 s, past the 3 s floor: the fast one starts as it ends
+    expect(starts).toEqual([0, 6_000])
   })
 })

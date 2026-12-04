@@ -46,7 +46,17 @@ type Request = {
   messages: OpenAIMessage[]; stream: boolean; maxTokens?: number; temperature?: number; tools?: unknown[]; response_format?: unknown
   /** false: leave reasoning_effort out (a model that does not take it, see postSampled) */
   reasoning?: boolean
+  /**
+   * a short live request that has to answer within seconds (#198: a bullets turn, a card's rewrite, a slow card's
+   * detail): reasoning_effort 'none' even without tools. Same model; a model that refuses the parameter is asked again
+   * without it, and is not sent it again
+   */
+  fast?: boolean
 }
+
+/** the servers and models that refused reasoning_effort (#198): a fast request to one leaves it out from then on */
+const refusesEffort = new Set<string>()
+const effortKey = (r: Pick<Request, 'baseUrl' | 'model'>) => `${r.baseUrl ?? OPENAI_BASE_URL}\0${r.model}`
 
 /** POST /chat/completions; a refused request rejects with a readable OpenAIError */
 async function post(r: Request): Promise<Response> {
@@ -57,7 +67,7 @@ async function post(r: Request): Promise<Response> {
     body.tools = r.tools
     // gpt-5.6 and later refuse function tools on Chat Completions unless reasoning is off (#3)
     if (r.reasoning !== false) body.reasoning_effort = 'none'
-  }
+  } else if (r.fast && r.reasoning !== false && !refusesEffort.has(effortKey(r))) body.reasoning_effort = 'none'
   if (r.response_format !== undefined) body.response_format = r.response_format
   const res = await (r.fetch ?? fetch)(`${(r.baseUrl ?? OPENAI_BASE_URL).replace(/\/+$/, '')}/chat/completions`, {
     method: 'POST',
@@ -80,6 +90,7 @@ async function postSampled(r: Request): Promise<Response> {
     if (!(e instanceof OpenAIError) || e.status !== 400) throw e
     if (r.temperature !== undefined && /temperature/i.test(e.message)) return postSampled({ ...r, temperature: undefined })
     if (r.tools?.length && r.reasoning !== false && /reasoning_effort/i.test(e.message) && !/tools/i.test(e.message)) return postSampled({ ...r, reasoning: false })
+    if (!r.tools?.length && r.fast && r.reasoning !== false && /reasoning_effort/i.test(e.message)) { refusesEffort.add(effortKey(r)); return postSampled({ ...r, reasoning: false }) }
     throw e
   }
 }
@@ -212,6 +223,8 @@ export async function openaiChat(o: {
   key: string | null; model: string; messages: OpenAIMessage[]; tools?: unknown[]; response_format?: unknown
   maxTokens?: number; temperature?: number; signal?: AbortSignal; fetch?: typeof fetch; baseUrl?: string
   onDelta?: (text: string) => void
+  /** a short live request (#198): reasoning_effort 'none' even without tools, see Request.fast */
+  fast?: boolean
 }): Promise<OpenAIMessage> {
   const { onDelta, ...rest } = o
   const key = needKey(o.key, o.baseUrl)

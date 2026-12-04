@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { liveToolsFor, parseTurnLog, classifyFailure, liveChat, replayCall, scrub, replaySettings, summarise, virtualClock, type ReplayFixture } from '../../src/main/ole/core/replay'
-import type { ChatFn } from '../../src/main/ole/core/bullets'
+import { FAST_MIN_MS, type ChatFn } from '../../src/main/ole/core/bullets'
 
 const dir = join(__dirname, 'fixtures', 'replay')
 const fixture = (name: string): ReplayFixture => JSON.parse(readFileSync(join(dir, `${name}.json`), 'utf8'))
@@ -61,21 +61,23 @@ describe('replaying saved calls (#66)', () => {
 
   it('fast turns (#79): a question from the other side brings its turn forward, the rhythm otherwise unchanged', async () => {
     const r = await replayCall(fixture('lookup-call'))
-    // "How often does Beacon rotate...?" at 0:40 runs at once (10 s since the last turn) instead of at 0:45
+    // "How often does Beacon rotate...?" at 0:40 runs at once (past the 3 s floor since the last turn) instead of at 0:45
     expect(r.timeline.map(t => [t.atMs, !!t.fast])).toEqual([
-      [0, false], [40_000, true], [85_000, false], [130_000, false], [175_000, false], [220_000, false], [230_000, true], [260_000, true], [305_000, false],
+      [0, false], [40_000, true], [85_000, false], [130_000, false], [175_000, false], [220_000, false], [224_000, true], [260_000, true], [305_000, false],
     ])
     // its answer lands 5 s sooner than on the 45 s rhythm
     expect(r.shown[0]).toMatchObject({ atMs: 48_000, text: 'Beacon rotates mTLS certs every 24h by default' })
     expect((await replayCall(rhythm('lookup-call'))).shown[0].atMs).toBe(53_000)
-    // never two turns closer than 10 s
+    // never two turns closer than the fast floor (3 s since #198; the trigger at 3:44 runs at once, 4 s after 3:40)
     const gaps = r.timeline.slice(1).map((t, i) => t.atMs - r.timeline[i].atMs)
-    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(10_000)
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(FAST_MIN_MS)
+    expect(Math.min(...gaps)).toBe(4_000)
     expect(r.turns.fast).toBe(3)
     expect(summarise(r)).toContain('unrecorded, 3 fast)')
     // the user's own question ("Is that during the morning dispatch burst?") never brings a turn forward
     const steady = await replayCall(fixture('steady-call'))
-    expect(steady.timeline.filter(t => t.fast).map(t => t.atMs)).toEqual([325_000])
+    // (the other side's trigger runs 3 s after the last turn since #198, at 5:18 instead of 5:25)
+    expect(steady.timeline.filter(t => t.fast).map(t => t.atMs)).toEqual([318_000])
   })
 
   it('a fixture can set fastMinMs, clamped; 0 turns fast turns off', () => {

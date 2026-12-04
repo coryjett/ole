@@ -127,7 +127,19 @@ export type OleMcpTiming = { server: string; tool: string; calls: number; p50Ms:
  * update; mcp: per server and tool; prefetch: the records fetched with the briefing (requests, records kept, ms).
  */
 export type OleCallTiming = {
-  cards?: OleLatencyStat & { within: number; fromArrival?: OleLatencyStat }
+  /** byPath (#198): the same, by what made the card: a bullets turn on the usual rhythm, a turn a trigger brought forward, a proactive lookup */
+  cards?: OleLatencyStat & { within: number; fromArrival?: OleLatencyStat; byPath?: { turn?: OleLatencyStat; fast?: OleLatencyStat; proactive?: OleLatencyStat } }
+  /**
+   * heard (#198): from when a line was said (its start on the call) to when it reached Ole: the line's own length, the
+   * pause that ends it and the transcription
+   */
+  heard?: OleLatencyStat
+  /**
+   * the bullets turns (#198): how many, how many a trigger brought forward, how many failed; how long each took, to its
+   * first bullet, on lookups (turns that made any), how long the oldest new line waited for the turn, and the size of
+   * the first request in characters (p50/p95 in the ms fields)
+   */
+  turns?: { count: number; fast: number; failed: number; ms: OleLatencyStat; first?: OleLatencyStat; lookups?: OleLatencyStat; waited?: OleLatencyStat; promptChars?: OleLatencyStat }
   bullets?: OleLatencyStat
   summary?: OleLatencyStat
   topics?: OleLatencyStat
@@ -138,7 +150,9 @@ export type OleCallTiming = {
    * (it went to the store, docs or a server), cacheHits (the call had already looked it up), empty (nothing useful
    * found), dropped (refused by the per-minute cap)
    */
-  lookups?: { made: number; cacheHits: number; empty: number; dropped: number }
+  lookups?: { made: number; cacheHits: number; empty: number; dropped: number
+    /** where the lookups that found something were answered (#198): the local store, the docs index, a docs search, a server's search; slow: the server timed out */
+    tiers?: { local: number; index: number; docs: number; server: number; slow: number } }
   /**
    * proactive lookups (#198 part 4): moments detected in the transcript, lookups started, answers reused from earlier
    * in the call (no lookup), cards shown, lookups that found nothing useful now (quiet, no card), moments dropped by
@@ -149,7 +163,9 @@ export type OleCallTiming = {
    * those rewrites took. Absent on calls saved before these were counted
    */
   proactive?: { moments: number; lookups: number; cacheHits: number; shown: number; quiet: number; capped: number; prefetched: number; toCard?: OleLatencyStat
-    hinted?: number; rewritten?: number; verbatim?: number; rewrite?: OleLatencyStat }
+    hinted?: number; rewritten?: number; verbatim?: number; rewrite?: OleLatencyStat
+    /** why moments were capped (#198, part of capped): too old when their turn came, the waiting queue full, the finder's per-minute cap */
+    stale?: number; full?: number; dropped?: number }
 };
 
 /** a tool offered to the model: name is the OpenAI function name (`<serverId>__<tool>`, [A-Za-z0-9_-], max 64) */

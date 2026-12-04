@@ -8,7 +8,7 @@
 // subject) gets its next likely lookups made ahead, so the card is instant when the question lands. Nothing here knows
 // a particular server, tool or record shape.
 //
-// Lines are taken as they arrive, not from OleSession.onIncrement: increments come at the bullets turn's pace (10 to
+// Lines are taken as they arrive, not from OleSession.onIncrement: increments come at the bullets turn's pace (3 to
 // 45 s), too late for a card within about 5 s. The bullets turn sees the cards made here (they join its list) and does
 // not repeat them, and its reply may name up to two moments the string rules missed (hint), so the model's view of the
 // call needs no extra round trip per line.
@@ -372,7 +372,7 @@ export async function rewriteCard(chat: ChatFn, o: { m: Moment; picked: Picked; 
       chat({ messages: [
         { role: 'system', content: REWRITE_SYSTEM },
         { role: 'user', content: `Said on the call: ${noAddress(o.m.line.text)}\nAbout: ${noAddress(o.m.term)}\n\nResult lines:\n${lines.map(l => `- ${l}`).join('\n')}` },
-      ], response_format: { type: 'json_object' }, signal: ctrl.signal }),
+      ], response_format: { type: 'json_object' }, signal: ctrl.signal, fast: true }),
       new Promise<null>(resolve => { timer = setTimeout(() => { ctrl.abort(); resolve(null) }, o.timeoutMs ?? REWRITE_TIMEOUT_MS) }),
     ])
     if (!reply) return null
@@ -380,6 +380,18 @@ export async function rewriteCard(chat: ChatFn, o: { m: Moment; picked: Picked; 
     if (typeof parsed?.card !== 'string') return null
     return groundedRewrite(parsed.card, { m: o.m, lines, shown: o.shown, rules: o.picked.rules })
   } catch { return null } finally { if (timer !== undefined) clearTimeout(timer) }
+}
+
+/**
+ * The moment in a line of the other side that brings the next bullets turn forward (#198) when the engine's own
+ * question and new-term rules miss it: a ticket or bug, a competitor, or a number with its unit. A key per moment
+ * (the engine lets each one do so once a call); null when the line has none. Pure string work.
+ */
+export function urgentKey(line: TranscriptLine, o: Parameters<typeof momentsIn>[1] = {}): string | null {
+  for (const m of momentsIn(line, o)) {
+    if (m.kind === 'ticket' || m.kind === 'competitor' || m.unit) return `moment\0${m.kind}\0${(m.unit ? `${m.unit}\0${m.value}` : m.term).toLowerCase()}`
+  }
+  return null
 }
 
 /** a moment the bullets reply named (hint): what kind, the words to look up, and the line it is about */
@@ -515,13 +527,13 @@ export function createProactive(o: {
 
   const run = async (m: Moment, ahead?: true) => {
     if (stopped) return
-    if (!ahead && now() - saidAt(m.line) > STALE_MS) { count('capped'); return }
+    if (!ahead && now() - saidAt(m.line) > STALE_MS) { count('stale'); return }
     if (!slot(!!ahead)) { count('capped'); return }
     count(ahead ? 'prefetch' : 'lookup')
     let found: Found
     try { found = await o.find({ kind: m.kind, query: m.query }) } catch { found = { kind: m.kind, query: m.query, hits: [] } }
     if (stopped) return
-    if (found.dropped) { count('capped'); return }
+    if (found.dropped) { count('dropped'); return }
     if (found.hits.length) { kept.push(found); if (kept.length > 60) kept.shift() }
     if (ahead) return
     let picked = pickCard(m, found.hits, { context: o.context(), shown: o.shown().map(b => b.text) })
@@ -549,7 +561,7 @@ export function createProactive(o: {
     if (waiting.length >= WAITING_MAX) {
       // the oldest lookup ahead goes first; else the new moment is dropped
       const i = waiting.findIndex(w => w.ahead)
-      if (i === -1 || ahead) { if (!ahead) count('capped'); return }
+      if (i === -1 || ahead) { if (!ahead) count('full'); return }
       waiting.splice(i, 1)
     }
     // a moment on the call goes before any lookup ahead

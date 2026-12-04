@@ -26,6 +26,12 @@ export type Found = { kind: LookupKind; query: string; hits: FoundHit[]; cached?
 
 /** lookups through the entry point per minute of the call; past it a lookup is dropped (counted) */
 export const LOOKUPS_PER_MINUTE = 6
+/**
+ * a docs search that has not answered within this long gets the servers' searches started beside it (#198), instead of
+ * after its own live timeout: a slow docs tier no longer adds its whole timeout before the servers are asked. The
+ * servers' answer is used only when the docs give nothing, as before
+ */
+export const HEDGE_MS = 1_000
 /** hits kept per lookup, and servers asked per tier */
 const HITS_MAX = 2
 const QUERY_MAX = 200
@@ -104,12 +110,18 @@ export function createFinder(o: {
   maxPerMinute?: number
   /** the local search index over docs and release notes, built on a schedule (docsIndex.ts): no network */
   index?: () => DocsIndex | null
+  /** the timer the docs tier's head start waits on (the host's clock in the app; tests pass their own) */
+  after?: (ms: number, fn: () => void) => void
+  hedgeMs?: number
 }): Finder {
   const now = o.now ?? Date.now
   const max = o.maxPerMinute ?? LOOKUPS_PER_MINUTE
   let found = new Map<string, Found>()
   let recent: number[] = []
   const count = (e: Parameters<LatencyRecorder['lookup']>[0]) => { try { o.recorder?.()?.lookup(e) } catch { /* never breaks a lookup */ } }
+  const tier = (t: Parameters<LatencyRecorder['tier']>[0]) => { try { o.recorder?.()?.tier(t) } catch { /* never breaks a lookup */ } }
+  const after = o.after ?? ((ms: number, fn: () => void) => { setTimeout(fn, ms) })
+  const hedgeMs = o.hedgeMs ?? HEDGE_MS
 
   /** one tier's servers asked together; a slow one is a hit marked slow, a failure or an empty answer is none */
   const ask = async (from: 'docs' | 'server', tools: OleTool[], query: string, signal?: AbortSignal): Promise<FoundHit[]> => {
@@ -151,21 +163,31 @@ export function createFinder(o: {
           hits = (o.index?.()?.search(q, HITS_MAX) ?? []).map(h => ({ from: 'index' as const, name: h.name, argsJson: JSON.stringify(h.args), server: h.server, tool: h.tool, result: h.text }))
         } catch { hits = [] }
       }
+      // 4. (asked below) the servers' own searches, only those allowed to get names (#86, #91), the kind's own first
+      const servers = live.filter(t => mayGetNames(t) && !DOCS.test(t.tool))
+      const own = SERVER_FOR[kind]
+      const ordered = own ? [...servers.filter(t => own.test(t.tool)), ...servers.filter(t => !own.test(t.tool))] : servers
+      const askServers = (): Promise<FoundHit[]> => ordered.length ? ask('server', ordered, q, signal) : Promise.resolve([])
+      let early: Promise<FoundHit[]> | null = null
       // 3. docs and product notes, never with a name in the query; never for a person or a competitor. Only docs and
       // release-notes tools (docsIndex.ts: never one that may get names or says customer data); what they answer is
       // kept for this call only, like every lookup
       if (!hits.length && docsOk) {
         const docs = live.filter(t => SEARCH.test(t.tool) && docsSourceKindOf(t) !== null)
         const dq = docsQuery(q, o.names(), o.productTerms?.() ?? new Set())
-        if (docs.length && dq) hits = await ask('docs', docs, dq, signal)
+        if (docs.length && dq) {
+          const asking = ask('docs', docs, dq, signal)
+          // docs slower than the head start (#198): the servers are asked now, beside them, not after the docs' timeout
+          const first = await Promise.race([asking.then(h => ({ h })), new Promise<null>(resolve => after(hedgeMs, () => resolve(null)))])
+          if (first === null) { early = askServers(); early.catch(() => {}) }
+          hits = first?.h ?? await asking
+        }
       }
-      // 4. the servers' own searches, only those allowed to get names (#86, #91), the kind's own first
-      if (!hits.some(h => !h.slow)) {
-        const servers = live.filter(t => mayGetNames(t) && !DOCS.test(t.tool))
-        const own = SERVER_FOR[kind]
-        const ordered = own ? [...servers.filter(t => own.test(t.tool)), ...servers.filter(t => !own.test(t.tool))] : servers
-        if (ordered.length) hits = [...hits, ...await ask('server', ordered, q, signal)]
-      }
+      // 4. only when nothing above answered, as before; a search started early is used, never asked twice
+      if (!hits.some(h => !h.slow)) hits = [...hits, ...await (early ?? askServers())]
+      const answered = hits.find(h => !h.slow)
+      if (answered) tier(answered.from)
+      else if (hits.length) tier('slow')
       const result: Found = { kind, query: q, hits }
       if (!hits.length) count('empty')
       // a slow hit is not kept: the next lookup takes its result from the live cache once it has come
