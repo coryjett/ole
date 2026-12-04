@@ -9,7 +9,7 @@ import type { CalEvent, CalendarSource } from '../../calendar'
 import { eventIds, meetingLink } from '../../calendar'
 import type { Settings } from '../../settings'
 import type { GoogleCalendarStatus } from '../core/types'
-import { authUrl, exchangeCode, GoogleAuthError, listenLoopback, pkcePair, randomState, refreshAccess, revokeToken, type Client, type Fetch } from '../core/googleOAuth'
+import { authUrl, chooseClient, exchangeCode, GoogleAuthError, listenLoopback, pkcePair, randomState, refreshAccess, revokeToken, type Client, type ClientSource, type Fetch } from '../core/googleOAuth'
 import { errorForLog } from '../core/logSafe'
 
 export const GOOGLE_API = 'https://www.googleapis.com/calendar/v3'
@@ -21,7 +21,7 @@ const MAX_CALENDARS = 10
 const MAX_PAGES = 4
 
 type Keep = 'link-event' | ((event: CalEvent) => boolean)
-type GoogleSettings = Pick<Settings, 'oleGoogleClientId' | 'oleGoogleClientSecret' | 'oleGoogleCalendarIds' | 'oleGoogleReconnect' | 'oleGoogleAccount' | 'hiddenCalendarIds' | 'hideEventsWithoutCallLink'>
+type GoogleSettings = Pick<Settings, 'oleGoogleClientId' | 'oleGoogleClientSecret' | 'oleGoogleCalendarIds' | 'oleGoogleReconnect' | 'oleGoogleAccount' | 'oleGoogleTokenClient' | 'hiddenCalendarIds' | 'hideEventsWithoutCallLink'>
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
 /** an id Google gives (base32hex, at most 1024 characters) as-is when it is plain, else a fixed-length hash of it */
@@ -113,6 +113,8 @@ export type GoogleCalendarDeps = {
   token: { read(): string | null; write(plain: string): void; remove(): void }
   fetch: Fetch
   openBrowser: (url: string) => unknown
+  /** the OAuth client built into this release (core/googleOAuth.ts builtInClient); null or absent when the build had none */
+  builtIn?: Client | null
   listen?: typeof listenLoopback
   now?: () => number
   /** connected, disconnected, or Google stopped accepting the token: the calendar consumers read again */
@@ -120,12 +122,12 @@ export type GoogleCalendarDeps = {
   log?: (line: string) => void
 }
 
-const connectError = (e: unknown): string => {
+const connectError = (e: unknown, source: ClientSource): string => {
   if (e instanceof GoogleAuthError) {
     if (e.kind === 'denied') return 'Google Calendar was not connected: access was not allowed in the browser.'
     if (e.kind === 'timeout') return 'The Google sign-in took too long. Try again.'
     if (e.kind === 'state') return 'The sign-in link was out of date. Try again.'
-    if (e.status === 400 || e.status === 401) return 'Google refused the sign-in. Check the client ID and client secret.'
+    if (e.status === 400 || e.status === 401) return source === 'own' ? 'Google refused the sign-in. Check the client ID and client secret.' : 'Google refused the sign-in. Try again later, or use your own OAuth client.'
   }
   if (e instanceof Error && /secure storage/i.test(e.message)) return 'This computer has no secure storage, so Ole cannot keep the Google sign-in.'
   return 'Could not connect to Google Calendar. Try again.'
@@ -142,21 +144,34 @@ export function createGoogleCalendar(d: GoogleCalendarDeps) {
   const cache = new Map<string, { at: number; events: Promise<CalEvent[]> }>()
   const names = new Map<string, string>()
 
-  const client = (): Client | null => {
-    const s = d.settings(), clientId = s.oleGoogleClientId?.trim()
-    return clientId ? { clientId, ...(s.oleGoogleClientSecret?.trim() ? { clientSecret: s.oleGoogleClientSecret.trim() } : {}) } : null
-  }
+  const builtIn = d.builtIn ?? null
+  /** the client in use: the person's own when one is saved, else the built-in one */
+  const client = () => { const s = d.settings(); return chooseClient({ clientId: s.oleGoogleClientId, clientSecret: s.oleGoogleClientSecret }, builtIn) }
   const calendarIds = (): string[] => ['primary', ...(d.settings().oleGoogleCalendarIds ?? []).filter((id) => id && id !== 'primary')].slice(0, MAX_CALENDARS)
   const hasToken = (): boolean => { try { return !!d.token.read() } catch { return false } }
-  const connected = (): boolean => !!client() && d.settings().oleGoogleReconnect !== true && hasToken()
+  /**
+   * the stored token was issued to another client than the one now in use (the built-in client changed between
+   * releases, say): Google would refuse it, so Settings asks to reconnect. A token from before the client was recorded
+   * came from the person's own client, the only kind there was, and counts as that one.
+   */
+  const clientChanged = (): boolean => {
+    const was = d.settings().oleGoogleTokenClient, c = client()
+    return !!c && !!was && was !== c.clientId && hasToken()
+  }
+  const connected = (): boolean => !!client() && d.settings().oleGoogleReconnect !== true && hasToken() && !clientChanged()
   const invalidate = () => { cache.clear() }
 
   function status(): GoogleCalendarStatus {
     const s = d.settings()
-    const base = { clientId: s.oleGoogleClientId?.trim() ?? '', clientSecretSet: !!s.oleGoogleClientSecret?.trim(), calendarIds: calendarIds().filter((id) => id !== 'primary'), ...(lastError ? { error: lastError } : {}) }
-    if (!client()) return { state: 'no-client', ...base }
+    const c = client()
+    const base = {
+      builtIn: !!builtIn, ...(c ? { source: c.source } : {}), clientId: s.oleGoogleClientId?.trim() ?? '', clientSecretSet: !!s.oleGoogleClientSecret?.trim(),
+      calendarIds: calendarIds().filter((id) => id !== 'primary'), ...(lastError ? { error: lastError } : {}),
+    }
+    if (!c) return { state: 'no-client', ...base }
     if (connecting) return { state: 'connecting', ...base }
     if (s.oleGoogleReconnect === true) return { state: 'reconnect', ...base, ...(s.oleGoogleAccount ? { account: s.oleGoogleAccount } : {}) }
+    if (clientChanged()) return { state: 'reconnect', reason: 'client-changed', ...base, ...(s.oleGoogleAccount ? { account: s.oleGoogleAccount } : {}) }
     if (hasToken()) return { state: 'connected', ...base, ...(s.oleGoogleAccount ? { account: s.oleGoogleAccount } : {}) }
     return { state: 'disconnected', ...base }
   }
@@ -165,7 +180,7 @@ export function createGoogleCalendar(d: GoogleCalendarDeps) {
   function lost() {
     access = null
     try { d.token.remove() } catch { /* nothing to drop */ }
-    d.patch({ oleGoogleReconnect: true })
+    d.patch({ oleGoogleReconnect: true, oleGoogleTokenClient: undefined })
     invalidate()
     d.onChange?.()
   }
@@ -173,7 +188,7 @@ export function createGoogleCalendar(d: GoogleCalendarDeps) {
   async function accessToken(force = false): Promise<string> {
     if (!force && access && access.expiresAt - 60_000 > now()) return access.token
     const c = client(), refresh = d.token.read()
-    if (!c || !refresh) throw new GoogleAuthError('revoked')
+    if (!c || !refresh || clientChanged()) throw new GoogleAuthError('revoked')
     const t = await refreshAccess(d.fetch, c, refresh, now())
     access = { token: t.accessToken, expiresAt: t.expiresAt }
     return t.accessToken
@@ -263,8 +278,9 @@ export function createGoogleCalendar(d: GoogleCalendarDeps) {
       if (typeof v.clientId === 'string') {
         const id = v.clientId.trim()
         if (id.length > 300 || (id && !/^[\w.-]+$/.test(id))) throw new Error('Invalid client ID')
-        // a token belongs to the client that asked for it: a new client starts over
-        if (id !== (d.settings().oleGoogleClientId?.trim() ?? '')) await disconnect(false)
+        // a token belongs to the client that asked for it: a change of the client in use (an own client saved over the
+        // built-in one, or cleared back to it) starts over
+        if (chooseClient({ clientId: id }, builtIn)?.clientId !== client()?.clientId) await disconnect(false)
         patch.oleGoogleClientId = id || undefined
       }
       if (typeof v.clientSecret === 'string') {
@@ -298,14 +314,19 @@ export function createGoogleCalendar(d: GoogleCalendarDeps) {
           await d.openBrowser(authUrl({ clientId: c.clientId, redirectUri: loop.redirectUri, challenge, state }))
           const code = await loop.code
           const t = await exchangeCode(d.fetch, c, { code, verifier, redirectUri: loop.redirectUri }, now())
+          // a token another client was given is let go once the new one is in hand (never one of this client's: revoking
+          // it would end the new grant too)
+          let stale: string | null = null
+          if (clientChanged()) try { stale = d.token.read() } catch { /* unreadable: overwritten below */ }
           d.token.write(t.refreshToken)
           access = { token: t.accessToken, expiresAt: t.expiresAt }
-          d.patch({ oleGoogleReconnect: undefined })
+          d.patch({ oleGoogleReconnect: undefined, oleGoogleTokenClient: c.clientId })
+          if (stale) await revokeToken(d.fetch, stale)
           invalidate()
           // names the account (the primary calendar's name is its address); a failure here leaves it unnamed
           await fetchCalendar('primary', now(), now() + 60_000).catch((e) => log('naming the account', e))
         } catch (e) {
-          lastError = connectError(e)
+          lastError = connectError(e, c.source)
           log('connecting', e)
         } finally {
           close()
@@ -327,7 +348,7 @@ export function createGoogleCalendar(d: GoogleCalendarDeps) {
     try { refresh = d.token.read() } catch { /* unreadable: removed below anyway */ }
     access = null
     try { d.token.remove() } catch (e) { log('removing the token', e) }
-    d.patch({ oleGoogleReconnect: undefined, oleGoogleAccount: undefined })
+    d.patch({ oleGoogleReconnect: undefined, oleGoogleAccount: undefined, oleGoogleTokenClient: undefined })
     lastError = undefined
     invalidate()
     if (refresh) await revokeToken(d.fetch, refresh)

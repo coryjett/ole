@@ -786,5 +786,10 @@
   "No emails, domains or web addresses.": "Без адресов почты, доменов и веб-адресов.",
   "One word per product.": "Одно слово на продукт.",
   "2 to {max} characters: letters, numbers, + # . or -.": "От 2 до {max} символов: буквы, цифры, + # . или -.",
-  "Already in the list.": "Уже есть в списке."
+  "Already in the list.": "Уже есть в списке.",
+  "Other calendars": "Другие календари",
+  "Calendar IDs besides your primary one, separated by commas.": "Идентификаторы календарей помимо основного, через запятую.",
+  "Use your own OAuth client": "Использовать свой клиент OAuth",
+  "Optional. The client ID and client secret of a Desktop app client in your own Google Cloud project, used instead of the one built into Ole. Clear the client ID to go back to the built-in one.": "Необязательно. Идентификатор и секрет клиента типа Desktop app из вашего проекта Google Cloud, вместо клиента, встроенного в Ole. Очистите идентификатор клиента, чтобы вернуться к встроенному.",
+  "Ole now signs in to Google with a different OAuth client. Reconnect to keep reading your Google Calendar.": "Теперь Ole входит в Google с другим клиентом OAuth. Подключитесь заново, чтобы Ole продолжал читать ваш Google Календарь."
 }

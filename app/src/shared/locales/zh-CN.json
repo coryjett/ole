@@ -716,5 +716,10 @@
   "No emails, domains or web addresses.": "不能是电子邮件、域名或网址。",
   "One word per product.": "每个产品一个词。",
   "2 to {max} characters: letters, numbers, + # . or -.": "2 到 {max} 个字符：字母、数字、+ # . 或 -。",
-  "Already in the list.": "已在列表中。"
+  "Already in the list.": "已在列表中。",
+  "Other calendars": "其他日历",
+  "Calendar IDs besides your primary one, separated by commas.": "主日历以外的日历 ID，用逗号分隔。",
+  "Use your own OAuth client": "使用你自己的 OAuth 客户端",
+  "Optional. The client ID and client secret of a Desktop app client in your own Google Cloud project, used instead of the one built into Ole. Clear the client ID to go back to the built-in one.": "可选。你自己的 Google Cloud 项目中 Desktop app 客户端的客户端 ID 和客户端密钥，用来代替 Ole 内置的客户端。清空客户端 ID 即可恢复使用内置客户端。",
+  "Ole now signs in to Google with a different OAuth client. Reconnect to keep reading your Google Calendar.": "Ole 现在使用另一个 OAuth 客户端登录 Google。请重新连接，以便继续读取你的 Google 日历。"
 }

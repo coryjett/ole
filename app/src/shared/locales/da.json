@@ -758,5 +758,10 @@
   "No emails, domains or web addresses.": "Ingen e-mails, domæner eller webadresser.",
   "One word per product.": "Ét ord pr. produkt.",
   "2 to {max} characters: letters, numbers, + # . or -.": "2 til {max} tegn: bogstaver, tal, + # . eller -.",
-  "Already in the list.": "Står allerede på listen."
+  "Already in the list.": "Står allerede på listen.",
+  "Other calendars": "Andre kalendere",
+  "Calendar IDs besides your primary one, separated by commas.": "Kalender-id'er ud over din primære, adskilt af kommaer.",
+  "Use your own OAuth client": "Brug din egen OAuth-klient",
+  "Optional. The client ID and client secret of a Desktop app client in your own Google Cloud project, used instead of the one built into Ole. Clear the client ID to go back to the built-in one.": "Valgfrit. Klient-id og klienthemmelighed for en Desktop app-klient i dit eget Google Cloud-projekt, brugt i stedet for den, der er indbygget i Ole. Ryd klient-id'et for at gå tilbage til den indbyggede.",
+  "Ole now signs in to Google with a different OAuth client. Reconnect to keep reading your Google Calendar.": "Ole logger nu ind hos Google med en anden OAuth-klient. Opret forbindelse igen for at blive ved med at læse din Google Kalender."
 }

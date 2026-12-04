@@ -716,5 +716,10 @@
   "No emails, domains or web addresses.": "ห้ามใช้อีเมล โดเมน หรือที่อยู่เว็บ",
   "One word per product.": "หนึ่งคำต่อผลิตภัณฑ์",
   "2 to {max} characters: letters, numbers, + # . or -.": "2 ถึง {max} อักขระ: ตัวอักษร ตัวเลข + # . หรือ -",
-  "Already in the list.": "มีอยู่ในรายการแล้ว"
+  "Already in the list.": "มีอยู่ในรายการแล้ว",
+  "Other calendars": "ปฏิทินอื่น",
+  "Calendar IDs besides your primary one, separated by commas.": "ID ปฏิทินนอกเหนือจากปฏิทินหลักของคุณ คั่นด้วยจุลภาค",
+  "Use your own OAuth client": "ใช้ไคลเอ็นต์ OAuth ของคุณเอง",
+  "Optional. The client ID and client secret of a Desktop app client in your own Google Cloud project, used instead of the one built into Ole. Clear the client ID to go back to the built-in one.": "ไม่บังคับ รหัสไคลเอ็นต์และรหัสลับไคลเอ็นต์ของไคลเอ็นต์ Desktop app ในโปรเจกต์ Google Cloud ของคุณเอง ใช้แทนไคลเอ็นต์ที่มีอยู่ใน Ole ล้างรหัสไคลเอ็นต์เพื่อกลับไปใช้ไคลเอ็นต์ในตัว",
+  "Ole now signs in to Google with a different OAuth client. Reconnect to keep reading your Google Calendar.": "ตอนนี้ Ole ลงชื่อเข้าใช้ Google ด้วยไคลเอ็นต์ OAuth อื่น เชื่อมต่ออีกครั้งเพื่ออ่าน Google ปฏิทินของคุณต่อไป"
 }
