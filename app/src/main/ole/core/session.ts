@@ -278,6 +278,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     return {
     meetingId, preparing, error, bullets, answers, blocked: blocked(), unavailable,
     openQuestions: memory.openQuestions, commitments: memory.commitments, directions, corrections,
+    // the Live tab's call in a nutshell (#198), from the same running summary
+    decisions: memory.decisions ?? [], answeredQuestions: memory.answeredQuestions ?? [], keyStatements: memory.keyStatements ?? [],
     topics: topics?.topics() ?? [],
     prepared: prepared ? { meetingTitle: prepared.meetingTitle, focus: prepared.focus, preparedAt: prepared.preparedAt, text: prepared.text } : null,
     matched: hasMatchedRecord(prepared),

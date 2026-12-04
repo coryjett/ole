@@ -54,7 +54,19 @@ export type OleBullet = { id: string; text: string; source: string; at: number; 
   /** a lookup it waited on timed out (#198): shown with "source was slow" until the detail below arrives */
   slow?: true
   /** one line of detail from that slow lookup, filled in when it answered (#198) */
-  detail?: string };
+  detail?: string
+  /** what kind of Right now card it is (#198): absent on bullets saved before it, and on background bullets */
+  kind?: OleCardKind };
+
+/**
+ * A Right now card's type (#198): asked (they just asked: the answer, or where to find it), say (worth saying: a fact,
+ * proof point or doc that fits this moment), watch (a competitor, an objection, a risk or a promise just made),
+ * next (ask next: a gap in what we know about them)
+ */
+export type OleCardKind = 'asked' | 'say' | 'watch' | 'next';
+
+/** something said on the call worth keeping, and who said it as the call names them ('' when unclear) (#198) */
+export type OleStatement = { who: string; what: string };
 
 /** a question asked during the call and Ole's answer (#53); pending while it is being answered */
 /** ok: true only for a real answer, false for "couldn't find it" or a failure; absent on answers saved before it existed */
@@ -90,7 +102,8 @@ export type OleTopic = { id: string; title: string; at: number; bulletIds: strin
 /** corrections: the person's fixes to Ole's record (#185), added when the call ends */
 /** topics: the call's main topics as they stood when it ended (#184); absent when there were none */
 /** timing: how fast Ole was on this call (#198), saved when it ends; absent on calls from before it, or with nothing measured */
-export type OleCallMemory = { summary: string; openQuestions: string[]; commitments: OleCommitment[]; directions?: string[]; corrections?: OleCorrection[]; topics?: OleTopic[]; timing?: OleCallTiming };
+/** decisions, answeredQuestions, keyStatements: the Live tab's call in a nutshell (#198), from the same running summary; absent on records saved before it */
+export type OleCallMemory = { summary: string; openQuestions: string[]; commitments: OleCommitment[]; decisions?: string[]; answeredQuestions?: string[]; keyStatements?: OleStatement[]; directions?: string[]; corrections?: OleCorrection[]; topics?: OleTopic[]; timing?: OleCallTiming };
 
 /** a latency distribution (#198): how many samples, the median, the 95th percentile and the slowest, in ms */
 export type OleLatencyStat = { count: number; p50Ms: number; p95Ms: number; maxMs: number };
@@ -166,6 +179,10 @@ export type OleLiveState = {
   /** questions raised on the call and still open, and who said they will do what (#82); [] until the summary has them */
   openQuestions: string[]
   commitments: OleCommitment[]
+  /** what the call decided, questions raised and since answered, and key statements by who said them (#198); absent from a state sent before it */
+  decisions?: string[]
+  answeredQuestions?: string[]
+  keyStatements?: OleStatement[]
   /** directions the person gave Ole this call, oldest first (#176) */
   directions?: string[]
   /** the person's corrections to Ole's record this call, oldest first (#185) */
