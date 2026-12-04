@@ -24,6 +24,8 @@ describe('parseEvents', () => {
       start: Date.parse('2026-10-29T15:00:00Z'), end: Date.parse('2026-10-29T15:30:00Z'),
       attendees: [{ name: 'Ann Lee', email: 'ann@example.com' }, { name: 'Bo', email: null }],
       url: 'https://zoom.us/j/123456789?pwd=abc',
+      // Ole: the invite's text, kept in the main process for record matching (withoutInvite drops it elsewhere)
+      description: 'Agenda below', location: 'https://zoom.us/j/123456789?pwd=abc',
     })
     expect(ev[1].url).toBeNull()
     expect(ev[1].attendees).toEqual([])

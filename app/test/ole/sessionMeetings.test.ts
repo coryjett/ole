@@ -51,6 +51,17 @@ describe('meetings from the calendar in the session (#98)', () => {
     expect(userAsk(0)).toContain("Attendees' email domains (from the calendar): example.com")
   })
 
+  it('auto-prepare adds the invite\'s hints to Prepare\'s request, never its text, and never to the state', async () => {
+    const start = Date.now() + 6 * 60_000
+    const invite = { text: 'Beta POC kickoff with the platform team', domains: ['partner.io'] }
+    const calendar = { upcoming: vi.fn(async () => [{ id: 'h2', title: 'Beta kickoff', start, end: start + 1800_000, invite }]) }
+    const { createOleSession } = await import('../../src/main/ole/core/session')
+    const s = createOleSession(host(calendar), { checkEveryMs: 0, autoEveryMs: 0 })
+    await s.autoPrepare()
+    expect(userAsk(0)).toContain('Hints from the calendar invite: "Beta POC kickoff with the"; domain partner.io')
+    expect(JSON.stringify(s.handlers.state())).not.toContain('platform team')
+  })
+
   it('no calendar: auto-prepare has nothing to prepare, and no server is asked for meetings', async () => {
     const { createOleSession } = await import('../../src/main/ole/core/session')
     const s = createOleSession(host(undefined), { checkEveryMs: 0, autoEveryMs: 0 })

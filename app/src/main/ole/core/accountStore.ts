@@ -40,6 +40,8 @@ export type AccountStore = {
   save(account: string, entries: readonly LocalEntry[], meetingId: string | null): void
   /** drops the records of accounts not used for `days`; how many accounts went */
   purge(days: number): number
+  /** the accounts Ole keeps records for, as kept (accountKey), most recently used first; [] when nothing is kept */
+  names(): string[]
 }
 
 /** an account as it is kept: its name, trimmed, spacing collapsed, lower case */
@@ -84,6 +86,11 @@ export function createAccountStore(o: { db: ContextDb; now: () => number; freshM
         }
         d.prepare(`DELETE FROM ole_records WHERE account = ? AND lookup NOT IN (SELECT lookup FROM ole_records WHERE account = ? ORDER BY fetched_at DESC LIMIT ${RECORDS_MAX})`).run(account, account)
       })
+    },
+    names() {
+      const d = writable()
+      if (!d) return []
+      return (d.prepare('SELECT account FROM ole_accounts ORDER BY last_used DESC LIMIT 1000').all() as unknown as Array<{ account: string }>).map(r => r.account).filter(Boolean)
     },
     purge(days) {
       // whenever the file opens: records written in an earlier run still age out
