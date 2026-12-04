@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises'
+import { chmod, mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises'
+import { rmSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import type { Store } from './store'
 import { uploadDayAllowed, type AudioUploadFile, type AudioUploadStatus } from '../shared/audioUpload'
@@ -16,7 +17,19 @@ async function writeAll(file: FileHandle, bytes: Uint8Array, position: number) {
   }
 }
 
-type Job = { owner: number; file: AudioUploadFile; input: FileHandle; output?: FileHandle; dir: string; samples: number; modified: number; status?: AudioUploadStatus; id?: string; title?: string; at?: number; cancelled?: boolean; durable?: boolean; writing: Promise<void>; operation?: Promise<unknown>; wait?: Promise<void>; wake?: () => void }
+/** Ole (#204): where a prepared WAV is written while it is staged: appended in order, its start (the header) patched at the end */
+export type UploadOutput = { append(bytes: Uint8Array): Promise<void>; finish(head: Uint8Array): Promise<void>; abort(): Promise<void> }
+async function plainOutput(path: string): Promise<UploadOutput> {
+  const file = await open(path, 'w', 0o600); let at = 0, open_ = true
+  const close = async () => { if (open_) { open_ = false; await file.close() } }
+  return {
+    async append(bytes) { await writeAll(file, bytes, at); at += bytes.length },
+    async finish(head) { await writeAll(file, head, 0); await file.sync(); await close() },
+    async abort() { await close().catch(() => {}); await rm(path, { force: true }) },
+  }
+}
+
+type Job = { owner: number; file: AudioUploadFile; input: FileHandle; output?: UploadOutput; dir: string; samples: number; modified: number; status?: AudioUploadStatus; id?: string; title?: string; at?: number; cancelled?: boolean; durable?: boolean; writing: Promise<void>; operation?: Promise<unknown>; wait?: Promise<void>; wake?: () => void }
 type UploadStore = Pick<Store,'createMeeting'|'updateMeeting'|'meeting'|'interruptAudioPreparations'>
 /** Uploaded audio is canonical 16 kHz mono PCM; stream it without reading hours of audio into RAM. */
 /** Ole (#204): source, the file's bytes from offset 44 decrypted as they are read, stands in for the file when it is sealed */
@@ -32,8 +45,8 @@ export async function* uploadedAudio(file: string, source?: AsyncIterable<Buffer
 export function createAudioUploads(d:{
   root: string; store:UploadStore; recording:()=>boolean
   prepared:(id:string)=>void; changed:()=>void; send:(owner:number,token:string,status:AudioUploadStatus)=>void
-  /** Ole (#204): moves the finished WAV into the meeting's folder sealed, instead of renaming it there */
-  seal?:(src:string,dest:string)=>Promise<void>
+  /** Ole (#204): in an encrypted run, a writer that seals the staged WAV as it is written (null: plain, as before) */
+  sealedOutput?:(path:string)=>Promise<UploadOutput>|null
 }) {
   const jobs=new Map<string,Job>()
   const get=(owner:number,token:unknown)=>{const j=typeof token==='string'?jobs.get(token):undefined;if(!j||j.owner!==owner)throw new Error('Unknown audio selection');return j}
@@ -51,7 +64,9 @@ export function createAudioUploads(d:{
     }
     if(j.cancelled)throw new Error('Cancelled')
   }
-  const cleanup=async(j:Job)=>{await j.output?.close().catch(()=>{});j.output=undefined;await j.input.close().catch(()=>{});await rm(j.dir,{recursive:true,force:true})}
+  // Ole (#204): the staged WAV is removed on every way out (done, failed, cancelled); the next start clears .uploads
+  const dropOutput=async(j:Job)=>{const o=j.output;j.output=undefined;await o?.abort().catch(()=>{});await rm(j.dir,{recursive:true,force:true})}
+  const cleanup=async(j:Job)=>{await dropOutput(j);await j.input.close().catch(()=>{})}
   return {
     async select(owner:number,path:string):Promise<AudioUploadFile> {
       for(const [token,j] of jobs)if(j.status?.phase==='done')jobs.delete(token)
@@ -74,7 +89,9 @@ export function createAudioUploads(d:{
       j.title=title.replace(/\s+/g,' ').trim();j.at=at
       if(!j.id){const id=j.file.token;d.store.createMeeting({title:j.title,titleSource:'user',source:'audio-file',startedAt:at,endedAt:null,eventId:null,app:null,attendees:[],state:'stopped',transcriptionPending:true},id);j.id=id}
       d.store.updateMeeting(j.id,{title:j.title,startedAt:at,transcriptionPending:true,transcriptionState:'preparing'});d.changed()
-      await mkdir(j.dir,{recursive:true});j.output=await open(join(j.dir,'audio.wav'),'w');await writeAll(j.output,wavBytes(new Float32Array(0)),0)
+      // Ole (#204): only the person's (0700 folders, a 0600 file), sealed from the first byte in an encrypted run
+      const staging=join(d.root,'.uploads');await mkdir(staging,{recursive:true,mode:0o700});await chmod(staging,0o700).catch(()=>{});await mkdir(j.dir,{recursive:true,mode:0o700})
+      const staged=join(j.dir,'audio.wav');j.output=await (d.sealedOutput?.(staged)??plainOutput(staged));await j.output.append(wavBytes(new Float32Array(0)))
       j.writing=Promise.resolve();j.samples=0;if(!j.cancelled)tell(j,{phase:'preparing',fraction:0});return{size:j.file.size,decode:true}
       })
     },
@@ -90,8 +107,8 @@ export function createAudioUploads(d:{
       await waitForRecording(j)
       if(j.cancelled||!j.output||!(samples instanceof Float32Array)||samples.length>65536||typeof fraction!=='number'||!Number.isFinite(fraction)||fraction<0||fraction>1||samples.some(x=>!Number.isFinite(x)))throw new Error('Invalid audio samples')
       if(j.samples+samples.length>16000*60*60*24)throw new Error('Audio exceeds 24 hours')
-      const bytes=wavBytes(samples).subarray(44),offset=44+j.samples*2;j.samples+=samples.length
-      j.writing=j.writing.then(async()=>{if(j.cancelled)throw new Error('Cancelled');await writeAll(j.output!,bytes,offset)})
+      const bytes=wavBytes(samples).subarray(44);j.samples+=samples.length
+      j.writing=j.writing.then(async()=>{if(j.cancelled)throw new Error('Cancelled');await j.output!.append(bytes)})
       await j.writing
       if(!j.cancelled)tell(j,{phase:'preparing',fraction})
     },
@@ -99,20 +116,24 @@ export function createAudioUploads(d:{
       const j=get(owner,token)
       return control(j,async()=>{
       if(j.cancelled||!j.output||!j.samples||j.at==null||!j.title)throw new Error('Incomplete audio')
-      await j.writing
-      const stat=await j.input.stat();if(stat.size!==j.file.size||stat.mtimeMs!==j.modified)throw new Error('Audio file changed')
-      const header=wavBytes(new Float32Array(0));header.writeUInt32LE(36+j.samples*2,4);header.writeUInt32LE(j.samples*2,40)
-      await writeAll(j.output,header,0);await j.output.sync();await j.output.close();j.output=undefined
-      if(j.cancelled)return
-      const id=j.file.token,durationMs=j.samples/16,startedAt=d.store.meeting(id)?.startedAt??j.at,folder=join(d.root,id)
-      // Ole (#204): sealed into the meeting's folder (verified first) when the run is encrypted
-      await mkdir(folder,{recursive:true});if(d.seal)await d.seal(join(j.dir,'audio.wav'),join(folder,'them.wav'));else await rename(join(j.dir,'audio.wav'),join(folder,'them.wav'))
+      const id=j.file.token,folder=join(d.root,id)
+      // Ole (#204): any failure before the move removes the staged file (dropOutput); the move itself is a rename, as
+      // the staged file is already sealed (and read back) in an encrypted run
+      try{
+        await j.writing
+        const stat=await j.input.stat();if(stat.size!==j.file.size||stat.mtimeMs!==j.modified)throw new Error('Audio file changed')
+        const header=wavBytes(new Float32Array(0));header.writeUInt32LE(36+j.samples*2,4);header.writeUInt32LE(j.samples*2,40)
+        await j.output.finish(header)
+        if(j.cancelled){await dropOutput(j);return}
+        await mkdir(folder,{recursive:true});await rename(join(j.dir,'audio.wav'),join(folder,'them.wav'));j.output=undefined
+      }catch(error){await dropOutput(j);throw error}
+      const durationMs=j.samples/16,startedAt=d.store.meeting(id)?.startedAt??j.at
       j.id=id;j.durable=true;d.store.updateMeeting(id,{durationMs,endedAt:startedAt+durationMs});if(!j.cancelled){d.prepared(id);tell(j,{phase:'done',meetingId:id})}await cleanup(j)
       })
     },
     async failed(owner:number,token:unknown,error:unknown) {
       const j=get(owner,token);if(j.cancelled)return
-      await j.writing.catch(()=>{});await j.output?.close().catch(()=>{});j.output=undefined
+      await j.writing.catch(()=>{});await dropOutput(j)
       tell(j,{phase:'error',error:error==='format'?'format':'read'})
     },
     async cancel(owner:number,token:unknown) {
@@ -122,6 +143,10 @@ export function createAudioUploads(d:{
       if(j.id){d.store.updateMeeting(j.id,{transcriptionPending:!!j.durable,transcriptionState:j.durable?'stopped':'error'});d.changed()}
       await cleanup(j);jobs.delete(j.file.token)
     },
+    /** Ole (#204): removes every staged file a crash or quit left in .uploads (run at start, before the first pick) */
+    clearStaging:()=>rm(join(d.root,'.uploads'),{recursive:true,force:true}),
+    /** Ole (#204): at quit, close and remove every staged file now rather than at the next start */
+    disposeSync(){for(const j of jobs.values()){j.cancelled=true;try{rmSync(j.dir,{recursive:true,force:true})}catch{/* an open file on Windows: the next start clears it */}}},
     resume(){for(const j of jobs.values()){if(!d.recording())j.wake?.()}},
     preparing:(id:string)=>[...jobs.values()].find(j=>j.id===id&&j.status?.phase!=='done'),
     owns:(id:string)=>[...jobs.values()].some(j=>j.id===id&&j.status?.phase!=='done'),
