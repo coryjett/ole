@@ -814,5 +814,10 @@
   "No emails, domains or web addresses.": "لا رسائل بريد إلكتروني أو نطاقات أو عناوين ويب.",
   "One word per product.": "كلمة واحدة لكل منتج.",
   "2 to {max} characters: letters, numbers, + # . or -.": "من 2 إلى {max} حرفًا: أحرف وأرقام و+ # . أو -.",
-  "Already in the list.": "موجود في القائمة بالفعل."
+  "Already in the list.": "موجود في القائمة بالفعل.",
+  "Other calendars": "تقويمات أخرى",
+  "Calendar IDs besides your primary one, separated by commas.": "معرّفات التقويمات بخلاف تقويمك الأساسي، مفصولة بفواصل.",
+  "Use your own OAuth client": "استخدم عميل OAuth الخاص بك",
+  "Optional. The client ID and client secret of a Desktop app client in your own Google Cloud project, used instead of the one built into Ole. Clear the client ID to go back to the built-in one.": "اختياري. معرّف العميل وسر العميل لعميل من نوع Desktop app في مشروع Google Cloud الخاص بك، يُستخدم بدلًا من العميل المدمج في Ole. امسح معرّف العميل للرجوع إلى العميل المدمج.",
+  "Ole now signs in to Google with a different OAuth client. Reconnect to keep reading your Google Calendar.": "يسجّل Ole الدخول إلى Google الآن باستخدام عميل OAuth مختلف. أعد الاتصال لمواصلة قراءة تقويم Google."
 }

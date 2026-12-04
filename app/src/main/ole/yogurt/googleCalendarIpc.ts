@@ -5,7 +5,7 @@ import { ipcMain, shell } from 'electron'
 import { loadSettings, updateSettings } from '../../settings'
 import { openSecret, sealSecret } from './secrets'
 import { createGoogleCalendar, type GoogleCalendar } from './googleCalendar'
-import type { Fetch } from '../core/googleOAuth'
+import { builtInClient, type Client, type Fetch } from '../core/googleOAuth'
 
 export const fileToken = (file: () => string) => ({
   read: (): string | null => { const sealed = loadSettings(file()).oleGoogleToken; return sealed ? openSecret(sealed) : null },
@@ -16,13 +16,15 @@ export const fileToken = (file: () => string) => ({
 
 const netFetch: Fetch = (url, init) => fetch(url, { ...init, headers: { 'user-agent': 'Ole', ...(init?.headers ?? {}) } })
 
-export function createFileGoogleCalendar(d: { file: () => string; onChange?: () => void; fetch?: Fetch; openBrowser?: (url: string) => unknown }): GoogleCalendar {
+export function createFileGoogleCalendar(d: { file: () => string; onChange?: () => void; fetch?: Fetch; openBrowser?: (url: string) => unknown; builtIn?: Client | null }): GoogleCalendar {
   return createGoogleCalendar({
     settings: () => loadSettings(d.file()),
     patch: (p) => updateSettings(d.file(), p),
     token: fileToken(d.file),
     fetch: d.fetch ?? netFetch,
     openBrowser: d.openBrowser ?? ((url) => shell.openExternal(url)),
+    // the release's own client (#200), injected at build time; a test passes its own or null
+    builtIn: d.builtIn !== undefined ? d.builtIn : builtInClient(),
     onChange: () => d.onChange?.(),
     log: (line) => console.warn(line),
   })

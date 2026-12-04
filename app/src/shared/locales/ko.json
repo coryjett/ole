@@ -716,5 +716,10 @@
   "No emails, domains or web addresses.": "이메일, 도메인, 웹 주소는 안 됩니다.",
   "One word per product.": "제품당 한 단어.",
   "2 to {max} characters: letters, numbers, + # . or -.": "2~{max}자: 문자, 숫자, + # . 또는 -.",
-  "Already in the list.": "이미 목록에 있습니다."
+  "Already in the list.": "이미 목록에 있습니다.",
+  "Other calendars": "다른 캘린더",
+  "Calendar IDs besides your primary one, separated by commas.": "기본 캘린더 외에 읽을 캘린더 ID(쉼표로 구분).",
+  "Use your own OAuth client": "내 OAuth 클라이언트 사용",
+  "Optional. The client ID and client secret of a Desktop app client in your own Google Cloud project, used instead of the one built into Ole. Clear the client ID to go back to the built-in one.": "선택 사항. 내 Google Cloud 프로젝트에 있는 Desktop app 클라이언트의 클라이언트 ID와 클라이언트 보안 비밀로, Ole에 내장된 클라이언트 대신 사용됩니다. 클라이언트 ID를 지우면 내장 클라이언트로 돌아갑니다.",
+  "Ole now signs in to Google with a different OAuth client. Reconnect to keep reading your Google Calendar.": "이제 Ole가 다른 OAuth 클라이언트로 Google에 로그인합니다. Google 캘린더를 계속 읽으려면 다시 연결하세요."
 }

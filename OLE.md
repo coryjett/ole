@@ -203,22 +203,34 @@ Today's design, `createMeetingSource({ tools, call, calendar, now, log, warn })`
 
 Settings > Ole > Google Calendar connects a Google account directly, on every platform. Ole reads today's and tomorrow's events (and any day the Agenda asks for) from the primary calendar and any other calendar ids listed there, with the read-only scope `https://www.googleapis.com/auth/calendar.events.readonly`.
 
-**Setting it up (once, in Google Cloud).** Ole has no shared OAuth app: each owner uses a client from their own Google Cloud project.
+**Connecting.** Settings > Ole > Google Calendar > **Connect Google Calendar**. The browser opens Google's sign-in; allow read access, close the tab, and the row says "Connected as <your address>". Nothing to paste: releases carry Ole's own Desktop app OAuth client. Other calendars (optional) takes calendar ids besides your primary one, separated by commas. Until Ole's app is verified by Google, the sign-in shows "Google hasn't verified this app": Advanced > Go to Ole continues.
 
-1. In the [Google Cloud console](https://console.cloud.google.com/), pick or create a project. For a work account, create it inside your Google Workspace organization (the project's organization is shown in the project picker).
-2. APIs & Services > Library: enable the **Google Calendar API**.
-3. APIs & Services > OAuth consent screen (Google Auth Platform > Branding and Audience): app name "Ole", your email as support and developer contact.
-   - **Workspace account (recommended):** set the user type (Audience) to **Internal**. No Google verification is needed, there is no "unverified app" warning, and any account in your organization can connect.
-   - **Personal Gmail account:** Internal is not offered. Choose **External**, leave it in **Testing**, and add your own address under **Test users**. Google shows an "unverified app" warning you can click through (Advanced > Go to Ole), and in Testing a sign-in lasts 7 days, after which Settings shows Reconnect.
-4. Data Access (Scopes): add `.../auth/calendar.events.readonly`.
-5. Credentials (Clients) > Create credentials > OAuth client ID > Application type **Desktop app**, name it "Ole". Copy the client ID and the client secret. A Desktop app's secret is not confidential (Google says so for installed apps); PKCE protects the sign-in.
-6. In Ole: Settings > Ole > Google Calendar, paste the client ID and secret, Save, then **Connect Google Calendar**. The browser opens Google's sign-in; allow read access, close the tab, and the row says "Connected as <your address>".
+- **Your own OAuth client (optional).** Under **Use your own OAuth client**, paste the client ID and secret of a Desktop app client from your own Google Cloud project (the maintainer steps below, with your own project; for a Workspace account the consent screen can be **Internal**, which needs no verification). A saved own client wins over the built-in one; clear the client ID to go back. Changing which client is in use disconnects, since a token belongs to the client it was issued to.
+- **Dev and CI builds** have no built-in client: the row asks for your own client ID and secret as before, and Connect stays off until one is saved.
+- **A Google Workspace admin can block unverified third-party apps.** Then the sign-in is refused for that work account. On a Mac, add the Google account to macOS Calendar (System Settings > Internet Accounts) instead: Ole already reads the Mac calendar. Or ask the admin to allow Ole, or use your own Internal client.
+- **The client changed:** a token records the client it came from (`oleGoogleTokenClient`). If the client in use is a different one (a new built-in client in a later release, say), the row asks to Reconnect rather than failing quietly, the calendar reads fall back to the Mac calendar and links meanwhile, and Reconnect revokes the old client's token once the new one is in hand.
 
-Without a client ID the row explains what is missing and Connect is off. Settings field names, for scripted setups: `oleGoogleClientId`, `oleGoogleClientSecret`, `oleGoogleCalendarIds` (other calendar ids; your primary is always read).
+Settings field names, for scripted setups: `oleGoogleClientId`, `oleGoogleClientSecret` (your own client; the built-in one is never written to settings), `oleGoogleCalendarIds` (other calendar ids; your primary is always read).
+
+**Maintainer: the built-in client (once).** The release machine holds it; it is never committed.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project for Ole and enable the **Google Calendar API** (APIs & Services > Library).
+2. OAuth consent screen (Google Auth Platform > Branding and Audience): app name "Ole", support and developer contact, user type (Audience) **External**.
+3. Data Access (Scopes): add `https://www.googleapis.com/auth/calendar.events.readonly`, the only scope Ole asks for.
+4. Audience: **Publish app** to **In production**. In Testing, refresh tokens expire after 7 days and only listed test users can sign in. In production but unverified, people see "Google hasn't verified this app" and the app is capped at 100 users until Google verifies it (calendar.events.readonly is a sensitive scope, so verification means a privacy policy, a home page and a review).
+5. Credentials (Clients) > Create credentials > OAuth client ID > Application type **Desktop app**, name it "Ole". A Desktop app's secret is not confidential (Google says so for installed apps; PKCE protects the sign-in), but it stays out of git all the same.
+6. Store both in the login keychain of the machine that runs releases:
+   ```sh
+   security add-generic-password -s "Ole Google OAuth" -a client_id -w <client id>
+   security add-generic-password -s "Ole Google OAuth" -a client_secret -w <client secret>
+   ```
+   (`-U` updates an existing entry.) `app/scripts/ole-release.sh` reads them with `security find-generic-password` into `OLE_GOOGLE_CLIENT_ID` and `OLE_GOOGLE_CLIENT_SECRET` for the build only, never printing them; `app/electron.vite.config.ts` bakes them into the main process (never the renderer). Missing either, the script prints one warning and the release builds without a built-in client. For a local build with it: `OLE_GOOGLE_CLIENT_ID=... OLE_GOOGLE_CLIENT_SECRET=... npx electron-vite build`.
+
+Replacing the client later is safe: people connected with the old one see Reconnect.
 
 **How it works.** `core/googleOAuth.ts` (no Electron): PKCE (S256) and a loopback redirect on `127.0.0.1` at a random port, `state` checked, five minutes to finish, `access_type=offline` and `prompt=consent` so every connect gets a refresh token. `yogurt/googleCalendar.ts`: maps each Google event to Yogurt's `CalEvent` (id `google:<event id>`, attendees with name and email, without the person themselves (their address becomes `ownEmail`), rooms or people who declined; the call link from `conferenceData`'s video entry (Meet, or a Zoom or Teams add-on), then `hangoutLink`, then a Zoom, Teams or other call link in the location or description as #186 does; `uid` from `iCalUID`; calendar `google:<calendar id>`), and merges sources. `yogurt/googleCalendarIpc.ts`: the token store and `ole:google:*` IPC.
 
-- **The refresh token** is sealed with `safeStorage` (Keychain, Windows Credential Manager or libsecret) in `oleGoogleToken`, the way Ole's API keys are. It never reaches the renderer (Settings gets `GoogleCalendarStatus` only), never a log line (`errorForLog`), and the access token lives in memory only. Disconnect tells Google to revoke it and removes it; a new client ID removes it too.
+- **The refresh token** is sealed with `safeStorage` (Keychain, Windows Credential Manager or libsecret) in `oleGoogleToken`, the way Ole's API keys are. It never reaches the renderer (Settings gets `GoogleCalendarStatus` only), never a log line (`errorForLog`), and the access token lives in memory only. Disconnect tells Google to revoke it and removes it; a change of the client in use removes it too.
 - **Source order.** Google first, then the Mac calendar and calendar links, then the meetings server's list (#149) only when none of those has a calendar. A meeting Google and the Mac (or a link) both return, the same `iCalUID` and start, is one entry: Google's, with the other copy's ids as aliases so notes linked to it still match, and its call link or attendees only where Google had none. Not connected, the calendar reads are exactly what they were. Ole's own host calendar (`readMacCalendar`, for auto-prepare and default titles) gets the merged Google and Mac list and still never the server. MCP servers stay for context.
 - **Refresh:** Google is asked at most once a minute per range, the cadence the menu bar and call detection already read at; connect, disconnect and Settings changes clear it.
 - **Revoked or expired:** a refresh Google refuses (`invalid_grant`), or an API call refused twice with 401, drops the token and sets `oleGoogleReconnect`; Settings shows Reconnect, and the calendar reads fall back to the Mac calendar and links. A network failure is not a revoke: no Google events that minute, still connected.

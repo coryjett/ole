@@ -746,5 +746,10 @@
   "No emails, domains or web addresses.": "কোনো ইমেল, ডোমেইন বা ওয়েব ঠিকানা নয়।",
   "One word per product.": "প্রতিটি পণ্যের জন্য একটি শব্দ।",
   "2 to {max} characters: letters, numbers, + # . or -.": "2 থেকে {max} অক্ষর: অক্ষর, সংখ্যা, + # . বা -।",
-  "Already in the list.": "ইতিমধ্যে তালিকায় আছে।"
+  "Already in the list.": "ইতিমধ্যে তালিকায় আছে।",
+  "Other calendars": "অন্যান্য ক্যালেন্ডার",
+  "Calendar IDs besides your primary one, separated by commas.": "আপনার প্রধান ক্যালেন্ডার ছাড়া অন্য ক্যালেন্ডারের আইডি, কমা দিয়ে আলাদা করা।",
+  "Use your own OAuth client": "নিজের OAuth ক্লায়েন্ট ব্যবহার করুন",
+  "Optional. The client ID and client secret of a Desktop app client in your own Google Cloud project, used instead of the one built into Ole. Clear the client ID to go back to the built-in one.": "ঐচ্ছিক। আপনার নিজের Google Cloud প্রকল্পের একটি Desktop app ক্লায়েন্টের ক্লায়েন্ট আইডি ও ক্লায়েন্ট সিক্রেট, Ole-এ থাকা ক্লায়েন্টের বদলে ব্যবহৃত হয়। অন্তর্নির্মিত ক্লায়েন্টে ফিরতে ক্লায়েন্ট আইডি মুছে দিন।",
+  "Ole now signs in to Google with a different OAuth client. Reconnect to keep reading your Google Calendar.": "Ole এখন অন্য একটি OAuth ক্লায়েন্ট দিয়ে Google-এ সাইন ইন করে। আপনার Google Calendar পড়া চালিয়ে যেতে আবার সংযোগ করুন।"
 }

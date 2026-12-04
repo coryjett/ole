@@ -81,6 +81,27 @@ export async function listenLoopback(state: string, o: { timeoutMs?: number } = 
 }
 
 export type Client = { clientId: string; clientSecret?: string }
+/** where the client in use came from: the person's own (Settings) or the one built into this release */
+export type ClientSource = 'own' | 'built-in'
+
+// Set at build time from OLE_GOOGLE_CLIENT_ID and OLE_GOOGLE_CLIENT_SECRET (electron.vite.config.ts, filled from the
+// release machine's keychain by scripts/ole-release.sh); absent in tests, empty in dev and CI builds. A Desktop app's
+// secret is not confidential for installed apps (Google says so), but it is kept out of git all the same.
+declare const __OLE_GOOGLE_CLIENT_ID__: string | undefined
+declare const __OLE_GOOGLE_CLIENT_SECRET__: string | undefined
+
+/** the OAuth client built into this release, or null when the build had none */
+export function builtInClient(id = typeof __OLE_GOOGLE_CLIENT_ID__ === 'string' ? __OLE_GOOGLE_CLIENT_ID__ : '', secret = typeof __OLE_GOOGLE_CLIENT_SECRET__ === 'string' ? __OLE_GOOGLE_CLIENT_SECRET__ : ''): Client | null {
+  const clientId = id.trim(), clientSecret = secret.trim()
+  return clientId ? { clientId, ...(clientSecret ? { clientSecret } : {}) } : null
+}
+
+/** the client to sign in with: a saved own client wins over the built-in one; null when there is neither */
+export function chooseClient(own: { clientId?: string; clientSecret?: string }, builtIn: Client | null): (Client & { source: ClientSource }) | null {
+  const clientId = own.clientId?.trim(), clientSecret = own.clientSecret?.trim()
+  if (clientId) return { clientId, ...(clientSecret ? { clientSecret } : {}), source: 'own' }
+  return builtIn ? { ...builtIn, source: 'built-in' } : null
+}
 export type Tokens = { refreshToken: string; accessToken: string; expiresAt: number }
 
 const form = (o: Record<string, string | undefined>) => new URLSearchParams(Object.entries(o).filter((e): e is [string, string] => !!e[1])).toString()

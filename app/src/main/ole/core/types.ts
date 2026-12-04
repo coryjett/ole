@@ -228,11 +228,18 @@ export type OleExportResult = { status: 'saved' | 'cancelled'; turns: number } |
 export type OleChatResult = { state: OleLiveState; entry: OleAnswer | null }
 
 /**
- * Google Calendar as Settings sees it (#200), never the token. no-client: no OAuth client id in settings yet;
- * reconnect: Google stopped accepting the token (revoked or expired), so the person has to connect again.
+ * Google Calendar as Settings sees it (#200), never the token. no-client: no OAuth client, neither built in nor saved;
+ * reconnect: Google stopped accepting the token (revoked or expired), or (reason client-changed) the token came from a
+ * different client than the one now in use, so the person has to connect again.
  */
 export type GoogleCalendarStatus = {
   state: 'no-client' | 'disconnected' | 'connecting' | 'connected' | 'reconnect'
+  reason?: 'client-changed'
+  /** this release has an OAuth client built in, so Connect needs nothing pasted */
+  builtIn: boolean
+  /** the client Connect uses: the person's own (it wins) or the built-in one */
+  source?: 'own' | 'built-in'
+  /** the person's own client id, '' when none is saved */
   clientId: string
   clientSecretSet: boolean
   calendarIds: string[]

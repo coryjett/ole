@@ -88,6 +88,8 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   oleGoogleCalendarIds?: string[]
   /** Ole (#200): the Google refresh token, sealed with safeStorage (ole/yogurt/googleCalendarIpc.ts); never plain */
   oleGoogleToken?: string
+  /** Ole (#200): the OAuth client id the sealed token was issued to, so a different client asks to reconnect */
+  oleGoogleTokenClient?: string
   /** Ole (#200): Google stopped accepting the token; Settings shows Reconnect until the person connects or disconnects */
   oleGoogleReconnect?: boolean
   /** Ole (#200): the account the calendar was connected with, as Google names the primary calendar */

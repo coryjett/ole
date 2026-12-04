@@ -794,5 +794,10 @@
   "No emails, domains or web addresses.": "Bez e-maili, domen i adresów WWW.",
   "One word per product.": "Jedno słowo na produkt.",
   "2 to {max} characters: letters, numbers, + # . or -.": "Od 2 do {max} znaków: litery, cyfry, + # . lub -.",
-  "Already in the list.": "Już jest na liście."
+  "Already in the list.": "Już jest na liście.",
+  "Other calendars": "Inne kalendarze",
+  "Calendar IDs besides your primary one, separated by commas.": "Identyfikatory kalendarzy oprócz głównego, oddzielone przecinkami.",
+  "Use your own OAuth client": "Użyj własnego klienta OAuth",
+  "Optional. The client ID and client secret of a Desktop app client in your own Google Cloud project, used instead of the one built into Ole. Clear the client ID to go back to the built-in one.": "Opcjonalne. Identyfikator i tajny klucz klienta typu Desktop app z Twojego własnego projektu Google Cloud, używane zamiast klienta wbudowanego w Ole. Wyczyść identyfikator klienta, aby wrócić do wbudowanego.",
+  "Ole now signs in to Google with a different OAuth client. Reconnect to keep reading your Google Calendar.": "Ole loguje się teraz do Google innym klientem OAuth. Połącz ponownie, aby dalej czytać Twój Kalendarz Google."
 }

@@ -716,5 +716,10 @@
   "No emails, domains or web addresses.": "Tanpa email, domain, atau alamat web.",
   "One word per product.": "Satu kata per produk.",
   "2 to {max} characters: letters, numbers, + # . or -.": "2 sampai {max} karakter: huruf, angka, + # . atau -.",
-  "Already in the list.": "Sudah ada di daftar."
+  "Already in the list.": "Sudah ada di daftar.",
+  "Other calendars": "Kalender lain",
+  "Calendar IDs besides your primary one, separated by commas.": "ID kalender selain kalender utama Anda, dipisahkan dengan koma.",
+  "Use your own OAuth client": "Gunakan klien OAuth Anda sendiri",
+  "Optional. The client ID and client secret of a Desktop app client in your own Google Cloud project, used instead of the one built into Ole. Clear the client ID to go back to the built-in one.": "Opsional. ID klien dan rahasia klien dari klien Desktop app di proyek Google Cloud Anda sendiri, dipakai sebagai pengganti klien bawaan Ole. Kosongkan ID klien untuk kembali ke klien bawaan.",
+  "Ole now signs in to Google with a different OAuth client. Reconnect to keep reading your Google Calendar.": "Ole kini masuk ke Google dengan klien OAuth yang berbeda. Hubungkan ulang agar Google Kalender Anda tetap terbaca."
 }

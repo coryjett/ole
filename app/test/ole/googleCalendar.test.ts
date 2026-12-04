@@ -25,7 +25,7 @@ vi.mock('electron', () => ({
 import type { CalEvent, CalendarSource } from '../../src/main/calendar'
 import { createGoogleCalendar, googleEvent, mergeCalendars, type GoogleCalendarDeps } from '../../src/main/ole/yogurt/googleCalendar'
 import { createFileGoogleCalendar, hookGoogleCalendar } from '../../src/main/ole/yogurt/googleCalendarIpc'
-import { authUrl, GOOGLE_SCOPE, listenLoopback, pkcePair, type Fetch } from '../../src/main/ole/core/googleOAuth'
+import { authUrl, builtInClient, chooseClient, GOOGLE_SCOPE, listenLoopback, pkcePair, type Fetch } from '../../src/main/ole/core/googleOAuth'
 import { createServerCalendar } from '../../src/main/ole/yogurt/serverCalendar'
 import { hookOleProviders } from '../../src/main/ole/yogurt/providers'
 import { loadSettings, updateSettings, type Settings } from '../../src/main/settings'
@@ -353,5 +353,136 @@ describe('the token never leaves the main process in the clear', () => {
     fileToken(() => file).write(REFRESH)
     expect((await gc.setClient({ clientId: 'other-cid' })).state).toBe('disconnected')
     expect(loadSettings(file).oleGoogleToken).toBeUndefined()
+  })
+})
+
+const BUILT_IN = { clientId: 'ole-built-in.apps.googleusercontent.com', clientSecret: 'GOCSPX-built-in' }
+/** the client id a token or refresh call sent to Google */
+const sentClient = (fetch: ReturnType<typeof fakeGoogle>['fetch'], grant: string) =>
+  fetch.mock.calls.map(([u, init]) => (u.startsWith('https://oauth2.googleapis.com/token') ? new URLSearchParams(init?.body ?? '') : null))
+    .filter((b) => b?.get('grant_type') === grant).map((b) => b!.get('client_id'))
+const html = (status: GoogleCalendarStatus) => renderToStaticMarkup(createElement(OleGoogleCalendar, { api: { googleStatus: vi.fn() }, initial: status }))
+
+describe('the built-in OAuth client', () => {
+  it('chosen: an own client wins, else the built-in one, else none', () => {
+    expect(chooseClient({ clientId: ' own-cid ', clientSecret: ' own-secret ' }, BUILT_IN)).toEqual({ clientId: 'own-cid', clientSecret: 'own-secret', source: 'own' })
+    expect(chooseClient({ clientSecret: 'own-secret' }, BUILT_IN)).toEqual({ ...BUILT_IN, source: 'built-in' })
+    expect(chooseClient({ clientId: '  ' }, BUILT_IN)).toEqual({ ...BUILT_IN, source: 'built-in' })
+    expect(chooseClient({}, null)).toBeNull()
+    // the build-time constants: absent in tests, so no built-in client; empty values are none too
+    expect(builtInClient()).toBeNull()
+    expect(builtInClient('', 'x')).toBeNull()
+    expect(builtInClient(' cid ', '')).toEqual({ clientId: 'cid' })
+  })
+
+  it('with no own client, Connect uses the built-in one and nothing needs pasting', async () => {
+    const { fetch } = fakeGoogle()
+    const m = memoryDeps({ settings: {}, builtIn: BUILT_IN, fetch })
+    const g = createGoogleCalendar(m.deps)
+    expect(g.status()).toMatchObject({ state: 'disconnected', builtIn: true, source: 'built-in', clientId: '' })
+    expect((await g.connect()).state).toBe('connected')
+    expect(new URL((m.deps.openBrowser as ReturnType<typeof vi.fn>).mock.calls[0][0]).searchParams.get('client_id')).toBe(BUILT_IN.clientId)
+    expect(sentClient(fetch, 'authorization_code')).toEqual([BUILT_IN.clientId])
+    expect(m.settings().oleGoogleTokenClient).toBe(BUILT_IN.clientId)
+    // the built-in client stays out of the settings file
+    expect(m.settings().oleGoogleClientId).toBeUndefined()
+    expect(m.settings().oleGoogleClientSecret).toBeUndefined()
+  })
+
+  it('a saved own client overrides the built-in one', async () => {
+    const { fetch } = fakeGoogle()
+    const m = memoryDeps({ settings: { oleGoogleClientId: 'own-cid', oleGoogleClientSecret: 'own-secret' }, builtIn: BUILT_IN, fetch })
+    const g = createGoogleCalendar(m.deps)
+    expect(g.status()).toMatchObject({ builtIn: true, source: 'own', clientId: 'own-cid' })
+    await g.connect()
+    expect(sentClient(fetch, 'authorization_code')).toEqual(['own-cid'])
+    expect(m.settings().oleGoogleTokenClient).toBe('own-cid')
+  })
+
+  it('no built-in client and no own one: no-client, as before', () => {
+    const g = createGoogleCalendar(memoryDeps({ settings: {}, builtIn: null }).deps)
+    expect(g.status()).toMatchObject({ state: 'no-client', builtIn: false })
+    expect(g.status().source).toBeUndefined()
+  })
+
+  it('saving an own client over the built-in one, or clearing it back, starts over', async () => {
+    const m = memoryDeps({ settings: { oleGoogleTokenClient: BUILT_IN.clientId }, token: REFRESH, builtIn: BUILT_IN })
+    const g = createGoogleCalendar(m.deps)
+    expect(g.status().state).toBe('connected')
+    // only the other calendars: same client, still connected
+    expect((await g.setClient({ clientId: '', calendarIds: ['team@example.com'] })).state).toBe('connected')
+    expect((await g.setClient({ clientId: 'own-cid' })).state).toBe('disconnected')
+    expect(m.token()).toBeNull()
+  })
+})
+
+describe('a token from a different client than the one in use', () => {
+  it('asks to reconnect instead of failing silently, and reads nothing from Google meanwhile', async () => {
+    const { fetch } = fakeGoogle()
+    // connected with an older built-in client; this release has another one
+    const m = memoryDeps({ settings: { oleGoogleTokenClient: 'old-built-in', oleGoogleAccount: 'me@example.com' }, token: REFRESH, builtIn: BUILT_IN, fetch })
+    const g = createGoogleCalendar(m.deps)
+    expect(g.status()).toMatchObject({ state: 'reconnect', reason: 'client-changed', account: 'me@example.com' })
+    expect(g.connected()).toBe(false)
+    const others = vi.fn(async () => [mac()])
+    expect(await g.read(T0, T0 + HOUR, undefined, others)).toEqual([mac()])
+    expect(fetch).not.toHaveBeenCalled()
+    const shown = html(g.status())
+    expect(shown).toContain('data-testid="ole-google-reconnect"')
+    expect(shown).toContain('Ole now signs in to Google with a different OAuth client. Reconnect to keep reading your Google Calendar.')
+  })
+
+  it('Reconnect signs in with the client in use, records it and lets the old token go', async () => {
+    const { fetch } = fakeGoogle()
+    const m = memoryDeps({ settings: { oleGoogleTokenClient: 'old-built-in' }, token: 'rt-old', builtIn: BUILT_IN, fetch })
+    const g = createGoogleCalendar(m.deps)
+    expect((await g.connect()).state).toBe('connected')
+    expect(m.token()).toBe(REFRESH)
+    expect(m.settings().oleGoogleTokenClient).toBe(BUILT_IN.clientId)
+    const revoked = fetch.mock.calls.filter(([u]) => u.startsWith('https://oauth2.googleapis.com/revoke')).map(([, init]) => new URLSearchParams(init?.body ?? '').get('token'))
+    expect(revoked).toEqual(['rt-old'])
+  })
+
+  it('a reconnect with the same client never revokes (that would end the new grant too)', async () => {
+    const { fetch } = fakeGoogle()
+    const m = memoryDeps({ settings: { oleGoogleTokenClient: BUILT_IN.clientId, oleGoogleReconnect: true }, builtIn: BUILT_IN, fetch })
+    await createGoogleCalendar(m.deps).connect()
+    expect(fetch.mock.calls.some(([u]) => u.includes('/revoke'))).toBe(false)
+  })
+
+  it('a token from before the client was recorded counts as the own client it came from', () => {
+    const g = createGoogleCalendar(memoryDeps({ settings: { oleGoogleClientId: 'own-cid' }, token: REFRESH, builtIn: BUILT_IN }).deps)
+    expect(g.status().state).toBe('connected')
+  })
+})
+
+describe('Settings rows', () => {
+  const base: GoogleCalendarStatus = { state: 'disconnected', builtIn: true, source: 'built-in', clientId: '', clientSecretSet: false, calendarIds: [] }
+
+  it('built-in client: Connect is on, other calendars stay, the own client is under a closed disclosure', () => {
+    const shown = html(base)
+    expect(shown).toMatch(/<button data-testid="ole-google-connect"(?![^>]*disabled)[^>]*>Connect Google Calendar<\/button>/)
+    expect(shown).toContain('data-testid="ole-google-calendars"')
+    expect(shown).toMatch(/<details data-testid="ole-google-own-client"(?![^>]*open)[^>]*><summary[^>]*>Use your own OAuth client<\/summary>/)
+    // the client fields are inside the disclosure, nowhere else
+    const inside = shown.slice(shown.indexOf('<details'), shown.indexOf('</details>'))
+    expect(inside).toContain('data-testid="ole-google-client-id"')
+    expect(inside).toContain('data-testid="ole-google-client-secret"')
+    expect(shown.split('data-testid="ole-google-client-id"')).toHaveLength(2)
+    expect(shown).not.toContain(NO_CLIENT_TEXT.replace(/"/g, '&quot;'))
+  })
+
+  it('built-in client with an own client saved: the disclosure is open on it', () => {
+    const shown = html({ ...base, source: 'own', clientId: 'own-cid', clientSecretSet: true })
+    expect(shown).toMatch(/<details data-testid="ole-google-own-client"[^>]*open=""/)
+    expect(shown).toContain('value="own-cid"')
+  })
+
+  it('no built-in client (dev and CI builds): the OAuth client row as before, no disclosure', () => {
+    const shown = html({ ...base, state: 'no-client', builtIn: false, source: undefined })
+    expect(shown).not.toContain('ole-google-own-client')
+    expect(shown).toContain('>OAuth client<')
+    expect(shown).toMatch(/data-testid="ole-google-connect"[^>]*disabled=""/)
+    expect(shown).toContain('data-testid="ole-google-client-id"')
   })
 })

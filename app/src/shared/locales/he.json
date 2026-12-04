@@ -768,5 +768,10 @@
   "No emails, domains or web addresses.": "בלי כתובות דוא״ל, דומיינים או כתובות אינטרנט.",
   "One word per product.": "מילה אחת לכל מוצר.",
   "2 to {max} characters: letters, numbers, + # . or -.": "2 עד {max} תווים: אותיות, ספרות, + # . או -.",
-  "Already in the list.": "כבר ברשימה."
+  "Already in the list.": "כבר ברשימה.",
+  "Other calendars": "יומנים נוספים",
+  "Calendar IDs besides your primary one, separated by commas.": "מזהי יומנים מלבד היומן הראשי שלך, מופרדים בפסיקים.",
+  "Use your own OAuth client": "שימוש בלקוח OAuth משלך",
+  "Optional. The client ID and client secret of a Desktop app client in your own Google Cloud project, used instead of the one built into Ole. Clear the client ID to go back to the built-in one.": "אופציונלי. מזהה הלקוח והסוד של לקוח מסוג Desktop app בפרויקט Google Cloud שלך, במקום הלקוח המובנה ב-Ole. מחק את מזהה הלקוח כדי לחזור ללקוח המובנה.",
+  "Ole now signs in to Google with a different OAuth client. Reconnect to keep reading your Google Calendar.": "Ole מתחבר עכשיו ל-Google עם לקוח OAuth אחר. התחבר מחדש כדי להמשיך לקרוא את יומן Google שלך."
 }

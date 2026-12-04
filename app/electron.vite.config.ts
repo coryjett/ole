@@ -3,8 +3,13 @@ import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+// Ole (#200): the built-in Google Calendar OAuth client, from the build's environment (scripts/ole-release.sh reads it
+// from the login keychain); empty when unset, as in dev and CI builds. Main process only, never committed.
+const oleGoogle = (name: string) => JSON.stringify((process.env[name] ?? '').trim())
+
 export default defineConfig({
   main: {
+    define: { __OLE_GOOGLE_CLIENT_ID__: oleGoogle('OLE_GOOGLE_CLIENT_ID'), __OLE_GOOGLE_CLIENT_SECRET__: oleGoogle('OLE_GOOGLE_CLIENT_SECRET') },
     build: {
       // yauzl, yazl and zod are bundled in, so their licences go next to the bundle
       license: { fileName: 'LICENSES.txt' },
