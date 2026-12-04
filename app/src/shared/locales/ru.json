@@ -772,5 +772,10 @@
   "This backup is encrypted. Enter its passphrase.": "Эта резервная копия зашифрована. Введите её парольную фразу.",
   "Passphrase": "Парольная фраза",
   "Passphrase again": "Парольная фраза ещё раз",
-  "Export without a passphrase…": "Экспортировать без парольной фразы…"
+  "Export without a passphrase…": "Экспортировать без парольной фразы…",
+  "Local data": "Локальные данные",
+  "Keep account data for": "Хранить данные аккаунта",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Записи, которые Ole загрузил для аккаунта перед его звонками, хранятся на этом компьютере. Аккаунт, не использовавшийся так долго, теряет их, и Ole загрузит их снова, когда понадобится. По умолчанию {days} дней.",
+  "days": "дней",
+  "Enter a whole number from {min} to {max}.": "Введите целое число от {min} до {max}."
 }

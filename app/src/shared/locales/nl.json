@@ -744,5 +744,10 @@
   "This backup is encrypted. Enter its passphrase.": "Deze back-up is versleuteld. Voer de wachtwoordzin in.",
   "Passphrase": "Wachtwoordzin",
   "Passphrase again": "Wachtwoordzin nogmaals",
-  "Export without a passphrase…": "Exporteren zonder wachtwoordzin…"
+  "Export without a passphrase…": "Exporteren zonder wachtwoordzin…",
+  "Local data": "Lokale gegevens",
+  "Keep account data for": "Accountgegevens bewaren",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Gegevens die Ole voor een account ophaalde vóór de gesprekken, bewaard op deze computer. Een account dat zo lang niet wordt gebruikt, verliest ze, en Ole haalt ze opnieuw op als dat nodig is. Standaard {days} dagen.",
+  "days": "dagen",
+  "Enter a whole number from {min} to {max}.": "Voer een geheel getal in van {min} tot {max}."
 }

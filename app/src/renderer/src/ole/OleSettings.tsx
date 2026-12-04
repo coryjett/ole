@@ -4,6 +4,8 @@ import { retireDateText } from '../../../main/ole/core/transcribeModels'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { forOs } from '../../../shared/platform'
+import { t } from '../../../shared/i18n'
+import { inRange, RETENTION_DAYS, RETENTION_DAYS_RANGE } from '../../../main/ole/core/limits'
 import type { AssistantChoice, McpServerConfig, OleProviders, ProviderChoice, SecretName } from '../../../main/ole/core/types'
 
 export type SecretStatus = Partial<Record<SecretName, { set: boolean; masked: string }>>
@@ -142,14 +144,12 @@ export function moveServer<T extends { id: string }>(list: T[], id: string, by: 
   return next
 }
 
-function ServerRow({ server, status, saveKey, onToggle, onRemove, test, onUp, onDown, onKnowledge }: {
+function ServerRow({ server, status, saveKey, onToggle, onRemove, test, onUp, onDown }: {
   server: McpServerConfig; status?: { set: boolean; masked: string }
   saveKey: (name: SecretName, value: string) => Promise<boolean>
   onToggle: () => void; onRemove: () => void; test: (id: string) => Promise<ServerTestResult>
   /** move the server a place up or down the order; absent at that end of the list (#98) */
   onUp?: () => void; onDown?: () => void
-  /** marks the server as shared knowledge (#198): its docs and issues may be cached for every call and account */
-  onKnowledge?: () => void
 }) {
   const [result, setResult] = useState<ServerTestResult | null>(null)
   const [testing, setTesting] = useState(false)
@@ -167,10 +167,6 @@ function ServerRow({ server, status, saveKey, onToggle, onRemove, test, onUp, on
         <p className="settings-label">{server.name}</p>
         <p data-testid={`${id}-url`} className="settings-description">{server.url}</p>
         <p data-testid={`ole-key-${slug(name)}-status`} className="settings-description">Key: {keyStatusText(status)}</p>
-        {onKnowledge && <label className="settings-description" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-          <input data-testid={`${id}-knowledge`} type="checkbox" checked={!!server.knowledge} onChange={onKnowledge} />
-          Shared knowledge: docs, release notes and public issues only, never customer data. Ole keeps its lookups for every call.
-        </label>}
         {result && (
           <TestBadge testId={`${id}-result`} ok={result.ok}
             text={result.ok ? `Connected: ${result.tools} read-only ${result.tools === 1 ? 'tool' : 'tools'}` : (result.error || 'Test failed')} />
@@ -359,6 +355,40 @@ export function ModelSelect({ id, label, hint, role, value, options, note, notic
 }
 
 
+/** a whole number typed into a limit field, or null when it is not one within the range (#198) */
+export function limitOf(draft: string, range: { min: number; max: number }): number | null {
+  const v = draft.trim()
+  if (!/^\d+$/.test(v)) return null
+  const n = Number(v)
+  return inRange(n, range) ? n : null
+}
+
+/**
+ * Local data (#198): how long an account not used keeps the records Ole fetched for it. Saved when the field is left
+ * or Enter is pressed, and applied then (a shorter time purges at once); anything but a whole number in range says
+ * why and is not saved.
+ */
+export function LocalDataRows({ prefetchRetentionDays, disabled, patch }: { prefetchRetentionDays: number; disabled: boolean; patch: (p: Partial<OleProviders>) => void }) {
+  const id = 'ole-retention-days'
+  const [draft, setDraft] = useState(String(prefetchRetentionDays))
+  useEffect(() => setDraft(String(prefetchRetentionDays)), [prefetchRetentionDays])
+  const n = limitOf(draft, RETENTION_DAYS_RANGE)
+  const commit = () => { if (n !== null && n !== prefetchRetentionDays) patch({ prefetchRetentionDays: n }) }
+  return <div className="settings-row">
+    <div className="settings-row-copy">
+      <label htmlFor={id} className="settings-label">{t('Keep account data for')}</label>
+      <p className="settings-description">{t('Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.', { days: RETENTION_DAYS })}</p>
+      {n === null && <p data-testid={`${id}-error`} role="alert" className="settings-description" style={{ color: '#ff6b6b' }}>{t('Enter a whole number from {min} to {max}.', RETENTION_DAYS_RANGE)}</p>}
+    </div>
+    <div className="flex shrink-0 items-center gap-2">
+      <input id={id} data-testid={id} type="text" inputMode="numeric" value={draft} disabled={disabled} aria-invalid={n === null}
+        onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+        className="settings-name-field" style={{ width: 80 }} />
+      <span className="settings-description">{t('days')}</span>
+    </div>
+  </div>
+}
+
 const MAX_WARMUP = 8000
 const WARMUP_PLACEHOLDER = "How should Ole prepare? For example: Sales: the account, its open deals and the last two calls, risks first. Support: the customer's open tickets and recent incidents. Recruiting: the candidate's profile, feedback so far and the role's must-haves."
 
@@ -415,11 +445,6 @@ export function OleServers({ api, initialServers, initialStatus, note }: {
   const addServer = (name: string, url: string) => saveServers([...(servers ?? []), { name, url, enabled: true }])
   const toggleServer = (id: string) => void saveServers((servers ?? []).map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)))
   const removeServer = (id: string) => void saveServers((servers ?? []).filter((s) => s.id !== id))
-  const knowledgeServer = (id: string) => void saveServers((servers ?? []).map((s) => {
-    if (s.id !== id) return s
-    const { knowledge: _k, ...rest } = s
-    return s.knowledge ? rest : { ...rest, knowledge: true as const }
-  }))
   // the order is the priority for meetings (#98): saved as the order of the list
   const move = (id: string, by: -1 | 1) => void saveServers(moveServer(servers ?? [], id, by))
   return (
@@ -429,7 +454,7 @@ export function OleServers({ api, initialServers, initialStatus, note }: {
       {(servers?.length ?? 0) > 1 && <div className="settings-row"><p data-testid="ole-servers-order" className="settings-description">Order matters: the first server that knows a meeting supplies its context and the meeting list.</p></div>}
       {servers?.map((s, i) => (
         <ServerRow key={s.id} server={s} status={status?.[`mcp:${s.id}`]} saveKey={saveKey} test={(id) => api.testServer(id)}
-          onToggle={() => toggleServer(s.id)} onRemove={() => removeServer(s.id)} onKnowledge={() => knowledgeServer(s.id)}
+          onToggle={() => toggleServer(s.id)} onRemove={() => removeServer(s.id)}
           onUp={i > 0 ? () => move(s.id, -1) : undefined} onDown={i < servers.length - 1 ? () => move(s.id, 1) : undefined} />
       ))}
       {(servers?.length ?? 0) < MAX_SERVERS && <AddServer disabled={!servers} onAdd={addServer} />}
@@ -495,6 +520,10 @@ export function OleSettings({ api, initialProviders, initialStatus, initialServe
       <h3 className="settings-section-heading">MCP servers</h3>
       <OleServers api={api} initialServers={initialServers} initialStatus={initialStatus}
         note={providers?.assistant === 'local' ? <p data-testid="ole-servers-local" role="status" className="settings-description">Used only when Assistant is OpenAI or a Custom server. With Local, Ole doesn't call these servers.</p> : undefined} />
+      <h3 className="settings-section-heading">{t('Local data')}</h3>
+      <div data-testid="ole-local-data" className="settings-group">
+        <LocalDataRows prefetchRetentionDays={providers?.prefetchRetentionDays ?? RETENTION_DAYS} disabled={off} patch={patch} />
+      </div>
       <h3 className="settings-section-heading">Warm-up instructions</h3>
       <WarmupInstructions value={providers?.warmupInstructions ?? ''} disabled={off} onSave={(v) => patch({ warmupInstructions: v })} />
       {error && <div className="settings-row"><p role="alert" className="settings-description">{error}</p></div>}

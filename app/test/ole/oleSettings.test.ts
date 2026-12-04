@@ -1,10 +1,10 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
-import { OleSettings, TranscribeSwitchNotice, type OleSettingsApi, type SecretStatus } from '../../src/renderer/src/ole/OleSettings'
+import { describe, expect, it, vi } from 'vitest'
+import { LocalDataRows, OleSettings, limitOf, TranscribeSwitchNotice, type OleSettingsApi, type SecretStatus } from '../../src/renderer/src/ole/OleSettings'
 import type { McpServerConfig } from '../../src/main/ole/core/types'
 
-const providers = { transcription: 'local', assistant: 'openai', openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null, openaiStreaming: true, openaiChatModel: 'gpt-5.6-luna', openaiPrepareModel: 'gpt-5.6-terra', customBaseUrl: '', customModel: '', prepareOn: 'assistant', warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, autoPrepareLead: 10 } as const
+const providers = { transcription: 'local', assistant: 'openai', openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null, openaiStreaming: true, openaiChatModel: 'gpt-5.6-luna', openaiPrepareModel: 'gpt-5.6-terra', customBaseUrl: '', customModel: '', prepareOn: 'assistant', warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, autoPrepareLead: 10, prefetchRetentionDays: 90 } as const
 const servers: McpServerConfig[] = [
   { id: 'crm', name: 'CRM', url: 'https://crm.example/mcp', enabled: true },
   { id: 'docs', name: 'Docs', url: 'https://docs.example/mcp', enabled: false },
@@ -114,4 +114,32 @@ it('Dismiss on the notice clears it (#89)', () => {
   const button = kids.find((k): k is { props: { onClick: () => void; 'data-testid': string } } => !!k && typeof k === 'object' && (k as { props?: Record<string, unknown> }).props?.['data-testid'] === 'ole-transcribe-switched-dismiss')
   button!.props.onClick()
   expect(onDismiss).toHaveBeenCalledOnce()
+})
+
+describe('Local data: Keep account data for (#198)', () => {
+  it('shows the default, 90 days, with a hint that says what it is, that Ole fetches again, and the default', () => {
+    const html = render()
+    expect(html).toContain('Local data')
+    expect(html).toMatch(/<label for="ole-retention-days"[^>]*>Keep account data for<\/label>/)
+    expect(html).toMatch(/<input id="ole-retention-days"[^>]*value="90"/)
+    expect(html).toContain('Records Ole fetched for an account before its calls, kept on this computer.')
+    expect(html).toContain('Ole fetches them again when needed. Default 90 days.')
+    expect(html).toContain('>days<')
+    expect(html).not.toContain('data-testid="ole-retention-days-error"')
+  })
+
+  it('accepts only whole numbers from 1 to 365', () => {
+    expect(limitOf('30', { min: 1, max: 365 })).toBe(30)
+    expect(limitOf(' 365 ', { min: 1, max: 365 })).toBe(365)
+    expect(limitOf('1', { min: 1, max: 365 })).toBe(1)
+    for (const bad of ['0', '366', '2.5', '-3', '', 'abc', '1e2', '30 days']) expect(limitOf(bad, { min: 1, max: 365 })).toBeNull()
+  })
+
+  it('a value outside the range shows an inline error instead of saving', () => {
+    const patch = vi.fn()
+    const html = renderToStaticMarkup(createElement(LocalDataRows, { prefetchRetentionDays: 400, disabled: false, patch }))
+    expect(html).toMatch(/data-testid="ole-retention-days-error"[^>]*role="alert"[^>]*>Enter a whole number from 1 to 365\.</)
+    expect(html).toContain('aria-invalid="true"')
+    expect(patch).not.toHaveBeenCalled()
+  })
 })

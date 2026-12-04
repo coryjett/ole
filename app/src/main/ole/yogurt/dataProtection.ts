@@ -30,7 +30,7 @@ export type DataStore =
 let encryptedNow = false
 /** this run's database key, while the database is open encrypted: for Ole's other databases (openSiblingDatabase) */
 let activeKey: Buffer | null = null
-/** Whether this run's database is encrypted. Data that may only be kept encrypted (#198's account prefetch and knowledge cache) reads this, or the store's own `encrypted`. */
+/** Whether this run's database is encrypted. Data that may only be kept encrypted (#198's account prefetch and docs index) reads this, or the store's own `encrypted`. */
 export const dataEncrypted = (): boolean => encryptedNow
 
 /** where openSiblingDatabase reports: openDataStore's warn and log, kept for the run */

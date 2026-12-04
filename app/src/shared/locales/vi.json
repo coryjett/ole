@@ -702,5 +702,10 @@
   "This backup is encrypted. Enter its passphrase.": "Bản sao lưu này đã được mã hóa. Hãy nhập cụm mật khẩu của nó.",
   "Passphrase": "Cụm mật khẩu",
   "Passphrase again": "Nhập lại cụm mật khẩu",
-  "Export without a passphrase…": "Xuất không có cụm mật khẩu…"
+  "Export without a passphrase…": "Xuất không có cụm mật khẩu…",
+  "Local data": "Dữ liệu cục bộ",
+  "Keep account data for": "Giữ dữ liệu tài khoản trong",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Các bản ghi Ole đã lấy cho một tài khoản trước các cuộc gọi của nó, lưu trên máy tính này. Tài khoản không được dùng lâu như vậy sẽ mất chúng, và Ole sẽ lấy lại khi cần. Mặc định {days} ngày.",
+  "days": "ngày",
+  "Enter a whole number from {min} to {max}.": "Nhập một số nguyên từ {min} đến {max}."
 }

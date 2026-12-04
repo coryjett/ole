@@ -775,5 +775,10 @@
   "This backup is encrypted. Enter its passphrase.": "Tato záloha je zašifrovaná. Zadejte její heslovou frázi.",
   "Passphrase": "Heslová fráze",
   "Passphrase again": "Heslová fráze znovu",
-  "Export without a passphrase…": "Exportovat bez heslové fráze…"
+  "Export without a passphrase…": "Exportovat bez heslové fráze…",
+  "Local data": "Místní data",
+  "Keep account data for": "Uchovávat data účtu po dobu",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Záznamy, které Ole načetl pro účet před jeho hovory, uložené v tomto počítači. Účet nepoužitý takto dlouho o ně přijde a Ole je v případě potřeby načte znovu. Výchozí {days} dní.",
+  "days": "dní",
+  "Enter a whole number from {min} to {max}.": "Zadejte celé číslo od {min} do {max}."
 }

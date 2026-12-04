@@ -744,5 +744,10 @@
   "This backup is encrypted. Enter its passphrase.": "Denne sikkerhedskopi er krypteret. Skriv dens adgangssætning.",
   "Passphrase": "Adgangssætning",
   "Passphrase again": "Adgangssætning igen",
-  "Export without a passphrase…": "Eksportér uden adgangssætning…"
+  "Export without a passphrase…": "Eksportér uden adgangssætning…",
+  "Local data": "Lokale data",
+  "Keep account data for": "Behold kontodata i",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Poster, som Ole hentede for en konto før dens opkald, gemt på denne computer. En konto, der ikke bruges så længe, mister dem, og Ole henter dem igen efter behov. Standard {days} dage.",
+  "days": "dage",
+  "Enter a whole number from {min} to {max}.": "Angiv et helt tal fra {min} til {max}."
 }

@@ -732,5 +732,10 @@
   "This backup is encrypted. Enter its passphrase.": "এই ব্যাকআপটি এনক্রিপ্ট করা। এর পাসফ্রেজ লিখুন।",
   "Passphrase": "পাসফ্রেজ",
   "Passphrase again": "আবার পাসফ্রেজ",
-  "Export without a passphrase…": "পাসফ্রেজ ছাড়া এক্সপোর্ট করুন…"
+  "Export without a passphrase…": "পাসফ্রেজ ছাড়া এক্সপোর্ট করুন…",
+  "Local data": "স্থানীয় ডেটা",
+  "Keep account data for": "অ্যাকাউন্টের ডেটা রাখুন",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "কলের আগে কোনো অ্যাকাউন্টের জন্য Ole যে রেকর্ড এনেছে, এই কম্পিউটারে রাখা। এতদিন ব্যবহার না হলে অ্যাকাউন্টটি সেগুলো হারায়, আর দরকার হলে Ole আবার আনে। ডিফল্ট {days} দিন।",
+  "days": "দিন",
+  "Enter a whole number from {min} to {max}.": "{min} থেকে {max} পর্যন্ত একটি পূর্ণ সংখ্যা লিখুন।"
 }

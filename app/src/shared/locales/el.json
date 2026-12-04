@@ -747,5 +747,10 @@
   "This backup is encrypted. Enter its passphrase.": "Αυτό το αντίγραφο ασφαλείας είναι κρυπτογραφημένο. Πληκτρολόγησε τη φράση πρόσβασής του.",
   "Passphrase": "Φράση πρόσβασης",
   "Passphrase again": "Φράση πρόσβασης ξανά",
-  "Export without a passphrase…": "Εξαγωγή χωρίς φράση πρόσβασης…"
+  "Export without a passphrase…": "Εξαγωγή χωρίς φράση πρόσβασης…",
+  "Local data": "Τοπικά δεδομένα",
+  "Keep account data for": "Διατήρηση δεδομένων λογαριασμού για",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Εγγραφές που έφερε το Ole για έναν λογαριασμό πριν από τις κλήσεις του, αποθηκευμένες σε αυτόν τον υπολογιστή. Ένας λογαριασμός που δεν χρησιμοποιείται τόσο καιρό τις χάνει, και το Ole τις φέρνει ξανά όταν χρειαστεί. Προεπιλογή {days} ημέρες.",
+  "days": "ημέρες",
+  "Enter a whole number from {min} to {max}.": "Εισαγάγετε έναν ακέραιο αριθμό από {min} έως {max}."
 }

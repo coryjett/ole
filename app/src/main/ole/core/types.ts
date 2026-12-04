@@ -36,15 +36,12 @@ export type OleProviders = {
   autoPrepare: boolean;
   /** how many minutes before a meeting auto-prepare runs: 5, 10 or 15 */
   autoPrepareLead: number;
+  /** an account's prefetched records go after this many days unused (#198, `olePrefetchRetentionDays`) */
+  prefetchRetentionDays: number;
 };
 
 /** an MCP server the person added in Settings; its key is the secret `mcp:<id>` */
-/**
- * knowledge (#198): the person marked this server as public or company-internal knowledge (product docs, release notes,
- * GitHub issues, runbooks, FAQs), never customer data, so its lookups may go into the cache shared by every call and
- * account. Absent: per account only.
- */
-export type McpServerConfig = { id: string; name: string; url: string; enabled: boolean; knowledge?: true };
+export type McpServerConfig = { id: string; name: string; url: string; enabled: boolean };
 
 /** heard: the words from the call it answers; quote: a short excerpt of its source (#39). Both checked against what Ole has. */
 /** act: the model marked it as changing what the user says next (#172); absent is background, as on bullets saved before */

@@ -732,5 +732,10 @@
   "This backup is encrypted. Enter its passphrase.": "Ez a biztonsági mentés titkosított. Add meg a jelmondatát.",
   "Passphrase": "Jelmondat",
   "Passphrase again": "Jelmondat újra",
-  "Export without a passphrase…": "Exportálás jelmondat nélkül…"
+  "Export without a passphrase…": "Exportálás jelmondat nélkül…",
+  "Local data": "Helyi adatok",
+  "Keep account data for": "Fiókadatok megőrzése",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "A rekordok, amelyeket az Ole egy fiókhoz a hívásai előtt lekért, ezen a számítógépen tárolva. Az ennyi ideig nem használt fiók elveszíti őket, és az Ole szükség esetén újra lekéri. Alapértelmezés: {days} nap.",
+  "days": "nap",
+  "Enter a whole number from {min} to {max}.": "Adj meg egy egész számot {min} és {max} között."
 }

@@ -702,5 +702,10 @@
   "This backup is encrypted. Enter its passphrase.": "ข้อมูลสำรองนี้ถูกเข้ารหัส ป้อนวลีรหัสผ่านของข้อมูลสำรองนี้",
   "Passphrase": "วลีรหัสผ่าน",
   "Passphrase again": "วลีรหัสผ่านอีกครั้ง",
-  "Export without a passphrase…": "ส่งออกโดยไม่ใช้วลีรหัสผ่าน…"
+  "Export without a passphrase…": "ส่งออกโดยไม่ใช้วลีรหัสผ่าน…",
+  "Local data": "ข้อมูลในเครื่อง",
+  "Keep account data for": "เก็บข้อมูลบัญชีไว้",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "ระเบียนที่ Ole ดึงมาให้บัญชีก่อนการโทร เก็บไว้ในคอมพิวเตอร์เครื่องนี้ บัญชีที่ไม่ได้ใช้นานเท่านี้จะถูกลบระเบียนเหล่านั้น และ Ole จะดึงมาใหม่เมื่อจำเป็น ค่าเริ่มต้น {days} วัน",
+  "days": "วัน",
+  "Enter a whole number from {min} to {max}.": "ป้อนจำนวนเต็มตั้งแต่ {min} ถึง {max}"
 }

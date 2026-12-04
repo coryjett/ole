@@ -800,5 +800,10 @@
   "This backup is encrypted. Enter its passphrase.": "هذه النسخة الاحتياطية مشفرة. أدخل عبارة المرور الخاصة بها.",
   "Passphrase": "عبارة المرور",
   "Passphrase again": "عبارة المرور مرة أخرى",
-  "Export without a passphrase…": "التصدير بدون عبارة مرور…"
+  "Export without a passphrase…": "التصدير بدون عبارة مرور…",
+  "Local data": "البيانات المحلية",
+  "Keep account data for": "الاحتفاظ ببيانات الحساب لمدة",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "السجلات التي جلبها Ole لحساب قبل مكالماته، محفوظة على هذا الكمبيوتر. الحساب الذي لا يُستخدم طوال هذه المدة يفقدها، ويجلبها Ole مجددًا عند الحاجة. الافتراضي {days} يومًا.",
+  "days": "أيام",
+  "Enter a whole number from {min} to {max}.": "أدخل عددًا صحيحًا من {min} إلى {max}."
 }
