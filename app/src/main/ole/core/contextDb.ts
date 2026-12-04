@@ -7,8 +7,10 @@
 // One rule: the opener is the only judge of whether anything may be written. When it returns null (this run is not
 // encrypted: no keystore, or the person chose to run unencrypted) nothing is written. The prefetched records then live
 // in memory for the call, and the knowledge cache and its index in an in-memory database for this run; one log line
-// says so.
-import { existsSync } from 'node:fs'
+// says so. A plain ole-context.db left from an earlier build is deleted then (it is only a cache, refetched as needed),
+// so the retention purge, which can't open it, never leaves old records lying around; an encrypted one is kept for a
+// run that has the key again.
+import { closeSync, existsSync, openSync, readSync, rmSync } from 'node:fs'
 
 type Stmt = {
   run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint }
@@ -63,6 +65,16 @@ function prepared(d: Db): Db {
   return d
 }
 
+/** a plain (unencrypted) SQLite file: its first 16 bytes are SQLite's header */
+function isPlainSqlite(file: string): boolean {
+  let fd: number | undefined
+  try {
+    fd = openSync(file, 'r')
+    const head = Buffer.alloc(16)
+    return readSync(fd, head, 0, 16, 0) === 16 && head.toString('latin1') === 'SQLite format 3\0'
+  } catch { return false } finally { if (fd !== undefined) closeSync(fd) }
+}
+
 export function createContextDb(o: {
   file: string
   open: ContextOpener
@@ -75,12 +87,22 @@ export function createContextDb(o: {
   /** the opener said no (or failed) this run: memory only, never asked again */
   let refused = false
   let warned = false
+  /** the opener said no: a plain file from an earlier build is only a cache, so it goes (with its WAL) */
+  const dropPlain = () => {
+    if (o.file === ':memory:' || !isPlainSqlite(o.file)) return
+    try {
+      for (const f of [o.file, `${o.file}-wal`, `${o.file}-shm`, `${o.file}-journal`]) rmSync(f, { force: true })
+      log('ole context: deleted an unencrypted ole-context.db from an earlier run (this run is not encrypted, so nothing is saved)')
+    } catch (e) {
+      log(`ole context: could not delete an unencrypted ole-context.db (${(e as Error)?.name ?? 'error'})`)
+    }
+  }
   const openDisk = (): Db | null => {
     if (disk || refused) return disk
     try {
       const d = o.open(o.file)
       if (d) disk = prepared(d)
-      else refused = true
+      else { refused = true; dropPlain() }
     } catch (e) {
       refused = true
       // the kind only (#201): never a path's contents or a key

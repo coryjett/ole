@@ -213,6 +213,33 @@ describe('ole-context.db encrypted at rest (#201)', () => {
     expect(createKnowledgeIndex({ db: again }).search('how do we set up Okta?')[0]).toMatchObject({ tool: 'get_doc', args: { id: 'okta' } })
   })
 
+  it('an unencrypted run deletes a plain ole-context.db left from before, so no old record lingers, and says so once', () => {
+    const file = tempFile()
+    const before = openDb({ file, open: plainOpener })
+    createAccountStore({ db: before, now: () => 0 }).save('Acme', [{ ...entry('get_project_status'), result: PREFETCHED }], null)
+    before.close()
+    expect(existsSync(file)).toBe(true)
+    const log = vi.fn()
+    const ctx = openDb({ file, open: () => null, log })
+    // the retention purge can't open it, so the file goes instead of lingering
+    expect(createAccountStore({ db: ctx, now: () => 0 }).purge(90)).toBe(0)
+    expect(existsSync(file)).toBe(false)
+    expect(existsSync(`${file}-wal`)).toBe(false)
+    expect(log.mock.calls.filter(([l]) => /deleted an unencrypted/.test(String(l)))).toHaveLength(1)
+    createAccountStore({ db: ctx, now: () => 0 }).save('Acme', [entry('list_people')], null)
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('an unencrypted run keeps an encrypted ole-context.db for a run that has the key again', () => {
+    const file = tempFile(), key = randomBytes(32)
+    const enc = openDb({ file, open: (f) => openSqlite(f, { key }) })
+    createAccountStore({ db: enc, now: () => 0 }).save('Acme', [entry('list_people')], null)
+    enc.close()
+    const ctx = openDb({ file, open: () => null, log: () => {} })
+    expect(createAccountStore({ db: ctx, now: () => 0 }).purge(90)).toBe(0)
+    expect(fileKind(file)).toBe('encrypted')
+  })
+
   it('a file the key does not open is never overwritten: this run keeps everything in memory', () => {
     const file = tempFile()
     const first = openDb({ file, open: (f) => openSqlite(f, { key: randomBytes(32) }) })
