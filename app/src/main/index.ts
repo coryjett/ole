@@ -44,6 +44,7 @@ import { createOpenAIModel } from './ole/yogurt/openaiModel'
 import { hookOle, testServer } from './ole/yogurt/session'
 import { hookChatShortcut } from './ole/yogurt/chatShortcutHook'
 import { createServerCalendar, type CalendarRead } from './ole/yogurt/serverCalendar'
+import { createFileGoogleCalendar, hookGoogleCalendar } from './ole/yogurt/googleCalendarIpc'
 import type { OleSession } from './ole/core/session'
 import { parseRecordedCall } from './ole/core/turnRecorder'
 import { savedCallMemory } from './ole/core/callSummary'
@@ -60,7 +61,7 @@ import { SetupController } from './setup'
 import { fakeMeasure, measureSpeed, speedClipPath, speedStore } from './asr/speedCheck'
 import { vadModelPath, whisperServerPath } from './asr/server'
 import type { Store } from './store'
-import { calendars, eventIds, matchesEvent, setCalendarSelection, setCalendarOwnEmail, calendarStatus, createHelperRunner, helperPath, killAllHelpers, refreshCalendarStatus, requestCalendarAccess, runHelper, setCalendarLinkSource, systemCalendarStatus, setCalendarSupported, setHelper, upcoming, type CalEvent } from './calendar'
+import { calendars, eventIds, matchesEvent, setCalendarSelection, setCalendarOwnEmail, calendarStatus, createHelperRunner, helperPath, killAllHelpers, refreshCalendarStatus, requestCalendarAccess, runHelper, setCalendarLinkSource, systemCalendarStatus, setCalendarSupported, setHelper, upcoming, type CalEvent, type CalendarStatus } from './calendar'
 import { createCalendarLinks } from './calendarLink'
 import { getCalendar } from './calendarLink/get'
 import { createSignals } from './detectSignals'
@@ -278,9 +279,19 @@ let updateRestarts = 0
 
 /** Ole's meetings server list (#149), set once Ole is wired; never reads the calendar, so the fallback can't loop */
 let oleServerMeetings: ((from: number, to: number) => ReturnType<OleSession['serverMeetings']>) | undefined
-// Ole (#149): with no Mac calendar access or no calendars, Yogurt's calendar reads show the meetings server's list
+// Ole (#200): Google Calendar first when connected, then the Mac calendar and calendar links, merged by iCalUID
+const googleCalendar = createFileGoogleCalendar({
+  file: () => join(userDataDir(), 'settings.json'),
+  onChange: () => { refreshCalendarConsumers(); win?.webContents.send('calendar:changed') },
+})
+const readCalendars = (from: number, to: number, keep?: Parameters<typeof upcoming>[2]) => googleCalendar.read(from, to, keep, upcoming)
+/** a connected Google calendar is a calendar, whatever the Mac's own access */
+const anyCalendarStatus = (): CalendarStatus => (googleCalendar.connected() ? 'granted' : calendarStatus())
+const allCalendars = async () => [...googleCalendar.calendars(), ...await calendars()]
+// Ole (#149): with no calendar access or no calendars (Google, Mac or links), Yogurt's calendar reads show the meetings
+// server's list: the last resort
 const serverCalendar = createServerCalendar({
-  mac: upcoming, status: calendarStatus, calendars,
+  mac: readCalendars, status: anyCalendarStatus, calendars: allCalendars,
   server: async (from, to) => oleServerMeetings ? oleServerMeetings(from, to) : null,
   hideWithoutLink: () => loadSettings(join(userDataDir(), 'settings.json')).hideEventsWithoutCallLink === true,
 })
@@ -296,7 +307,8 @@ async function readCalendar(from: number, to: number, keep?: Parameters<typeof u
 }
 /** the Mac calendar alone: Ole's own calendar fallback (core meetingSource), which must never come back to its server */
 async function readMacCalendar(from: number, to: number): Promise<CalEvent[]> {
-  const events = await upcoming(from, to)
+  // Google (#200) and the Mac calendar, never the server
+  const events = await readCalendars(from, to)
   refreshEventSnapshots(events)
   return events
 }
@@ -586,6 +598,8 @@ app.whenReady().then(() => {
   const settingsFile = join(userDataDir(), 'settings.json')
   // Ole: keys, providers and the live call companion (ole/)
   hookOleSecrets({ file: settingsFile })
+  // Ole (#200): Settings' Connect Google Calendar
+  hookGoogleCalendar(googleCalendar)
   // Ole's windows stay out of screen sharing unless turned off (#51): every window as it opens, and at once on a change
   // only while a call records (#61): a protected window can't be screenshotted either
   const protectNow = () => shouldProtect(providersOf(loadSettings(settingsFile)).hideWhileSharing, !!activeMeeting())
@@ -1159,19 +1173,19 @@ app.whenReady().then(() => {
       .map((m) => ({ ...withStopState(m), ...(recordingPaused(m.id) ? { paused: true } : {}) }))
   })
   const calendarList = async () => {
-    const list = await calendars(), settings = loadSettings(settingsFile), hidden = settings.hiddenCalendarIds ?? []
+    const list = await allCalendars(), settings = loadSettings(settingsFile), hidden = settings.hiddenCalendarIds ?? []
     const linkIds = new Set(calendarLinks?.list().map((l) => l.id) ?? [])
     // Ole (#149): the meetings server the Agenda reads while the Mac calendar has none
     serverCalendar.invalidate()
     const server = await serverCalendar.inUse().catch(() => null)
-    return { status: calendarStatus(), systemStatus: systemCalendarStatus(), hideEventsWithoutCallLink: settings.hideEventsWithoutCallLink === true,
+    return { status: anyCalendarStatus(), systemStatus: systemCalendarStatus(), hideEventsWithoutCallLink: settings.hideEventsWithoutCallLink === true,
       calendars: list.map((c) => ({ ...c, enabled: !hidden.includes(c.id), ...(linkIds.has(c.id) ? { link: true } : {}) })),
       ...(server ? { server } : {}) }
   }
   ipcMain.handle('calendar:list', calendarList)
   ipcMain.handle('calendar:set-enabled', async (_e, id: unknown, enabled: unknown) => {
     if (typeof id !== 'string' || id.length > 1024 || typeof enabled !== 'boolean') return false
-    if (!(await calendars()).some((c) => c.id === id)) return false
+    if (!(await allCalendars()).some((c) => c.id === id)) return false
     const hidden = new Set(loadSettings(settingsFile).hiddenCalendarIds ?? [])
     if (enabled) hidden.delete(id); else hidden.add(id)
     updateSettings(settingsFile, { hiddenCalendarIds: [...hidden] })
@@ -1195,12 +1209,12 @@ app.whenReady().then(() => {
       return { ...event, attendees: resolvePeople(store.db, event.attendees), ...(note ? { note: { id: note.id, state: note.state, ...(note.source ? { source: note.source } : {}) } } : {}) }
     })
     // events from Ole's meetings server (#149) are a calendar the Agenda can show, whatever the Mac's access
-    return { status: read.server ? 'granted' as const : calendarStatus(), events }
+    return { status: read.server ? 'granted' as const : anyCalendarStatus(), events }
   })
   ipcMain.handle('calendar:coming-up', async () => {
     const read = await comingUpFrom()
     const events = read.events.map(event => ({ ...event, attendees: resolvePeople(store.db, event.attendees) }))
-    return { status: read.server ? 'granted' as const : calendarStatus(), events }
+    return { status: read.server ? 'granted' as const : anyCalendarStatus(), events }
   })
   // not asked yet: the Mac's own question; turned off: the Mac's settings, where only the person can turn it on
   ipcMain.handle('calendar:links', () => calendarLinks?.list() ?? [])

@@ -8,7 +8,7 @@ import { noteOwnEmail } from './vocab'
 import { ownAddress } from '../shared/people'
 
 /** One meeting on the calendar, times in ms */
-export type CalEvent = { id: string; title: string; start: number; end: number; attendees: Person[]; url: string | null; calendar?: CalendarSource; aliases?: string[]; ownEmail?: string | null }
+export type CalEvent = { id: string; title: string; start: number; end: number; attendees: Person[]; url: string | null; calendar?: CalendarSource; aliases?: string[]; ownEmail?: string | null; /** the iCalendar UID, the same in every calendar that has the meeting (Ole #200 merges by it) */ uid?: string }
 export type CalendarSource = { id: string; name: string; source: string; color?: string }
 export const eventIds = (event: CalEvent): string[] => [event.id, ...(event.aliases ?? [])]
 export const matchesEvent = (event: CalEvent, id: string | null): boolean => !!id && eventIds(event).includes(id)
@@ -146,6 +146,7 @@ export function parseEvents(raw: unknown, hidden: string[] = []): CalEvent[] {
       id, ...(ownEmail ? { ownEmail } : {}), title: str(r.title) ?? '', start, end, attendees,
       url: meetingLink(str(r.url)) ?? meetingLink(str(r.location)) ?? meetingLink(str(r.notes)),
       ...(calendarId ? { calendar: { id: calendarId, name: str(r.calendar) ?? '', source: str(r.calendarSource) ?? '' } } : {}),
+      ...(identity ? { uid: identity } : {}),
     })
     groups.set(key, copies)
   }

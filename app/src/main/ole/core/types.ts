@@ -193,3 +193,17 @@ export type OleExportResult = { status: 'saved' | 'cancelled'; turns: number } |
 
 /** what a chat message gives back (#185): the live state and the message's entry in the chat; null when it was refused */
 export type OleChatResult = { state: OleLiveState; entry: OleAnswer | null }
+
+/**
+ * Google Calendar as Settings sees it (#200), never the token. no-client: no OAuth client id in settings yet;
+ * reconnect: Google stopped accepting the token (revoked or expired), so the person has to connect again.
+ */
+export type GoogleCalendarStatus = {
+  state: 'no-client' | 'disconnected' | 'connecting' | 'connected' | 'reconnect'
+  clientId: string
+  clientSecretSet: boolean
+  calendarIds: string[]
+  account?: string
+  /** the last connect attempt's failure, in plain words */
+  error?: string
+}

@@ -192,6 +192,32 @@ Today's design, `createMeetingSource({ tools, call, calendar, now, log, warn })`
 
 **Replacing it.** Another design (a dedicated meetings server, per-server roles, merged sources) is a new implementation of `MeetingSource` in this file: keep the interface and the types, change `createMeetingSource`. Nothing else picks a server, so Prepare, auto-prepare and the session need no change; `test/ole/meetingSource.test.ts` pins today's choices and is the test to rewrite.
 
+## Google Calendar (#200)
+
+Settings > Ole > Google Calendar connects a Google account directly, on every platform. Ole reads today's and tomorrow's events (and any day the Agenda asks for) from the primary calendar and any other calendar ids listed there, with the read-only scope `https://www.googleapis.com/auth/calendar.events.readonly`.
+
+**Setting it up (once, in Google Cloud).** Ole has no shared OAuth app: each owner uses a client from their own Google Cloud project.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), pick or create a project. For a work account, create it inside your Google Workspace organization (the project's organization is shown in the project picker).
+2. APIs & Services > Library: enable the **Google Calendar API**.
+3. APIs & Services > OAuth consent screen (Google Auth Platform > Branding and Audience): app name "Ole", your email as support and developer contact.
+   - **Workspace account (recommended):** set the user type (Audience) to **Internal**. No Google verification is needed, there is no "unverified app" warning, and any account in your organization can connect.
+   - **Personal Gmail account:** Internal is not offered. Choose **External**, leave it in **Testing**, and add your own address under **Test users**. Google shows an "unverified app" warning you can click through (Advanced > Go to Ole), and in Testing a sign-in lasts 7 days, after which Settings shows Reconnect.
+4. Data Access (Scopes): add `.../auth/calendar.events.readonly`.
+5. Credentials (Clients) > Create credentials > OAuth client ID > Application type **Desktop app**, name it "Ole". Copy the client ID and the client secret. A Desktop app's secret is not confidential (Google says so for installed apps); PKCE protects the sign-in.
+6. In Ole: Settings > Ole > Google Calendar, paste the client ID and secret, Save, then **Connect Google Calendar**. The browser opens Google's sign-in; allow read access, close the tab, and the row says "Connected as <your address>".
+
+Without a client ID the row explains what is missing and Connect is off. Settings field names, for scripted setups: `oleGoogleClientId`, `oleGoogleClientSecret`, `oleGoogleCalendarIds` (other calendar ids; your primary is always read).
+
+**How it works.** `core/googleOAuth.ts` (no Electron): PKCE (S256) and a loopback redirect on `127.0.0.1` at a random port, `state` checked, five minutes to finish, `access_type=offline` and `prompt=consent` so every connect gets a refresh token. `yogurt/googleCalendar.ts`: maps each Google event to Yogurt's `CalEvent` (id `google:<event id>`, attendees with name and email, without the person themselves (their address becomes `ownEmail`), rooms or people who declined; the call link from `conferenceData`'s video entry (Meet, or a Zoom or Teams add-on), then `hangoutLink`, then a Zoom, Teams or other call link in the location or description as #186 does; `uid` from `iCalUID`; calendar `google:<calendar id>`), and merges sources. `yogurt/googleCalendarIpc.ts`: the token store and `ole:google:*` IPC.
+
+- **The refresh token** is sealed with `safeStorage` (Keychain, Windows Credential Manager or libsecret) in `oleGoogleToken`, the way Ole's API keys are. It never reaches the renderer (Settings gets `GoogleCalendarStatus` only), never a log line (`errorForLog`), and the access token lives in memory only. Disconnect tells Google to revoke it and removes it; a new client ID removes it too.
+- **Source order.** Google first, then the Mac calendar and calendar links, then the meetings server's list (#149) only when none of those has a calendar. A meeting Google and the Mac (or a link) both return, the same `iCalUID` and start, is one entry: Google's, with the other copy's ids as aliases so notes linked to it still match, and its call link or attendees only where Google had none. Not connected, the calendar reads are exactly what they were. Ole's own host calendar (`readMacCalendar`, for auto-prepare and default titles) gets the merged Google and Mac list and still never the server. MCP servers stay for context.
+- **Refresh:** Google is asked at most once a minute per range, the cadence the menu bar and call detection already read at; connect, disconnect and Settings changes clear it.
+- **Revoked or expired:** a refresh Google refuses (`invalid_grant`), or an API call refused twice with 401, drops the token and sets `oleGoogleReconnect`; Settings shows Reconnect, and the calendar reads fall back to the Mac calendar and links. A network failure is not a revoke: no Google events that minute, still connected.
+- **Settings > Calendars** lists the Google calendars with the others, so they can be switched off there; Hide events without a call link applies to the merged list.
+- **Not done yet:** a picker for other calendars (the scope can't list them; ids are typed in), Microsoft Graph for Outlook, and a local test of the browser sign-in on Windows and Linux.
+
 ## Data at rest (#201)
 
 - **The database** (`yogurt.db`: meetings, transcripts, notes, chats, people, the search indexes, the WAL) is SQLCipher 4, opened through `app/src/main/sqlite.ts` on `better-sqlite3-multiple-ciphers` (N-API prebuilds for macOS, Windows and Linux; one binary for Node and Electron, nothing compiled at install). The seam reuses prepared statements by their SQL (up to 500 per connection): this library's prepare costs about twice node:sqlite's, and Yogurt prepares at each call site.
@@ -251,11 +277,12 @@ Every change to a Yogurt-owned file is also recorded in [docs/UPSTREAM.md](docs/
 - `app/package.json`: productName, version
 - `app/src/shared/i18n.ts`: `t()` brands the message
 - `app/src/main/paths.ts`: data folder `Ole`
-- `app/src/main/index.ts`: app name and id; Ole keys, providers and session hooks (from `ole/yogurt/`); OpenAI notes model wrapper; transcription options; `readCalendar` falls back to the meetings server when the Mac calendar has none (#149)
+- `app/src/main/index.ts`: app name and id; Ole keys, providers and session hooks (from `ole/yogurt/`); OpenAI notes model wrapper; transcription options; `readCalendar` reads Google Calendar first and merges it with the Mac calendar (#200), and falls back to the meetings server when neither has a calendar (#149)
 - `app/src/renderer/src/components/CalendarSettings.tsx`: mounts `OleCalendarNote` under the Calendars summary (#149)
 - `app/src/main/notes/index.ts`: a title written from the notes goes through the optional `generatedTitle` hook before it is saved (#154)
 - `app/src/main/asr/index.ts`: OpenAI transcriber branch in `open()`, model gate in `recorded()`; the live recording's audio also goes to the OpenAI stream (`stream.push` before the pipeline's, `flush`/`close` in `finishSession`)
 - `app/src/main/settings.ts`: Ole settings fields
+- `app/src/main/calendar.ts`: `CalEvent.uid`, the iCalendar UID from the helper's `externalId`, for the Google merge (#200)
 - `app/src/main/store.ts`, `people.ts`, `library/store.ts`, `backup.ts`, `backupIpc.ts`, new `sqlite.ts` and `backupSeal.ts`: the database through the SQLCipher seam, sealed backups (#201)
 - `app/src/main/trayMenu.ts`: tooltip name
 - `app/src/preload/index.ts`, `app/src/shared/types.ts`: `window.yogurt.ole` (`OleLiveState` and `OleExportResult` are aliases of `ole/core/types.ts`)
