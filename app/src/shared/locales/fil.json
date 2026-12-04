@@ -744,5 +744,10 @@
   "This backup is encrypted. Enter its passphrase.": "Naka-encrypt ang backup na ito. Ilagay ang passphrase nito.",
   "Passphrase": "Passphrase",
   "Passphrase again": "Passphrase ulit",
-  "Export without a passphrase…": "I-export nang walang passphrase…"
+  "Export without a passphrase…": "I-export nang walang passphrase…",
+  "Local data": "Lokal na data",
+  "Keep account data for": "Itago ang data ng account nang",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Mga record na kinuha ni Ole para sa isang account bago ang mga tawag nito, nakatago sa computer na ito. Mawawala ang mga ito sa account na hindi nagamit nang ganito katagal, at kukunin ulit ni Ole kapag kailangan. Default na {days} araw.",
+  "days": "araw",
+  "Enter a whole number from {min} to {max}.": "Maglagay ng buong numero mula {min} hanggang {max}."
 }

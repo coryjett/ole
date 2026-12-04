@@ -6,7 +6,7 @@ import { correctBullet, correctionLine, correctMemory, withCorrection } from './
 import { CHAT_MAX, routeMessage, type Routed } from './chat'
 import type { OleHost } from './host'
 import { providersOf } from './providers'
-import { serversOf } from './servers'
+import { retireSharedKnowledge, serversOf } from './servers'
 import { openaiChat } from './openai'
 import { createMcpClient } from './mcp'
 import { collectTools, collectWarmupPrompts, createToolRunner, isLiveTool, type Unavailable } from './tools'
@@ -31,8 +31,8 @@ import { createLiveLookup, liveTimeoutOf } from './liveLookup'
 import { buildLocalStore, capturing, usable } from './prefetch'
 import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
 import { createAccountStore, freshMsOf, retentionDaysOf, type StoredEntry } from './accountStore'
-import { createKnowledgeCache, createKnowledgeIndex, INDEX_DOCS_MAX, knowledgeKindOf, knowledgeMbOf, knowledgeServers } from './knowledge'
-import { createFinder, deeperSubject, foundText, lookupKindOf, productTermsOf } from './finder'
+import { createDocsIndex, indexRequests, INDEX_DOCS_MAX, type IndexDoc } from './docsIndex'
+import { createFinder, deeperSubject, docsQuery, foundText, lookupKindOf, productTermsOf } from './finder'
 import { createIncrementFeed, type IncrementListener } from './increments'
 import { narrowForPrepare, type WarmupPrompt } from './tools'
 import type { CallToolFn, TranscriptLine } from './bullets'
@@ -58,7 +58,7 @@ export type OleSessionOptions = {
   autoEveryMs?: number
   /**
    * how often the context database is tidied (#198): accounts unused past the retention window lose their prefetched
-   * records, the knowledge sources are read again and the docs index is rebuilt; default daily (and once at start), 0 off
+   * records and the docs index is rebuilt from the docs sources; default daily (and once at start), 0 off
    */
   housekeepingEveryMs?: number
 }
@@ -104,6 +104,11 @@ export type OleSession = {
    * host can fall back to it from its own calendar reads without a loop.
    */
   serverMeetings(fromMs: number, toMs: number): Promise<ServerMeetings | null>
+  /**
+   * applies the account data retention now (#198), after Settings saved it: accounts unused past the window lose their
+   * prefetched records. It runs anyway at start and once a day; nothing without a context database
+   */
+  applyRetention(): void
   /** the UI's requests, one per IPC channel in Yogurt; each takes the UI's input unchecked and validates it */
   handlers: OleHandlers
   /**
@@ -173,6 +178,8 @@ export type OleHandlers = {
 }
 
 export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleSession {
+  // the shared knowledge cache is gone (#198): its settings go too
+  try { retireSharedKnowledge(host.settings) } catch (e) { host.log.warn('removing the old shared knowledge settings failed', e) }
   let prepared: PreparedContext | null = null
   let preparing = false
   let error: string | null = null
@@ -245,10 +252,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   let capture: LocalEntry[] | null = null
   /** the call's transcript in increments, for other modules to follow (#198) */
   const increments = createIncrementFeed()
-  /** prefetched records per account and the shared knowledge cache with its index (#198), when the host keeps a database */
+  /** prefetched records per account and the docs index (#198), when the host keeps a database */
   const accounts = host.contextDb ? createAccountStore({ db: host.contextDb, now: () => host.clock.now(), freshMs: () => freshMsOf(host.settings.get()) }) : null
-  const knowledge = host.contextDb ? createKnowledgeCache({ db: host.contextDb, now: () => host.clock.now(), maxBytes: () => knowledgeMbOf(host.settings.get()) * 1024 * 1024 }) : null
-  const docsIndex = host.contextDb ? createKnowledgeIndex({ db: host.contextDb }) : null
+  const docsIndex = host.contextDb ? createDocsIndex({ db: host.contextDb }) : null
   /**
    * the call's account: strictly the record Prepare matched (#109's allowlist), never a title or focus that only looks
    * alike. null without one: then nothing is kept per account and the call's data stays in memory
@@ -353,8 +359,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   })
 
   /**
-   * MCP during a call, only on a miss and fast (#198): the local store, the call's and the account's caches and the
-   * shared knowledge cache first, then the server with the live timeout. Bullets, Ask, Go deeper and the chat use it.
+   * MCP during a call, only on a miss and fast (#198): the local store, the call's and the account's caches first, then
+   * the server with the live timeout. Bullets, Ask, Go deeper and the chat use it.
    */
   const live = createLiveLookup({
     call: (name, argsJson, opts) => call(name, argsJson, opts),
@@ -365,16 +371,13 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     after: (ms, fn) => host.clock.after(ms, fn),
     timeoutMs: () => liveTimeoutOf(host.settings.get()),
     recorder: () => latency,
-    knowledge: () => knowledge,
-    knowledgeServers: () => knowledgeServers(serversOf(host.settings.get())),
   })
   /** the one lookup entry point by kind (#198, finder.ts): Go deeper today, proactive lookups later */
   const finder = createFinder({
     live, tools: () => liveTools(), store: () => hasMatchedRecord(prepared) ? prepared?.local : null,
     names: () => [...(prepared?.records ?? []), ...speakers, ...(prepared?.focus ? [prepared.focus] : []), ...(prepared?.meetingTitle ? [prepared.meetingTitle] : [])],
-    knowledgeServers: () => knowledgeServers(serversOf(host.settings.get())),
     productTerms: () => productTermsOf(host.settings.get()),
-    now: () => host.clock.now(), recorder: () => latency, index: () => docsIndex, knowledge: () => knowledge,
+    now: () => host.clock.now(), recorder: () => latency, index: () => docsIndex,
   })
 
   /**
@@ -503,28 +506,38 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
 
   /**
    * The context database's upkeep (#198), at start and once a day: accounts unused past the retention window lose their
-   * prefetched records (one transaction), the knowledge servers' list-style sources (docs, release notes, read with no
-   * arguments) are read again, and the docs index is rebuilt from the most used docs and release notes.
+   * prefetched records (one transaction), and the docs index is rebuilt from the docs and release-notes tools asked
+   * only requests that carry no customer data (docsIndex.ts indexRequests: reads with no arguments, and searches for
+   * the person's product terms as the docs query rules keep them). Never from a call's lookups or an account's
+   * records; not during a call. The index stays as it was when no source answered.
    */
   async function housekeeping(): Promise<void> {
     if (!host.contextDb) return
+    applyRetention()
+    if (!serversAllowed() || meetingId || !docsIndex) return
+    try {
+      if (!toolsLoadedAt) await loadTools()
+      const terms = productTermsOf(host.settings.get())
+      const queries = [...new Set([...terms].map(term => docsQuery(term, [], terms)).filter(Boolean))]
+      const requests = indexRequests(tools, queries)
+      const docs: IndexDoc[] = []
+      // a few at a time: the servers are not hammered at start
+      for (let i = 0; i < requests.length; i += 4) {
+        await Promise.all(requests.slice(i, i + 4).map(async ({ tool: t, args }) => {
+          const result = await call(t.name, JSON.stringify(args), { timeoutMs: 15_000 })
+          if (usable(result)) docs.push({ name: t.name, server: t.serverName, tool: t.tool, args, result })
+        }))
+        if (meetingId) return
+      }
+      // no source left at all: the index empties rather than keep what no tool offers any more
+      if (docs.length || !requests.length) docsIndex.rebuild(docs.slice(0, INDEX_DOCS_MAX))
+    } catch (e) { host.log.warn('building the docs index failed', e) }
+  }
+  function applyRetention(): void {
     try {
       const gone = accounts?.purge(retentionDaysOf(host.settings.get())) ?? 0
       if (gone) console.info(`ole context: ${gone} accounts unused past the retention window lost their prefetched records`)
     } catch (e) { host.log.warn('purging prefetched records failed', e) }
-    if (serversAllowed() && !meetingId) {
-      try {
-        if (!toolsLoadedAt) await loadTools()
-        const marked = knowledgeServers(serversOf(host.settings.get()))
-        const sources = tools.filter(t => isLiveTool(t) && !/^(?:search|find|lookup|query)[_-]/i.test(t.tool) && !((t.parameters as { required?: unknown[] }).required ?? []).length
-          && (knowledgeKindOf(t, marked) === 'docs' || knowledgeKindOf(t, marked) === 'release')).slice(0, 10)
-        await Promise.all(sources.map(async t => {
-          const result = await call(t.name, '{}', { timeoutMs: 15_000 })
-          if (usable(result)) knowledge?.put({ name: t.name, server: t.serverName, tool: t.tool, args: {}, result, kind: knowledgeKindOf(t, marked)! })
-        }))
-      } catch (e) { host.log.warn('reading the knowledge sources failed', e) }
-    }
-    try { if (knowledge && docsIndex) docsIndex.rebuild(knowledge.mostUsed(INDEX_DOCS_MAX)) } catch (e) { host.log.warn('building the docs index failed', e) }
   }
   const tidyEvery = o.housekeepingEveryMs ?? 24 * 60 * 60_000
   if (tidyEvery > 0 && host.contextDb) {
@@ -958,6 +971,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   }
 
   return {
+    applyRetention,
     meetingStarted(m) {
       meetingId = m.id
       bullets = []

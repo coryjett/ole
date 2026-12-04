@@ -4,13 +4,13 @@
 // `oleLiveLookupTimeoutMs`): when it fires the caller gets a "source was slow" result at once and goes on from local
 // data, while the request keeps running; its result lands in the caches, and `late()` hands the caller a promise of
 // it so the card can be filled in. Identical requests in flight share one. Every lookup is measured (latency.ts).
+// Nothing is shared across accounts: a result is cached for its call and its account only.
 import type { LocalStore, OleTool } from './types'
 import type { CallToolFn } from './bullets'
 import type { SourceCall } from './meetingSource'
 import type { LatencyRecorder } from './latency'
 import { exactKey } from './callKey'
 import { fromStore, usable } from './prefetch'
-import { knowledgeKindOf, type KnowledgeCache } from './knowledge'
 
 /** the per-request timeout during a call when the settings name none */
 export const LIVE_TIMEOUT_MS = 2_500
@@ -62,10 +62,6 @@ export function createLiveLookup(o: {
   recorder?: () => LatencyRecorder | null
   callTtlMs?: number
   accountTtlMs?: number
-  /** the shared cache of docs, release notes and issues (knowledge.ts): asked before the server, filled after it */
-  knowledge?: () => KnowledgeCache | null
-  /** the servers the person marked as knowledge: only their tools may share results across accounts */
-  knowledgeServers?: () => ReadonlySet<string>
 }): LiveLookup {
   const now = o.now ?? Date.now
   const after = o.after ?? ((ms: number, fn: () => void) => { setTimeout(fn, ms) })
@@ -117,28 +113,12 @@ export function createLiveLookup(o: {
       const ok = usable(result)
       record(name, ok || !/^error:/i.test(result.trim()) ? 'ok' : 'error', now() - started)
       if (ok && gen === generation) { put(cache, key, result); const a = accountCache(account, true); if (a) put(a, key, result) }
-      // not about a customer: shared with every later call, whatever its account (a dropped call's result too)
-      if (ok) shareKnowledge(name, argsJson, result)
       return result
     }, e => { record(name, 'error', now() - started); throw e })
     const tracked = done.finally(() => { inflight.delete(key); lateOnes.delete(key) })
     tracked.catch(() => {})
     inflight.set(key, tracked)
     return tracked
-  }
-
-  const knowledgeOf = (name: string) => {
-    const t = o.tools().find(x => x.name === name)
-    const kind = t && o.knowledge ? knowledgeKindOf(t, o.knowledgeServers?.() ?? new Set()) : null
-    return kind && t ? { t, kind } : null
-  }
-  const shareKnowledge = (name: string, argsJson: string, result: string) => {
-    const k = knowledgeOf(name)
-    if (!k) return
-    try {
-      const args = argsJson?.trim() ? JSON.parse(argsJson) as Record<string, unknown> : {}
-      o.knowledge?.()?.put({ name, server: k.t.serverName, tool: k.t.tool, args, result, kind: k.kind })
-    } catch { /* a cache that can't take it never breaks a lookup */ }
   }
 
   return {
@@ -151,11 +131,6 @@ export function createLiveLookup(o: {
       if (local !== undefined) { record(name, 'store'); return local }
       const cached = fresh(callCache.get(key), callTtl) ?? fresh(accountCache(accountOf(), false)?.get(key), accountTtl)
       if (cached !== undefined) { record(name, 'cache'); return cached }
-      if (knowledgeOf(name) && args && typeof args === 'object' && !Array.isArray(args)) {
-        let shared: string | undefined
-        try { shared = o.knowledge?.()?.get(name, args as Record<string, unknown>) } catch { shared = undefined }
-        if (shared !== undefined) { record(name, 'cache'); put(callCache, key, shared); return shared }
-      }
       opts?.signal?.throwIfAborted()
       const req = request(name, argsJson, key)
       const ms = o.timeoutMs?.() ?? LIVE_TIMEOUT_MS

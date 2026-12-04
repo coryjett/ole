@@ -772,5 +772,10 @@
   "This backup is encrypted. Enter its passphrase.": "Цю резервну копію зашифровано. Введіть її парольну фразу.",
   "Passphrase": "Парольна фраза",
   "Passphrase again": "Парольна фраза ще раз",
-  "Export without a passphrase…": "Експортувати без парольної фрази…"
+  "Export without a passphrase…": "Експортувати без парольної фрази…",
+  "Local data": "Локальні дані",
+  "Keep account data for": "Зберігати дані облікового запису",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Записи, які Ole отримав для облікового запису перед його дзвінками, зберігаються на цьому комп’ютері. Обліковий запис, не використаний так довго, втрачає їх, і Ole отримає їх знову, коли знадобиться. Типово {days} днів.",
+  "days": "днів",
+  "Enter a whole number from {min} to {max}.": "Введіть ціле число від {min} до {max}."
 }

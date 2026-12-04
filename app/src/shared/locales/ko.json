@@ -702,5 +702,10 @@
   "This backup is encrypted. Enter its passphrase.": "이 백업은 암호화되어 있습니다. 암호 문구를 입력하세요.",
   "Passphrase": "암호 문구",
   "Passphrase again": "암호 문구 다시 입력",
-  "Export without a passphrase…": "암호 문구 없이 내보내기…"
+  "Export without a passphrase…": "암호 문구 없이 내보내기…",
+  "Local data": "로컬 데이터",
+  "Keep account data for": "계정 데이터 보관 기간",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "통화 전에 Ole가 계정을 위해 가져온 기록으로, 이 컴퓨터에 보관됩니다. 이 기간 동안 사용하지 않은 계정은 기록이 삭제되며, 필요하면 Ole가 다시 가져옵니다. 기본값 {days}일.",
+  "days": "일",
+  "Enter a whole number from {min} to {max}.": "{min}~{max} 사이의 정수를 입력하세요."
 }

@@ -760,5 +760,10 @@
   "This backup is encrypted. Enter its passphrase.": "Este backup está criptografado. Digite a frase secreta dele.",
   "Passphrase": "Frase secreta",
   "Passphrase again": "Repita a frase secreta",
-  "Export without a passphrase…": "Exportar sem frase secreta…"
+  "Export without a passphrase…": "Exportar sem frase secreta…",
+  "Local data": "Dados locais",
+  "Keep account data for": "Manter dados da conta por",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Registros que o Ole buscou para uma conta antes das chamadas, guardados neste computador. Uma conta sem uso por esse tempo os perde, e o Ole os busca de novo quando necessário. Padrão: {days} dias.",
+  "days": "dias",
+  "Enter a whole number from {min} to {max}.": "Digite um número inteiro de {min} a {max}."
 }

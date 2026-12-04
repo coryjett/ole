@@ -45,7 +45,7 @@ function cleanEntry(v: unknown): (Omit<McpServerConfig, 'id'> & { id?: string })
     id = e.id
   }
   if (e.enabled !== undefined && typeof e.enabled !== 'boolean') return null
-  return { id, name, url, enabled: e.enabled !== false, ...(e.knowledge === true ? { knowledge: true as const } : {}) }
+  return { id, name, url, enabled: e.enabled !== false }
 }
 
 /** the valid entries from a list, ids generated where missing and made unique, at most 10 */
@@ -61,7 +61,7 @@ function cleanList(list: unknown, requireId = false): McpServerConfig[] {
     if (e.id && taken.has(e.id)) continue
     const id = e.id ?? uniqueId(idFromName(e.name), new Set([...taken, ...reserved]))
     taken.add(id)
-    out.push({ id, name: e.name, url: e.url, enabled: e.enabled, ...(e.knowledge ? { knowledge: true as const } : {}) })
+    out.push({ id, name: e.name, url: e.url, enabled: e.enabled })
   }
   return out
 }
@@ -70,6 +70,21 @@ function cleanList(list: unknown, requireId = false): McpServerConfig[] {
 export function serversOf(settings: OleSettings): McpServerConfig[] {
   // a saved entry always has an id; one without is not used (its key could not be found)
   return cleanList(settings.oleMcpServers, true)
+}
+
+/**
+ * Drops what is left of the shared knowledge cache from the settings (#198): its size (`oleKnowledgeCacheMb`) and each
+ * server's "Shared knowledge" mark. Read nowhere since the cache was removed; called once at start so the file no
+ * longer says something Ole does not do. Every other field is left as it is.
+ */
+export function retireSharedKnowledge(store: SettingsStore): void {
+  const s = store.get() as OleSettings & { oleKnowledgeCacheMb?: unknown }
+  const list = Array.isArray(s.oleMcpServers) ? s.oleMcpServers as unknown[] : null
+  const marked = !!list?.some((e) => !!e && typeof e === 'object' && 'knowledge' in e)
+  if (!('oleKnowledgeCacheMb' in s) && !marked) return
+  const patch: Record<string, unknown> = { oleKnowledgeCacheMb: undefined }
+  if (marked && list) patch.oleMcpServers = list.map((e) => { if (!e || typeof e !== 'object') return e; const { knowledge: _k, ...rest } = e as Record<string, unknown>; return rest })
+  store.patch(patch as Partial<OleSettings>)
 }
 
 /** replaces the list. Throws on a list that is not an array or holds more than 10; drops the key of any removed server */

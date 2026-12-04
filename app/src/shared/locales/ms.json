@@ -702,5 +702,10 @@
   "This backup is encrypted. Enter its passphrase.": "Sandaran ini disulitkan. Masukkan frasa laluannya.",
   "Passphrase": "Frasa laluan",
   "Passphrase again": "Frasa laluan sekali lagi",
-  "Export without a passphrase…": "Eksport tanpa frasa laluan…"
+  "Export without a passphrase…": "Eksport tanpa frasa laluan…",
+  "Local data": "Data setempat",
+  "Keep account data for": "Simpan data akaun selama",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Rekod yang diambil Ole untuk sesuatu akaun sebelum panggilannya, disimpan pada komputer ini. Akaun yang tidak digunakan selama ini akan kehilangannya, dan Ole mengambilnya semula apabila perlu. Lalai {days} hari.",
+  "days": "hari",
+  "Enter a whole number from {min} to {max}.": "Masukkan nombor bulat dari {min} hingga {max}."
 }

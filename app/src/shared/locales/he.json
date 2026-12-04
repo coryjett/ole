@@ -754,5 +754,10 @@
   "This backup is encrypted. Enter its passphrase.": "הגיבוי הזה מוצפן. יש להזין את ביטוי הסיסמה שלו.",
   "Passphrase": "ביטוי סיסמה",
   "Passphrase again": "ביטוי סיסמה שוב",
-  "Export without a passphrase…": "ייצוא בלי ביטוי סיסמה…"
+  "Export without a passphrase…": "ייצוא בלי ביטוי סיסמה…",
+  "Local data": "נתונים מקומיים",
+  "Keep account data for": "שמירת נתוני חשבון למשך",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "רשומות ש-Ole הביא עבור חשבון לפני השיחות שלו, שמורות במחשב הזה. חשבון שלא נעשה בו שימוש במשך זמן כזה מאבד אותן, ו-Ole מביא אותן שוב כשצריך. ברירת מחדל {days} ימים.",
+  "days": "ימים",
+  "Enter a whole number from {min} to {max}.": "יש להזין מספר שלם מ-{min} עד {max}."
 }

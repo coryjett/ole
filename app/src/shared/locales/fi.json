@@ -750,5 +750,10 @@
   "This backup is encrypted. Enter its passphrase.": "Tämä varmuuskopio on salattu. Anna sen salalause.",
   "Passphrase": "Salalause",
   "Passphrase again": "Salalause uudelleen",
-  "Export without a passphrase…": "Vie ilman salalausetta…"
+  "Export without a passphrase…": "Vie ilman salalausetta…",
+  "Local data": "Paikalliset tiedot",
+  "Keep account data for": "Säilytä tilin tiedot",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Tietueet, jotka Ole haki tilille ennen sen puheluita, tallennettuna tähän tietokoneeseen. Näin kauan käyttämätön tili menettää ne, ja Ole hakee ne uudelleen tarvittaessa. Oletus {days} päivää.",
+  "days": "päivää",
+  "Enter a whole number from {min} to {max}.": "Anna kokonaisluku väliltä {min}–{max}."
 }

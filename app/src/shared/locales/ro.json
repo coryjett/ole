@@ -761,5 +761,10 @@
   "This backup is encrypted. Enter its passphrase.": "Această copie de rezervă este criptată. Introdu fraza ei de acces.",
   "Passphrase": "Frază de acces",
   "Passphrase again": "Fraza de acces din nou",
-  "Export without a passphrase…": "Exportă fără frază de acces…"
+  "Export without a passphrase…": "Exportă fără frază de acces…",
+  "Local data": "Date locale",
+  "Keep account data for": "Păstrează datele contului timp de",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Înregistrările pe care Ole le-a preluat pentru un cont înaintea apelurilor sale, păstrate pe acest computer. Un cont nefolosit atâta timp le pierde, iar Ole le preia din nou când e nevoie. Implicit {days} zile.",
+  "days": "zile",
+  "Enter a whole number from {min} to {max}.": "Introdu un număr întreg de la {min} la {max}."
 }

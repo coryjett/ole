@@ -702,5 +702,10 @@
   "This backup is encrypted. Enter its passphrase.": "此备份已加密。请输入它的密码短语。",
   "Passphrase": "密码短语",
   "Passphrase again": "再次输入密码短语",
-  "Export without a passphrase…": "不使用密码短语导出…"
+  "Export without a passphrase…": "不使用密码短语导出…",
+  "Local data": "本地数据",
+  "Keep account data for": "账户数据保留",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Ole 在通话前为某个账户获取的记录，保存在这台电脑上。账户超过这么久未使用就会删除这些记录，需要时 Ole 会重新获取。默认 {days} 天。",
+  "days": "天",
+  "Enter a whole number from {min} to {max}.": "请输入 {min} 到 {max} 之间的整数。"
 }

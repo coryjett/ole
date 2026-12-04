@@ -744,5 +744,10 @@
   "This backup is encrypted. Enter its passphrase.": "Den här säkerhetskopian är krypterad. Ange dess lösenfras.",
   "Passphrase": "Lösenfras",
   "Passphrase again": "Lösenfras igen",
-  "Export without a passphrase…": "Exportera utan lösenfras…"
+  "Export without a passphrase…": "Exportera utan lösenfras…",
+  "Local data": "Lokala data",
+  "Keep account data for": "Behåll kontodata i",
+  "Records Ole fetched for an account before its calls, kept on this computer. An account unused this long loses them, and Ole fetches them again when needed. Default {days} days.": "Poster som Ole hämtade för ett konto före dess samtal, sparade på den här datorn. Ett konto som inte används så länge förlorar dem, och Ole hämtar dem igen vid behov. Standard {days} dagar.",
+  "days": "dagar",
+  "Enter a whole number from {min} to {max}.": "Ange ett heltal från {min} till {max}."
 }
