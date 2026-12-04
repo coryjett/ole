@@ -1,7 +1,7 @@
 // Ole's data at rest (#201): the database is SQLCipher, keyed from the keystore; an old plain one is encrypted on first
 // launch; a database that can't be opened is never replaced by a new empty one.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -392,6 +392,69 @@ describe('Ole\'s other databases (#198\'s ole-context.db)', () => {
     expect(openSiblingDatabase(kept)).toBeNull()
     expect(fileKind(kept)).toBe('plain')
     expect(warned).toEqual([`plain-copy-left ${JSON.stringify({ path: kept, why: 'not-verified', of: 'sibling' })}`])
+  })
+
+  /** an encrypted run (stores are closed by afterEach) with what openSiblingDatabase reports */
+  const encryptedRun = () => {
+    const logged: string[] = [], warned: Array<{ path: string; why: string; of?: string }> = []
+    const r = openDataStore({ file, keystore: keystore(), askPlain: () => 'plain', warn: (_w, left) => warned.push(left), log: (m, e) => logged.push(`${m} ${String(e ?? '')}`) })
+    if (r.ok) stores.push(r.store)
+    expect(r.ok && r.encrypted).toBe(true)
+    return { logged, warned }
+  }
+  const plainDb = (f: string, rows: string[]) => {
+    const db = new DatabaseSync(f)
+    db.exec('CREATE TABLE ole_records (result TEXT)')
+    for (const row of rows) db.prepare('INSERT INTO ole_records VALUES (?)').run(row)
+    db.close()
+  }
+
+  it('a plain backup an earlier crash left beside a cache is removed on the next open, verified or not', () => {
+    const { warned } = encryptedRun()
+    const ctx = join(dir, 'ole-context.db')
+    plainDb(ctx, ['prefetched quokka revenue'])
+    openSiblingDatabase(ctx, { cache: true })!.close()
+    expect(fileKind(ctx)).toBe('encrypted')
+    // a crash after the swap: the plain backup is still there and matches the encrypted file
+    plainDb(backupOf(ctx), ['prefetched quokka revenue'])
+    openSiblingDatabase(ctx, { cache: true })!.close()
+    expect(existsSync(backupOf(ctx))).toBe(false)
+    // one that doesn't match (the cache moved on since): still only a cache, so it goes too
+    plainDb(backupOf(ctx), ['older quokka', 'and more'])
+    const db = openSiblingDatabase(ctx, { cache: true })!
+    expect(db.prepare('SELECT result FROM ole_records').all()).toEqual([{ result: 'prefetched quokka revenue' }])
+    db.close()
+    expect(existsSync(backupOf(ctx))).toBe(false)
+    expect(warned).toEqual([])
+  })
+
+  it('a plain backup beside a sibling that is not a cache is kept and reported unless it verifies', () => {
+    const { warned } = encryptedRun()
+    const other = join(dir, 'other.db')
+    plainDb(other, ['a'])
+    openSiblingDatabase(other)!.close()
+    plainDb(backupOf(other), ['a', 'b'])
+    openSiblingDatabase(other)!.close()
+    expect(fileKind(backupOf(other))).toBe('plain')
+    expect(warned).toEqual([{ path: backupOf(other), why: 'not-verified', of: 'sibling' }])
+  })
+
+  it.skipIf(process.platform === 'win32')('a cache whose plain pieces can\'t be deleted is reported, path by path', () => {
+    const { warned } = encryptedRun()
+    const sub = join(dir, 'locked')
+    mkdirSync(sub)
+    const ctx = join(sub, 'ole-context.db')
+    plainDb(ctx, ['prefetched quokka revenue'])
+    plainDb(backupOf(ctx), ['older quokka'])
+    // a folder Ole can't write in: encrypting fails, and so does deleting
+    chmodSync(sub, 0o555)
+    try {
+      expect(openSiblingDatabase(ctx, { cache: true })).toBeNull()
+      expect(warned).toEqual([
+        { path: ctx, why: 'delete-failed', of: 'sibling' },
+        { path: backupOf(ctx), why: 'delete-failed', of: 'sibling' },
+      ])
+    } finally { chmodSync(sub, 0o755) }
   })
 
   it('back Ole\'s context store: encrypted on disk while the run is, in memory only while it is not', () => {

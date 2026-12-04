@@ -38,28 +38,57 @@ let siblingReport: Pick<OpenOptions, 'warn' | 'log'> | null = null
 
 /**
  * Another database of Ole's beside yogurt.db (#198's ole-context.db), encrypted with the same key. null when this run
- * isn't encrypted: then nothing may be written to disk. A plain file of it from before is encrypted first, the same
- * way as yogurt.db. If that fails: null (keep it in memory), the failure is logged (its kind, never its message), and
- * the plain file is deleted when it is only a cache (cache: true, refetched as needed); a plain file that can't be
- * deleted, or isn't a cache, is reported like yogurt.db's plain-copy-left. A file the key doesn't open throws
+ * isn't encrypted: then nothing may be written to disk. First, what an earlier crash mid-swap left is settled the way
+ * yogurt.db's is (a plain backup goes only once the encrypted file verifies against it). A plain file of it from before
+ * is then encrypted, the same way as yogurt.db. If that fails: null (keep it in memory) and the failure is logged (its
+ * kind, never its message). A cache (cache: true, refetched as needed) loses every plain piece: the file, its backup,
+ * the half-made copy and their WAL files. Every plain copy that survives (one that isn't a cache, or one that can't be
+ * deleted) is reported, path by path, like yogurt.db's plain-copy-left. A file the key doesn't open throws
  * LockedDatabaseError, as yogurt.db's would.
  */
 export function openSiblingDatabase(file: string, o: { cache?: boolean } = {}): Db | null {
   if (!activeKey) return null
+  const report = (why: PlainCopyLeft['why'], paths: string[]) => { for (const path of paths) siblingReport?.warn('plain-copy-left', { path, why, of: 'sibling' }) }
+  const settle = (why: PlainCopyLeft['why']) => {
+    if (o.cache) dropSiblingPlain(file)
+    report(o.cache ? 'delete-failed' : why, plainLeft(file))
+  }
+
+  const left = finishInterruptedSwap(file, activeKey)
+  if (left) {
+    if (o.cache) dropSiblingPlain(file)
+    report(o.cache ? 'delete-failed' : left.why, plainLeft(file))
+  }
   if (fileKind(file) === 'plain') {
+    let done: { backupLeft?: string }
     try {
-      const done = encryptDatabase(file, activeKey)
-      if (done.backupLeft) rmSync(done.backupLeft, { force: true })
+      done = encryptDatabase(file, activeKey)
     } catch (e) {
       siblingReport?.log?.('encrypting another of Ole\'s databases failed; it is kept in memory this run', errorForLog(e))
-      if (o.cache) {
-        try { removeAll(file); return null } catch { /* reported below */ }
-      }
-      siblingReport?.warn('plain-copy-left', { path: file, why: o.cache ? 'delete-failed' : 'not-verified', of: 'sibling' })
+      settle('not-verified')
       return null
+    }
+    // encrypted and verified; a backup that wouldn't go is a plain copy, never an encryption failure
+    if (done.backupLeft) {
+      try { removeAll(done.backupLeft) } catch { /* reported below */ }
+      report('delete-failed', plainLeft(file))
     }
   }
   return openDb(file, { key: activeKey })
+}
+
+/** the plain database files of a sibling still on disk: itself (while plain) and its backup */
+function plainLeft(file: string): string[] {
+  return [...(fileKind(file) === 'plain' ? [file] : []), ...(existsSync(backupOf(file)) ? [backupOf(file)] : [])]
+}
+
+/** every plain piece of a cache sibling: the file (if plain), its backup, the copy being made, their WAL files; best effort */
+function dropSiblingPlain(file: string) {
+  const tryRemove = (f: string) => { try { removeAll(f) } catch { /* reported by the caller */ } }
+  if (fileKind(file) === 'plain') tryRemove(file)
+  tryRemove(backupOf(file))
+  // only a copy Ole wrote: anything else there (a link, a folder) is left alone
+  try { clearEncrypting(file) } catch { /* left; it is checked again on the next try */ }
 }
 
 function readKeyFile(path: string): KeyFile {
