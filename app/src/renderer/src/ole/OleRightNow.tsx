@@ -2,17 +2,17 @@
 // They just asked, Worth saying, Watch or Ask next, and shown only when the model marked it actionable (a card that
 // only restates the call is never one, bullets.ts). Pin, thumbs, note and Go deeper stay on each card. Newest first;
 // older cards scroll away, and anything pinned or noted is kept in the note.
-import type { OleBullet, OleCardKind } from '../../../main/ole/core/types'
+import type { OleBullet, OleCardType } from '../../../main/ole/core/types'
 import { cardKind, rightNow } from '../../../main/ole/core/spotlight'
 import { BulletControls, NEW_MS, SourceName } from './OleBullets'
 import { newAskRequestId, oleAskTakesOver, oleChatAbout } from './oleAskDock'
 import { deeperQuestion } from './oleTabs'
 
 /** what each card type says on the card (#198) */
-export const CARD_LABEL: Record<OleCardKind, string> = { asked: 'They just asked', say: 'Worth saying', watch: 'Watch', next: 'Ask next' }
+export const CARD_LABEL: Record<OleCardType, string> = { asked: 'They just asked', say: 'Worth saying', watch: 'Watch', next: 'Ask next' }
 
 /** each type's mark color, so the kind reads before the words */
-const KIND_COLOR: Record<OleCardKind, string> = { asked: 'var(--accent)', say: '#6cc463', watch: '#e5a50a', next: '#8c8cf0' }
+const KIND_COLOR: Record<OleCardType, string> = { asked: 'var(--accent)', say: '#6cc463', watch: '#e5a50a', next: '#8c8cf0' }
 
 /** Go deeper (#177): ask Ole for the detail behind a bullet; the answer lands in the chat, which is opened and focused */
 export function goDeeper(b: OleBullet, meetingId: string | null): void {

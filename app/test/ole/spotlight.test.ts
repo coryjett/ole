@@ -5,11 +5,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { BULLETS_SYSTEM, CARD_KINDS, parseBulletItem, parseBullets, restatesCall } from '../../src/main/ole/core/bullets'
 import { CARDS_MAX, cardKind, loudBullets, rightNow } from '../../src/main/ole/core/spotlight'
-import type { OleBullet, OleCardKind } from '../../src/main/ole/core/types'
+import type { OleBullet, OleCardType } from '../../src/main/ole/core/types'
 import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
 import { CARD_LABEL, OleRightNow } from '../../src/renderer/src/ole/OleRightNow'
 
-const b = (id: string, at: number, act = false, kind?: OleCardKind): OleBullet => ({ id, text: `Fact ${id}`, source: 'issue #1', at, ...(act ? { act: true as const } : {}), ...(kind ? { kind } : {}) })
+const b = (id: string, at: number, act = false, kind?: OleCardType): OleBullet => ({ id, text: `Fact ${id}`, source: 'issue #1', at, ...(act ? { act: true as const } : {}), ...(kind ? { type: kind } : {}) })
 const count = (html: string, needle: string) => html.split(needle).length - 1
 
 describe('the model marks what matters (#172) and what kind of card it is (#198)', () => {
@@ -19,18 +19,18 @@ describe('the model marks what matters (#172) and what kind of card it is (#198)
     expect(parseBulletItem({ text: 'Same 429s, fixed in 2.3', source: 'issue #412' })).not.toHaveProperty('act')
     expect(parseBulletItem({ text: 'Same 429s, fixed in 2.3', source: 'issue #412', act: 'yes' })).not.toHaveProperty('act')
   })
-  it('asks for a "kind" with each of the four types', () => {
-    expect(BULLETS_SYSTEM).toContain('"kind"')
+  it('asks for a "type" with each of the four types', () => {
+    expect(BULLETS_SYSTEM).toContain('"type"')
     for (const k of CARD_KINDS) expect(BULLETS_SYSTEM).toContain(`"${k}"`)
     expect(CARD_KINDS).toEqual(['asked', 'say', 'watch', 'next'])
   })
   it('keeps a known kind on an actionable bullet only; an unknown kind or one on background is dropped', () => {
-    for (const k of CARD_KINDS) expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, kind: k })).toMatchObject({ act: true, kind: k })
-    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, kind: ' WATCH ' })).toMatchObject({ kind: 'watch' })
-    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, kind: 'shout' })).not.toHaveProperty('kind')
-    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, kind: 3 })).not.toHaveProperty('kind')
-    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', kind: 'say' })).not.toHaveProperty('kind')
-    expect(parseBullets(JSON.stringify({ bullets: [{ text: 'Kong named: their last gap was mTLS', source: 'call notes, 24 Nov', act: true, kind: 'watch' }] }))[0]).toMatchObject({ kind: 'watch' })
+    for (const k of CARD_KINDS) expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, type: k })).toMatchObject({ act: true, type: k })
+    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, type: ' WATCH ' })).toMatchObject({ type: 'watch' })
+    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, type: 'shout' })).not.toHaveProperty('type')
+    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', act: true, type: 3 })).not.toHaveProperty('type')
+    expect(parseBulletItem({ text: 'Okta SSO since 2.1', source: 'docs', type: 'say' })).not.toHaveProperty('type')
+    expect(parseBullets(JSON.stringify({ bullets: [{ text: 'Kong named: their last gap was mTLS', source: 'call notes, 24 Nov', act: true, type: 'watch' }] }))[0]).toMatchObject({ type: 'watch' })
   })
 })
 
@@ -60,7 +60,7 @@ describe('Right now cards (#198)', () => {
   })
   it('a card without a type reads as worth saying', () => {
     expect(cardKind({})).toBe('say')
-    expect(cardKind({ kind: 'watch' })).toBe('watch')
+    expect(cardKind({ type: 'watch' })).toBe('watch')
   })
   it('only act bullets are loud (the floating window and the Live badge)', () => {
     expect(loudBullets([b('a', 1, true), b('bg', 2)]).map(x => x.id)).toEqual(['a'])
@@ -92,5 +92,16 @@ describe('Right now cards (#198)', () => {
     const html = renderToStaticMarkup(createElement(OleBullets, { bullets: [b('a', 1, true), b('bg', 2)], prepared: null }))
     expect(html).not.toContain('Right now')
     expect(html).toContain('Fact bg')
+  })
+})
+
+describe('proactive lookup cards (#198 part 4) in the same list', () => {
+  it('render with their type and source beside the model cards, newest first', () => {
+    const pro: OleBullet = { id: 'p1', text: 'Kong: their last stated gap was mTLS', source: 'call notes, 24 Nov', at: 9, act: true, type: 'watch', proactive: true }
+    const html = renderToStaticMarkup(createElement(OleRightNow, { bullets: [b('m', 1, true, 'say'), pro], meetingId: 'm1' }))
+    expect(count(html, 'data-testid="ole-card"')).toBe(2)
+    expect(html.indexOf('Kong: their last')).toBeLessThan(html.indexOf('Fact m'))
+    expect(html).toContain('data-kind="watch"')
+    expect(html).toContain('call notes, 24 Nov')
   })
 })

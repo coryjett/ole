@@ -52,15 +52,16 @@ export type OleBullet = { id: string; text: string; source: string; at: number; 
   slow?: true
   /** one line of detail from that slow lookup, filled in when it answered (#198) */
   detail?: string
-  /** what kind of Right now card it is (#198): absent on bullets saved before it, and on background bullets */
-  kind?: OleCardKind };
+  /**
+   * what kind of Right now card it is (#198 parts 3 and 4): 'asked' They just asked, 'say' Worth saying, 'watch'
+   * Watch, 'next' Ask next. Absent on bullets from before it, and on model bullets the panel shows as before
+   */
+  type?: OleCardType
+  /** Ole looked this up by itself during the call (#198 part 4): a proactive lookup, not a bullets turn */
+  proactive?: true };
 
-/**
- * A Right now card's type (#198): asked (they just asked: the answer, or where to find it), say (worth saying: a fact,
- * proof point or doc that fits this moment), watch (a competitor, an objection, a risk or a promise just made),
- * next (ask next: a gap in what we know about them)
- */
-export type OleCardKind = 'asked' | 'say' | 'watch' | 'next';
+/** a Right now card's kind (#198): They just asked, Worth saying, Watch, Ask next */
+export type OleCardType = 'asked' | 'say' | 'watch' | 'next';
 
 /** something said on the call worth keeping, and who said it as the call names them ('' when unclear) (#198) */
 export type OleStatement = { who: string; what: string };
@@ -132,6 +133,13 @@ export type OleCallTiming = {
    * found), dropped (refused by the per-minute cap)
    */
   lookups?: { made: number; cacheHits: number; empty: number; dropped: number }
+  /**
+   * proactive lookups (#198 part 4): moments detected in the transcript, lookups started, answers reused from earlier
+   * in the call (no lookup), cards shown, lookups that found nothing useful now (quiet, no card), moments dropped by
+   * the per-minute cap, lookups made ahead for a trending topic, and the time from the moment (the line it is about)
+   * to its card
+   */
+  proactive?: { moments: number; lookups: number; cacheHits: number; shown: number; quiet: number; capped: number; prefetched: number; toCard?: OleLatencyStat }
 };
 
 /** a tool offered to the model: name is the OpenAI function name (`<serverId>__<tool>`, [A-Za-z0-9_-], max 64) */
@@ -210,3 +218,17 @@ export type OleExportResult = { status: 'saved' | 'cancelled'; turns: number } |
 
 /** what a chat message gives back (#185): the live state and the message's entry in the chat; null when it was refused */
 export type OleChatResult = { state: OleLiveState; entry: OleAnswer | null }
+
+/**
+ * Google Calendar as Settings sees it (#200), never the token. no-client: no OAuth client id in settings yet;
+ * reconnect: Google stopped accepting the token (revoked or expired), so the person has to connect again.
+ */
+export type GoogleCalendarStatus = {
+  state: 'no-client' | 'disconnected' | 'connecting' | 'connected' | 'reconnect'
+  clientId: string
+  clientSecretSet: boolean
+  calendarIds: string[]
+  account?: string
+  /** the last connect attempt's failure, in plain words */
+  error?: string
+}

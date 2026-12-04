@@ -80,7 +80,18 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   oleAutoPrepare?: boolean
   oleAutoPrepareLead?: number
   /** Ole: bullets the person rated, newest first, kept to tune later calls (#55) */
-  oleFeedback?: { useful: string[]; notUseful: string[] } }
+  oleFeedback?: { useful: string[]; notUseful: string[] }
+  /** Ole (#200): the Google Cloud Desktop OAuth client for Google Calendar; its secret is not confidential for installed apps */
+  oleGoogleClientId?: string
+  oleGoogleClientSecret?: string
+  /** Ole (#200): Google calendars read besides the primary one (calendar ids) */
+  oleGoogleCalendarIds?: string[]
+  /** Ole (#200): the Google refresh token, sealed with safeStorage (ole/yogurt/googleCalendarIpc.ts); never plain */
+  oleGoogleToken?: string
+  /** Ole (#200): Google stopped accepting the token; Settings shows Reconnect until the person connects or disconnects */
+  oleGoogleReconnect?: boolean
+  /** Ole (#200): the account the calendar was connected with, as Google names the primary calendar */
+  oleGoogleAccount?: string }
 
 /** "English only" unless Multi-language was picked */
 export const spokenSetting = (s: Settings): Spoken => spokenOf(s.spoken)

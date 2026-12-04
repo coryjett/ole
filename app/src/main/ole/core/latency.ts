@@ -29,6 +29,9 @@ export function stat(samples: readonly number[]): OleLatencyStat | undefined {
 /** how a lookup was answered: a server request that finished (ok or error), the live timeout firing, or no request */
 export type McpEvent = 'ok' | 'error' | 'timeout' | 'cache' | 'store'
 
+/** what happened to a proactive lookup (#198 part 4, proactive.ts) */
+export type ProactiveEvent = 'moment' | 'lookup' | 'cache' | 'shown' | 'quiet' | 'capped' | 'prefetch'
+
 export type LatencyRecorder = {
   /** a bullet shown: ms from the line it is about, ms from that line reaching Ole, and whether it is a Right now card */
   card(ms: number, fromArrivalMs: number | null, now: boolean): void
@@ -38,6 +41,8 @@ export type LatencyRecorder = {
   prefetch(p: { calls: number; kept: number; ms: number }): void
   /** one lookup through the lookup entry point (finder.ts) */
   lookup(event: 'made' | 'cached' | 'empty' | 'dropped'): void
+  /** a proactive lookup event (#198 part 4); for 'shown', ms from the moment to the card */
+  proactive(event: ProactiveEvent, ms?: number): void
   /** what was measured so far; undefined when nothing was */
   timing(): OleCallTiming | undefined
 }
@@ -52,6 +57,9 @@ export function createLatencyRecorder(): LatencyRecorder {
   const mcp = new Map<string, { server: string; tool: string; ms: number[]; timeouts: number; errors: number; cacheHits: number; storeHits: number }>()
   let prefetch: OleCallTiming['prefetch']
   const lookups = { made: 0, cacheHits: 0, empty: 0, dropped: 0 }
+  const proactive = { moments: 0, lookups: 0, cacheHits: 0, shown: 0, quiet: 0, capped: 0, prefetched: 0 }
+  const toCard: number[] = []
+  const proactiveKey: Record<ProactiveEvent, keyof typeof proactive> = { moment: 'moments', lookup: 'lookups', cache: 'cacheHits', shown: 'shown', quiet: 'quiet', capped: 'capped', prefetch: 'prefetched' }
   return {
     card(ms, fromArrivalMs, now) {
       push(bullets, ms)
@@ -80,6 +88,12 @@ export function createLatencyRecorder(): LatencyRecorder {
       else if (event === 'empty') lookups.empty++
       else lookups.dropped++
     },
+    proactive(event, ms) {
+      const k = proactiveKey[event]
+      if (!k) return
+      proactive[k]++
+      if (event === 'shown' && typeof ms === 'number') push(toCard, ms)
+    },
     timing() {
       const t: OleCallTiming = {}
       const c = stat(cards)
@@ -92,6 +106,7 @@ export function createLatencyRecorder(): LatencyRecorder {
       if (list.length) t.mcp = list
       if (prefetch) t.prefetch = prefetch
       if (lookups.made + lookups.cacheHits + lookups.dropped) t.lookups = { ...lookups }
+      if (Object.values(proactive).some(n => n > 0)) { const tc = stat(toCard); t.proactive = { ...proactive, ...(tc ? { toCard: tc } : {}) } }
       return Object.keys(t).length ? t : undefined
     },
   }
@@ -132,6 +147,12 @@ export function savedTiming(v: unknown): OleCallTiming | undefined {
   if (p && num(p.calls) !== null && num(p.kept) !== null && num(p.ms) !== null) t.prefetch = { calls: num(p.calls)!, kept: num(p.kept)!, ms: num(p.ms)! }
   const l = o.lookups && typeof o.lookups === 'object' ? o.lookups as Record<string, unknown> : null
   if (l) t.lookups = { made: num(l.made) ?? 0, cacheHits: num(l.cacheHits) ?? 0, empty: num(l.empty) ?? 0, dropped: num(l.dropped) ?? 0 }
+  const pr = o.proactive && typeof o.proactive === 'object' && !Array.isArray(o.proactive) ? o.proactive as Record<string, unknown> : null
+  if (pr) {
+    const tc = statOf(pr.toCard)
+    t.proactive = { moments: num(pr.moments) ?? 0, lookups: num(pr.lookups) ?? 0, cacheHits: num(pr.cacheHits) ?? 0, shown: num(pr.shown) ?? 0,
+      quiet: num(pr.quiet) ?? 0, capped: num(pr.capped) ?? 0, prefetched: num(pr.prefetched) ?? 0, ...(tc ? { toCard: tc } : {}) }
+  }
   return Object.keys(t).length ? t : undefined
 }
 
@@ -152,5 +173,9 @@ export function timingLine(t: OleCallTiming | undefined): string {
   }
   if (t.prefetch) parts.push(`prefetch ${t.prefetch.kept}/${t.prefetch.calls} in ${secs(t.prefetch.ms)}`)
   if (t.lookups) parts.push(`lookups ${t.lookups.made} made, ${t.lookups.cacheHits} cached, ${t.lookups.empty} empty, ${t.lookups.dropped} dropped`)
+  if (t.proactive) {
+    const p = t.proactive
+    parts.push(`proactive ${p.moments} moments, ${p.lookups} lookups, ${p.cacheHits} reused, ${p.shown} shown, ${p.quiet} quiet, ${p.capped} capped, ${p.prefetched} ahead${p.toCard ? `, to card p50 ${secs(p.toCard.p50Ms)}` : ''}`)
+  }
   return `ole timing: ${parts.join('; ') || 'nothing measured'}`
 }

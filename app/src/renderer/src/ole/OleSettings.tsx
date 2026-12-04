@@ -6,7 +6,8 @@ import { ChevronDown } from 'lucide-react'
 import { forOs } from '../../../shared/platform'
 import { t } from '../../../shared/i18n'
 import { inRange, RETENTION_DAYS, RETENTION_DAYS_RANGE } from '../../../main/ole/core/limits'
-import type { AssistantChoice, McpServerConfig, OleProviders, ProviderChoice, SecretName } from '../../../main/ole/core/types'
+import type { AssistantChoice, GoogleCalendarStatus, McpServerConfig, OleProviders, ProviderChoice, SecretName } from '../../../main/ole/core/types'
+import { OleGoogleCalendar } from './OleGoogleCalendar'
 
 export type SecretStatus = Partial<Record<SecretName, { set: boolean; masked: string }>>
 export type ServerTestResult = { ok: boolean; tools: number; error?: string; toolList?: Array<{ name: string; description: string }> }
@@ -30,6 +31,11 @@ export type OleSettingsApi = {
   adoptOpenAI(): Promise<{ switched: Array<'transcription' | 'assistant'>; providers: OleProviders }>
   /** undo the switch (undo: true also keeps Local as the person's choice), or put it back when the key is removed */
   revertOpenAI(undo: boolean): Promise<{ reverted: Array<'transcription' | 'assistant'>; providers: OleProviders }>
+  /** Google Calendar as a direct calendar source (#200): status only, never the token */
+  googleStatus?(): Promise<GoogleCalendarStatus>
+  googleSetClient?(o: { clientId?: string; clientSecret?: string; calendarIds?: string[] }): Promise<GoogleCalendarStatus>
+  googleConnect?(): Promise<GoogleCalendarStatus>
+  googleDisconnect?(): Promise<GoogleCalendarStatus>
 }
 
 const CHOICES: Array<[ProviderChoice, string]> = [['local', 'Local'], ['openai', 'OpenAI']]
@@ -517,6 +523,8 @@ export function OleSettings({ api, initialProviders, initialStatus, initialServe
       <div data-testid="ole-call-settings" className="settings-group">
         <CallRows hideWhileSharing={providers?.hideWhileSharing ?? false} autoPrepare={providers?.autoPrepare ?? true} autoPrepareLead={providers?.autoPrepareLead ?? 10} disabled={off} patch={patch} />
       </div>
+      <h3 className="settings-section-heading">Google Calendar</h3>
+      <OleGoogleCalendar api={api} />
       <h3 className="settings-section-heading">MCP servers</h3>
       <OleServers api={api} initialServers={initialServers} initialStatus={initialStatus}
         note={providers?.assistant === 'local' ? <p data-testid="ole-servers-local" role="status" className="settings-description">Used only when Assistant is OpenAI or a Custom server. With Local, Ole doesn't call these servers.</p> : undefined} />

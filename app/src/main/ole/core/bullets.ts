@@ -1,7 +1,7 @@
 // Ole: live context bullets. Throttled model calls over the recent transcript and the prepared context.
 import { directionsPart } from './steer'
 import { correctBullet, correctionsPart } from './corrections'
-import type { OleBullet, OleCardKind, OleCorrection, OleTool, PreparedContext } from './types'
+import type { OleBullet, OleCardType, OleCorrection, OleTool, PreparedContext } from './types'
 import { noteLine } from './meetingSource'
 import { classifyFailure } from './replayFormat'
 import { toOpenAiTools } from './tools'
@@ -34,6 +34,12 @@ export type BulletsEngine = {
   busy(): boolean
   /** what this call's lookups returned so far (#109: the enricher tells products from names with it) */
   lookedUp(): string
+  /**
+   * a card made outside a bullets turn (#198 part 4: a proactive lookup), on top of the list like a turn's own, so pin,
+   * rate, notes, corrections, topics and saving treat it as any bullet; later turns see it and do not repeat it.
+   * false when it was not added (stopped, or that id is there already)
+   */
+  add(b: OleBullet): boolean
 }
 /** what the person rated on earlier calls (#55) */
 export type BulletFeedback = { useful: string[]; notUseful: string[] }
@@ -65,9 +71,9 @@ export const SOURCE_ANONYMITY = 'Sources follow the same rule: a "source" names 
 
 export const BULLETS_SYSTEM = [
   'You help the user during a live call by surfacing short context bullets they can glance at.',
-  'Reply with JSON only: {"bullets":[{"text":"...","source":"...","heard":"...","quote":"...","act":true,"kind":"asked"}]}.',
+  'Reply with JSON only: {"bullets":[{"text":"...","source":"...","heard":"...","quote":"...","act":true,"type":"asked"}]}.',
   '"act": true only when the bullet is actionable for the user right now: it changes what they should say next because it answers a question just asked, flags a risk or blocker, contradicts something just said, or is an open issue on the topic being discussed. Leave it out for useful background.',
-  '"kind", with "act" only: "asked" when the other side just asked something and this is the answer or where to find it; "say" for a fact, proof point or doc worth saying at this moment; "watch" for a competitor mention, an objection, a risk or a promise just made; "next" for a gap in what we know about them that the user should ask about next.',
+  '"type", with "act" only: "asked" when the other side just asked something and this is the answer or where to find it; "say" for a fact, proof point or doc worth saying at this moment; "watch" for a competitor mention, an objection, a risk or a promise just made; "next" for a gap in what we know about them that the user should ask about next.',
   '"url": the source\'s web address exactly as it appears in the prepared context or a tool result (an issue, docs page, tracker or record); leave it out when there is none. Never make one up.',
   '"heard": the few words from the conversation this bullet answers, copied exactly (under 12 words). "quote": a short excerpt copied exactly from the prepared context or tool result the fact came from (under 25 words).',
   'Give 0 to 2 NEW bullets. Fewer is better: only what the people on the call do not already know.',
@@ -282,9 +288,9 @@ export function readableSource(source: string): string {
   return source.split(/\s*;\s*/).map(p => p.replace(/^\[|\]$/g, '').replace(/^(?:get|list|search|find|lookup|read|query|fetch|describe)_([a-z0-9_]+)\s*:/i, (_m, rest: string) => `${rest.replace(/_/g, ' ')}:`).trim()).filter(Boolean).join('; ')
 }
 
-export type ParsedBullet = { text: string; source: string; heard?: string; quote?: string; url?: string; act?: true; kind?: OleCardKind }
+export type ParsedBullet = { text: string; source: string; heard?: string; quote?: string; url?: string; act?: true; type?: OleCardType }
 /** the Right now card types the bullets prompt asks for (#198) */
-export const CARD_KINDS: readonly OleCardKind[] = ['asked', 'say', 'watch', 'next']
+export const CARD_KINDS: readonly OleCardType[] = ['asked', 'say', 'watch', 'next']
 /** bullets read from one reply at most (whole or streamed) */
 const BULLETS_PER_REPLY = 3
 
@@ -300,9 +306,9 @@ export function parseBulletItem(item: unknown): ParsedBullet | null {
   const quote = typeof o.quote === 'string' ? clip(o.quote.trim().replace(/^["“]|["”]$/g, ''), 160) : ''
   const url = typeof o.url === 'string' && /^https:\/\/[^\s"<>]{3,500}$/.test(o.url.trim()) ? o.url.trim() : ''
   // a card's type only on an actionable bullet, and only one Ole knows (#198)
-  const rawKind = typeof o.kind === 'string' ? o.kind.trim().toLowerCase() : ''
-  const kind = o.act === true ? CARD_KINDS.find(k => k === rawKind) : undefined
-  return { text: short, source: readableSource(source), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(o.act === true ? { act: true as const } : {}), ...(kind ? { kind } : {}) }
+  const rawType = typeof o.type === 'string' ? o.type.trim().toLowerCase() : ''
+  const type = o.act === true ? CARD_KINDS.find(k => k === rawType) : undefined
+  return { text: short, source: readableSource(source), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(o.act === true ? { act: true as const } : {}), ...(type ? { type } : {}) }
 }
 
 export function parseBullets(content: string | null): ParsedBullet[] {
@@ -704,7 +710,7 @@ export function createBulletsEngine(opts: {
         // a lookup this turn waited on timed out (#198): the card says so until its detail arrives
         // a Right now card only when it adds to what was just said (#198): one that restates the call stays background
         const card = !!b.act && !restatesCall(b.text, spoken)
-        fresh.push(correctBullet({ id: `b${++seq}`, text: b.text, source, at: now(), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(card ? { act: true as const } : {}), ...(card && b.kind ? { kind: b.kind } : {}), ...(lates.length ? { slow: true as const } : {}) }, opts.corrections?.() ?? []))
+        fresh.push(correctBullet({ id: `b${++seq}`, text: b.text, source, at: now(), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(card ? { act: true as const } : {}), ...(card && b.type ? { type: b.type } : {}), ...(lates.length ? { slow: true as const } : {}) }, opts.corrections?.() ?? []))
       }
       /** this turn's bullets on top, in the model's order; a pin or rating made meanwhile is kept */
       const show = () => {
@@ -819,5 +825,11 @@ export function createBulletsEngine(opts: {
     },
     busy: () => running,
     lookedUp: () => [...results.values()].join('\n'),
+    add(b) {
+      if (stopped || list.some(x => x.id === b.id)) return false
+      list = [correctBullet(b, opts.corrections?.() ?? []), ...list]
+      opts.onBullets([...list])
+      return true
+    },
   }
 }
