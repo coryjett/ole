@@ -43,9 +43,8 @@ import { hookOleProviders, providersOf } from './ole/yogurt/providers'
 import { createOpenAIModel } from './ole/yogurt/openaiModel'
 import { hookOle, testServer } from './ole/yogurt/session'
 import { hookChatShortcut } from './ole/yogurt/chatShortcutHook'
-import { createServerCalendar, type CalendarRead } from './ole/yogurt/serverCalendar'
+import { attendeeDomains } from './ole/core/meetingSource'
 import { createFileGoogleCalendar, hookGoogleCalendar } from './ole/yogurt/googleCalendarIpc'
-import type { OleSession } from './ole/core/session'
 import { parseRecordedCall } from './ole/core/turnRecorder'
 import { savedCallMemory } from './ole/core/callSummary'
 import type { OleAnswer } from './ole/core/types'
@@ -281,8 +280,6 @@ let relaunched = 0
 /** fake mode: how many times Yogurt would have restarted to install a new version */
 let updateRestarts = 0
 
-/** Ole's meetings server list (#149), set once Ole is wired; never reads the calendar, so the fallback can't loop */
-let oleServerMeetings: ((from: number, to: number) => ReturnType<OleSession['serverMeetings']>) | undefined
 // Ole (#200): Google Calendar first when connected, then the Mac calendar and calendar links, merged by iCalUID
 const googleCalendar = createFileGoogleCalendar({
   file: () => join(userDataDir(), 'settings.json'),
@@ -292,48 +289,27 @@ const readCalendars = (from: number, to: number, keep?: Parameters<typeof upcomi
 /** a connected Google calendar is a calendar, whatever the Mac's own access */
 const anyCalendarStatus = (): CalendarStatus => (googleCalendar.connected() ? 'granted' : calendarStatus())
 const allCalendars = async () => [...googleCalendar.calendars(), ...await calendars()]
-// Ole (#149): with no calendar access or no calendars (Google, Mac or links), Yogurt's calendar reads show the meetings
-// server's list: the last resort
-const serverCalendar = createServerCalendar({
-  mac: readCalendars, status: anyCalendarStatus, calendars: allCalendars,
-  server: async (from, to) => oleServerMeetings ? oleServerMeetings(from, to) : null,
-  hideWithoutLink: () => loadSettings(join(userDataDir(), 'settings.json')).hideEventsWithoutCallLink === true,
-})
-
-/** the events and, when they came from Ole's meetings server instead of the Mac calendar, that server's name */
-async function readCalendarFrom(from: number, to: number, keep?: Parameters<typeof upcoming>[2]): Promise<CalendarRead> {
-  const read = await serverCalendar.read(from, to, keep)
-  refreshEventSnapshots(read.events)
-  return read
-}
+// Yogurt's calendar reads (the Agenda, coming up, call detection, the menu bar) and Ole's meetings are the person's
+// calendars only: Google, the Mac calendar and calendar links. No MCP server is a calendar (Ole is source-neutral).
 async function readCalendar(from: number, to: number, keep?: Parameters<typeof upcoming>[2]): Promise<CalEvent[]> {
-  return (await readCalendarFrom(from, to, keep)).events
-}
-/** the Mac calendar alone: Ole's own calendar fallback (core meetingSource), which must never come back to its server */
-async function readMacCalendar(from: number, to: number): Promise<CalEvent[]> {
-  // Google (#200) and the Mac calendar, never the server
-  const events = await readCalendars(from, to)
+  const events = await readCalendars(from, to, keep)
   refreshEventSnapshots(events)
   return events
 }
 
 /** What is still to come today and tomorrow (meetings on now included), soonest first */
-async function comingUpFrom(): Promise<CalendarRead> {
+async function comingUp(): Promise<CalEvent[]> {
   const now = isFake() ? fakeNow() : Date.now()
   const end = new Date(now); end.setDate(end.getDate() + 2); end.setHours(0, 0, 0, 0)
-  const read = await readCalendarFrom(now, end.getTime())
-  return { ...read, events: read.events.filter((e) => e.end > now && e.start < end.getTime()).sort((a, b) => a.start - b.start) }
+  return (await readCalendar(now, end.getTime())).filter((e) => e.end > now && e.start < end.getTime()).sort((a, b) => a.start - b.start)
 }
-async function comingUp(): Promise<CalEvent[]> { return (await comingUpFrom()).events }
 
 /** The events on the day of this time, earliest first */
-async function eventsOnFrom(at: number, purpose?: 'link-event'): Promise<CalendarRead> {
+async function eventsOn(at: number, purpose?: 'link-event'): Promise<CalEvent[]> {
   const from = new Date(at); from.setHours(0, 0, 0, 0)
   const to = new Date(from); to.setDate(to.getDate() + 1)
-  const read = await readCalendarFrom(from.getTime(), to.getTime(), purpose ?? (event => eventIds(event).some(id => !!storeRef?.meetingForEvent(id))))
-  return { ...read, events: read.events.sort((a, b) => a.start - b.start) }
+  return (await readCalendar(from.getTime(), to.getTime(), purpose ?? (event => eventIds(event).some(id => !!storeRef?.meetingForEvent(id))))).sort((a, b) => a.start - b.start)
 }
-async function eventsOn(at: number, purpose?: 'link-event'): Promise<CalEvent[]> { return (await eventsOnFrom(at, purpose)).events }
 
 /** the Mac's full name: who "You" is unless Settings says otherwise (fake mode: a fixed one) */
 /** fake mode's call (callNames/fake.ts), loaded only in fake mode */
@@ -352,7 +328,7 @@ let indexerRef: { schedule(): Promise<unknown> } | undefined
 function startDetection() {
   if (isFake()) setHelper(fakeHelper)
   const signals = createSignals({ helper: runHelper, events: readCalendar })
-  refreshCalendarConsumers = () => { serverCalendar.invalidate(); signals.invalidateCalendar() }
+  refreshCalendarConsumers = () => signals.invalidateCalendar()
   const now = isFake() ? fakeNow : Date.now
   let fakeSilence: number | undefined
   const watcher: Watcher = new Watcher({
@@ -482,7 +458,7 @@ function startDetection() {
       } else { const note = prepareMeeting(current); goTo(`/note/${note.id}`) }
     },
   })
-  refreshCalendarConsumers = () => { serverCalendar.invalidate(); signals.invalidateCalendar(); void tray.refreshCalendar() }
+  refreshCalendarConsumers = () => { signals.invalidateCalendar(); void tray.refreshCalendar() }
   setTrayVisible = tray.setVisible
   trayShown = tray.shown
   // cheap, and only while Yogurt runs; more often while recording, so the end of a quiet call is noticed promptly
@@ -632,8 +608,12 @@ app.whenReady().then(() => {
     // what the user types in their notes during the call reaches live bullets and Ask (#77); a local read
     notes: (id) => store.notes(id).mine,
     // the calendar names a default-titled call (#56) and starts auto-prepare (#52)
-    // the Mac calendar only: Ole's meeting source already asks the servers first (#149: no loop through the fallback)
-    upcoming: async (from, to) => (await readMacCalendar(from, to)).map(e => ({ id: e.id, title: e.title, start: e.start, end: e.end })),
+    // the person's calendars only (Google, Mac, links): the only source of meetings; the other attendees' domains go with
+    // each event so Prepare can match it to a record
+    upcoming: async (from, to) => (await readCalendar(from, to)).map(e => {
+      const domains = attendeeDomains(e.attendees, [e.ownEmail, ...(storeRef?.ownEmails() ?? [])])
+      return { id: e.id, title: e.title, start: e.start, end: e.end, ...(domains.length ? { domains } : {}) }
+    }),
     // the call's summary, open questions and commitments (#82)
     saveCall: (id, memory) => writeOleFile(userDataDir(), id, 'ole-call.json', JSON.stringify(memory, null, 2), filesKey()),
     loadCall: (id) => { const text = readOleFile(userDataDir(), id, 'ole-call.json', filesKey()); return text != null ? savedCallMemory(JSON.parse(text)) : null },
@@ -667,8 +647,6 @@ app.whenReady().then(() => {
         !!b && typeof b === 'object' && typeof b.id === 'string' && typeof b.text === 'string' && typeof b.source === 'string' && typeof b.at === 'number') : []
     },
   })
-  // the Agenda and Yogurt's other calendar reads fall back to the meetings server's list (#149)
-  oleServerMeetings = (from, to) => ole.serverMeetings(from, to)
   onMeetingStart((m) => ole.meetingStarted({ id: m.id, title: m.title }))
   onMeetingChange((m) => ole.meetingRenamed({ id: m.id, title: m.title }))
   // a Mac that slept may have missed a server going down (#33)
@@ -1222,12 +1200,8 @@ app.whenReady().then(() => {
   const calendarList = async () => {
     const list = await allCalendars(), settings = loadSettings(settingsFile), hidden = settings.hiddenCalendarIds ?? []
     const linkIds = new Set(calendarLinks?.list().map((l) => l.id) ?? [])
-    // Ole (#149): the meetings server the Agenda reads while the Mac calendar has none
-    serverCalendar.invalidate()
-    const server = await serverCalendar.inUse().catch(() => null)
     return { status: anyCalendarStatus(), systemStatus: systemCalendarStatus(), hideEventsWithoutCallLink: settings.hideEventsWithoutCallLink === true,
-      calendars: list.map((c) => ({ ...c, enabled: !hidden.includes(c.id), ...(linkIds.has(c.id) ? { link: true } : {}) })),
-      ...(server ? { server } : {}) }
+      calendars: list.map((c) => ({ ...c, enabled: !hidden.includes(c.id), ...(linkIds.has(c.id) ? { link: true } : {}) })) }
   }
   ipcMain.handle('calendar:list', calendarList)
   ipcMain.handle('calendar:set-enabled', async (_e, id: unknown, enabled: unknown) => {
@@ -1249,19 +1223,16 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('calendar:day', async (_e, at: unknown, purpose?: unknown) => {
     if (typeof at !== 'number' || !Number.isFinite(at) || !Number.isFinite(new Date(at).getTime())) return { status: 'error', events: [] }
-    const read = await eventsOnFrom(at, purpose === 'link-event' ? 'link-event' : undefined)
-    const events = read.events.map((event) => {
+    const events = (await eventsOn(at, purpose === 'link-event' ? 'link-event' : undefined)).map((event) => {
       const meeting = eventIds(event).map((id) => store.meetingForEvent(id)).find(Boolean)
       const note = meeting && withStopState(meeting)
       return { ...event, attendees: resolvePeople(store.db, event.attendees), ...(note ? { note: { id: note.id, state: note.state, ...(note.source ? { source: note.source } : {}) } } : {}) }
     })
-    // events from Ole's meetings server (#149) are a calendar the Agenda can show, whatever the Mac's access
-    return { status: read.server ? 'granted' as const : anyCalendarStatus(), events }
+    return { status: anyCalendarStatus(), events }
   })
   ipcMain.handle('calendar:coming-up', async () => {
-    const read = await comingUpFrom()
-    const events = read.events.map(event => ({ ...event, attendees: resolvePeople(store.db, event.attendees) }))
-    return { status: read.server ? 'granted' as const : anyCalendarStatus(), events }
+    const events = (await comingUp()).map(event => ({ ...event, attendees: resolvePeople(store.db, event.attendees) }))
+    return { status: anyCalendarStatus(), events }
   })
   // not asked yet: the Mac's own question; turned off: the Mac's settings, where only the person can turn it on
   ipcMain.handle('calendar:links', () => calendarLinks?.list() ?? [])
@@ -1278,7 +1249,6 @@ app.whenReady().then(() => {
     return true
   })
   ipcMain.handle('calendar:connect', async () => {
-    serverCalendar.invalidate()
     // a calendar link is pasted in Settings' calendars: the same form as the first run's
     if (calendarLinks && caps.calendarLink) { goTo('/settings'); return refreshCalendarStatus() }
     const was = await refreshCalendarStatus()
