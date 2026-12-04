@@ -40,7 +40,7 @@ fn testing() -> bool {
     std::env::var("YOGURT_AUDIO_TEST").as_deref() == Ok("1")
 }
 
-const USAGE: &str = "usage: yogurt-audio record --dir DIR [--part N --start-ms X] [--mic ID] [--speech LOCALE] | join --dir DIR | inspect --dir DIR | compact --dir DIR --out STAGING | decode FILE | mic-devices | speech-locales | speech-install LOCALE";
+const USAGE: &str = "usage: yogurt-audio record --dir DIR [--part N --start-ms X] [--mic ID] [--speech LOCALE] | join --dir DIR | inspect --dir DIR | compact --dir DIR --out STAGING | decode FILE|- | mic-devices | speech-locales | speech-install LOCALE";
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -81,13 +81,21 @@ fn decode(path: &str) {
     let mut down = resample::Down3::default();
     let mut buf: Vec<f32> = Vec::new();
     let mut ok = true;
-    let read = oggopus::decode(Path::new(path), |s| {
+    let each = |s: &[f32]| {
         buf.clear();
         down.process(s, &mut buf);
         let bytes: Vec<u8> = buf.iter().flat_map(|x| x.to_le_bytes()).collect();
         ok = out.write_all(&bytes).is_ok();
         ok
-    });
+    };
+    // Ole (#204): decode - takes the file's bytes on stdin (a recording sealed at rest, decrypted by Yogurt as it reads)
+    let read = if path == "-" {
+        let mut b = Vec::new();
+        if std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut b).is_err() { fail("can't read the audio on stdin") }
+        oggopus::decode_bytes(&b, each)
+    } else {
+        oggopus::decode(Path::new(path), each)
+    };
     if read.is_none() || !ok || out.flush().is_err() {
         fail(&format!("can't decode {path}"))
     }

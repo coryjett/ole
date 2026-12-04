@@ -9,6 +9,9 @@ import { openDb, plainSnapshot, type Db as DatabaseSync } from './sqlite'
 import { isId } from './ipcArgs'
 import { pack, unpack } from './zip'
 import { isSealed, openBackup, sealBackup, WrongPassphraseError } from './backupSeal'
+import { randomBytes } from 'node:crypto'
+import { isSealedFile, rewrapFile, sealInPlace, unsealFile } from './ole/yogurt/fileCrypt'
+import { sealableFiles } from './ole/yogurt/audioAtRest'
 
 /**
  * A backup is one zip: manifest.json, a snapshot of yogurt.db and meetings/<id>/ with each meeting's recordings.
@@ -162,7 +165,7 @@ export const clearStaging = (dir: string) => rm(dir, { recursive: true, force: t
  * Ole (#201): sealed with the passphrase when one is given (the person chose otherwise when it isn't); the plain pieces
  * are staged in staging (stagingIn) and removed as soon as the archive is written.
  */
-export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; out: string; appVersion: string; now?: number; staging: string; passphrase?: string; cost?: number }): Promise<{ meetings: number }> {
+export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; out: string; appVersion: string; now?: number; staging: string; passphrase?: string; cost?: number; filesKey?: Uint8Array | null }): Promise<{ meetings: number }> {
   const work = await stagingIn(o.staging)
   let staging: string | undefined
   try {
@@ -188,6 +191,19 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
         if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
       }
     }
+    // Ole (#204): sealed meeting files stay sealed in a passphrase-sealed backup, their keys rewrapped from this
+    // computer's key to one made for this backup (files-key.json, inside the sealed archive); a backup without a
+    // passphrase (the person's confirmed choice) carries them plain, like its database
+    const backupKey = o.passphrase ? randomBytes(32) : null
+    let rewrapped = 0
+    for (const id of ids) {
+      for (const file of sealableFiles(join(work, 'meetings', id))) {
+        if (!isSealedFile(file)) continue
+        if (!o.filesKey) throw new Error('a meeting file is sealed and this run has no key')
+        if (backupKey) { await rewrapFile(file, o.filesKey, backupKey); rewrapped++ } else await unsealOver(file, o.filesKey)
+      }
+    }
+    if (backupKey && rewrapped) await writeFile(join(work, FILES_KEY), JSON.stringify({ key: backupKey.toString('hex') }), { mode: 0o600 })
     const manifest: Manifest = { format: BACKUP_FORMAT, app: o.appVersion, createdAt: o.now ?? Date.now(), meetings: ids.length }
     await writeFile(join(work, 'manifest.json'), JSON.stringify(manifest, null, 2))
     // Keep the previous backup until its replacement is complete. Stage beside the
@@ -215,11 +231,47 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
   }
 }
 
+/** Ole (#204): in a sealed backup, the key its sealed meeting files are wrapped with */
+const FILES_KEY = 'files-key.json'
+
+/** a sealed file replaced by its plain bytes (in staging only) */
+async function unsealOver(file: string, key: Uint8Array) {
+  const tmp = `${file}.plain`
+  try { await unsealFile(file, tmp, key); await rename(tmp, file) } catch (e) { await rm(tmp, { force: true }); throw e }
+}
+
+/** the files key a backup carries, or null; a damaged one throws (the import fails, nothing is added) */
+async function backupFilesKey(work: string): Promise<Buffer | null> {
+  let raw: string
+  try { raw = await readFile(join(work, FILES_KEY), 'utf8') } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw e
+  }
+  const hex = (JSON.parse(raw) as { key?: unknown }).key
+  if (typeof hex !== 'string' || !/^[0-9a-f]{64}$/.test(hex)) throw new Error('the backup files key is damaged')
+  return Buffer.from(hex, 'hex')
+}
+
+/**
+ * Ole (#204): one meeting's files from a backup, made right for this computer before they are copied in: sealed ones
+ * get this run's key (or are opened plain when this run is unencrypted), plain ones are sealed when this run is
+ * encrypted. A sealed file the backup has no key for fails the import.
+ */
+async function adoptMeetingFiles(dir: string, from: Buffer | null, to: Uint8Array | null) {
+  for (const file of sealableFiles(dir)) {
+    if (isSealedFile(file)) {
+      if (!from) throw new Error('a meeting file in the backup is sealed and the backup has no key for it')
+      if (to) await rewrapFile(file, from, to)
+      else await unsealOver(file, from)
+    } else if (to) await sealInPlace(file, to)
+  }
+}
+
 /** only plain files and folders come out of a backup: a link could point anywhere on the computer */
 const plainOnly = async (s: string) => !(await lstat(s)).isSymbolicLink()
 
 /** Adds missing meetings, recordings first. A failed merge rolls back rows and attempts to remove its copied audio. */
-export async function importBackup(o: { db: DatabaseSync; meetingsDir: string; zip: string; staging: string; passphrase?: string; cost?: number }): Promise<ImportResult> {
+export async function importBackup(o: { db: DatabaseSync; meetingsDir: string; zip: string; staging: string; passphrase?: string; cost?: number; filesKey?: Uint8Array | null }): Promise<ImportResult> {
   let work: string | undefined
   const copied: string[] = []
   let from: DatabaseSync | undefined
@@ -250,9 +302,11 @@ export async function importBackup(o: { db: DatabaseSync; meetingsDir: string; z
     if (ok !== 'ok') return { ok: false, error: ok }
     from = openDb(join(work, 'yogurt.db'), { readonly: true })
     if (!tables(from).has('meetings') || !columns(from, 'meetings').some((c) => c.name === 'id')) return { ok: false, error: 'invalid' }
+    const backupKey = await backupFilesKey(work)
     for (const id of newIds(o.db, from).add) {
       const src = join(work, 'meetings', id), dest = join(o.meetingsDir, id)
       if (!existsSync(src) || existsSync(dest)) continue
+      if ((await lstat(src)).isDirectory()) await adoptMeetingFiles(src, backupKey, o.filesKey ?? null)
       await mkdir(o.meetingsDir, { recursive: true })
       copied.push(dest)
       await cp(src, dest, { recursive: true, filter: plainOnly })

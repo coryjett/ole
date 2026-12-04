@@ -2,7 +2,7 @@
 // (Keychain, Windows DPAPI, libsecret) in data-key.json next to the database, opens yogurt.db as SQLCipher 4. An older
 // plain database is encrypted on the first launch with a keystore, checked, and only then swapped in. No Electron here:
 // the keystore and the questions come in from index.ts (dataKeystore.ts), so tests run this on a stand-in.
-import { randomBytes } from 'node:crypto'
+import { hkdfSync, randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { openStore, type Store } from '../../store'
@@ -32,6 +32,15 @@ let encryptedNow = false
 let activeKey: Buffer | null = null
 /** Whether this run's database is encrypted. Data that may only be kept encrypted (#198's account prefetch and docs index) reads this, or the store's own `encrypted`. */
 export const dataEncrypted = (): boolean => encryptedNow
+
+/**
+ * The key a meeting's files are sealed with (#204: call audio, Ole's JSON and Markdown; fileCrypt.ts wraps each
+ * file's own key with it), derived from the database key so the keystore still holds the only secret. null when this
+ * run isn't encrypted: then those files are written plain, as before.
+ */
+export function filesKey(): Buffer | null {
+  return activeKey ? Buffer.from(hkdfSync('sha256', activeKey, Buffer.alloc(0), 'ole meeting files v1', 32)) : null
+}
 
 /** where openSiblingDatabase reports: openDataStore's warn and log, kept for the run */
 let siblingReport: Pick<OpenOptions, 'warn' | 'log'> | null = null

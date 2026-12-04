@@ -258,7 +258,7 @@ export const onCaptureStart = (fn: (c: Capture, meetingId: string) => void) => {
  * The meeting being recorded: its folder, how many restarts it has had (each restart is a part), and its "files are
  * final" promise, made when it starts so a hook that runs before ours on Stop still waits for the recorder
  */
-let session: { id: string; dir: string; parts: number; paused: boolean; startedAt: number; restart?: () => void; join: (dir: string) => Promise<void>; settled: Promise<void>; settle: () => void } | null = null
+let session: { id: string; dir: string; parts: number; paused: boolean; startedAt: number; restart?: () => void; join: (dir: string) => Promise<void>; seal?: (id: string, dir: string) => Promise<void>; settled: Promise<void>; settle: () => void } | null = null
 export const recordingPaused = (id: string): boolean => session?.id === id && session.paused
 /** Pause the current helper without ending its files, transcript session or meeting. */
 export function setRecordingPaused(id: string, paused: boolean): boolean {
@@ -287,8 +287,16 @@ function finish(): Promise<void> {
   inFlight.add(s.settled)
   void (async () => {
     try { await c?.stop(); if (s.parts > 0) await s.join(s.dir) } catch (e) { console.error('finishing the recording failed', e) }
+    // Ole (#204): the finished files are sealed into the meeting's folder before anything reads them
+    await sealed(s)
   })().finally(s.settle)
   return s.settled
+}
+
+/** Ole (#204): seals a finished recording (its own errors are logged, never thrown: the working folder is kept) */
+async function sealed(s: NonNullable<typeof session>) {
+  if (!s.seal) return
+  try { await s.seal(s.id, s.dir) } catch (e) { console.error('sealing the recording failed', e instanceof Error ? e.name : 'error') }
 }
 
 /** Stops and joins still running, so quitting can wait for them */
@@ -351,6 +359,8 @@ export function hookCapture(p: {
   /** for tests */
   start?: (dir: string, o?: CaptureOpts) => Capture
   join?: (dir: string) => Promise<void>
+  /** Ole (#204): after the recorder finishes (and any parts are joined), seals its files out of dir into the meeting's folder */
+  seal?: (id: string, dir: string) => Promise<void>
 }) {
   const begin = p.start ?? startCapture
   p.onStart((m) => {
@@ -358,7 +368,7 @@ export function hookCapture(p: {
     const dir = p.dirOf(m.id)
     let settle!: () => void
     const settled: Promise<void> = new Promise<void>((r) => { settle = r }).finally(() => { inFlight.delete(settled); if (finished.get(m.id) === settled) finished.delete(m.id) })
-    const s: NonNullable<typeof session> = session = { id: m.id, dir, parts: m.resume?.part ?? 0, paused: false, startedAt: Date.now() - (m.resume?.startMs ?? 0), join: p.join ?? joinParts, settled, settle }
+    const s: NonNullable<typeof session> = session = { id: m.id, dir, parts: m.resume?.part ?? 0, paused: false, startedAt: Date.now() - (m.resume?.startMs ?? 0), join: p.join ?? joinParts, ...(p.seal ? { seal: p.seal } : {}), settled, settle }
     finished.set(m.id, settled)
     const speech = p.speech?.(m.id) ?? null
     const micOpt = () => { const mic = p.mic?.() ?? null; return mic ? { mic } : {} }
@@ -389,7 +399,7 @@ export function hookCapture(p: {
       c.on('ended', (e) => {
         // a capture that was stopped on purpose or replaced is not ours to judge
         if (active !== c) return
-        if (!e.crashed) { active = null; session = null; s.settle(); return }
+        if (!e.crashed) { active = null; session = null; inFlight.add(s.settled); void sealed(s).finally(s.settle); return }
         console.error('capture ended unexpectedly', m.id)
         policy.ended(e)
       })

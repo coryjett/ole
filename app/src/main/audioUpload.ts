@@ -19,9 +19,10 @@ async function writeAll(file: FileHandle, bytes: Uint8Array, position: number) {
 type Job = { owner: number; file: AudioUploadFile; input: FileHandle; output?: FileHandle; dir: string; samples: number; modified: number; status?: AudioUploadStatus; id?: string; title?: string; at?: number; cancelled?: boolean; durable?: boolean; writing: Promise<void>; operation?: Promise<unknown>; wait?: Promise<void>; wake?: () => void }
 type UploadStore = Pick<Store,'createMeeting'|'updateMeeting'|'meeting'|'interruptAudioPreparations'>
 /** Uploaded audio is canonical 16 kHz mono PCM; stream it without reading hours of audio into RAM. */
-export async function* uploadedAudio(file: string): AsyncGenerator<Float32Array> {
+/** Ole (#204): source, the file's bytes from offset 44 decrypted as they are read, stands in for the file when it is sealed */
+export async function* uploadedAudio(file: string, source?: AsyncIterable<Buffer|string>): AsyncGenerator<Float32Array> {
   let rest:Buffer=Buffer.alloc(0)
-  for await(const bytes of createReadStream(file,{start:44,highWaterMark:32768})) {
+  for await(const bytes of source??createReadStream(file,{start:44,highWaterMark:32768})) {
     const b=rest.length?Buffer.concat([rest,bytes]):bytes as Buffer,n=b.length-b.length%2,out=new Float32Array(n/2)
     for(let i=0;i<out.length;i++)out[i]=b.readInt16LE(i*2)/32768
     rest=b.subarray(n);if(out.length)yield out
@@ -31,6 +32,8 @@ export async function* uploadedAudio(file: string): AsyncGenerator<Float32Array>
 export function createAudioUploads(d:{
   root: string; store:UploadStore; recording:()=>boolean
   prepared:(id:string)=>void; changed:()=>void; send:(owner:number,token:string,status:AudioUploadStatus)=>void
+  /** Ole (#204): moves the finished WAV into the meeting's folder sealed, instead of renaming it there */
+  seal?:(src:string,dest:string)=>Promise<void>
 }) {
   const jobs=new Map<string,Job>()
   const get=(owner:number,token:unknown)=>{const j=typeof token==='string'?jobs.get(token):undefined;if(!j||j.owner!==owner)throw new Error('Unknown audio selection');return j}
@@ -102,7 +105,8 @@ export function createAudioUploads(d:{
       await writeAll(j.output,header,0);await j.output.sync();await j.output.close();j.output=undefined
       if(j.cancelled)return
       const id=j.file.token,durationMs=j.samples/16,startedAt=d.store.meeting(id)?.startedAt??j.at,folder=join(d.root,id)
-      await mkdir(folder,{recursive:true});await rename(join(j.dir,'audio.wav'),join(folder,'them.wav'))
+      // Ole (#204): sealed into the meeting's folder (verified first) when the run is encrypted
+      await mkdir(folder,{recursive:true});if(d.seal)await d.seal(join(j.dir,'audio.wav'),join(folder,'them.wav'));else await rename(join(j.dir,'audio.wav'),join(folder,'them.wav'))
       j.id=id;j.durable=true;d.store.updateMeeting(id,{durationMs,endedAt:startedAt+durationMs});if(!j.cancelled){d.prepared(id);tell(j,{phase:'done',meetingId:id})}await cleanup(j)
       })
     },

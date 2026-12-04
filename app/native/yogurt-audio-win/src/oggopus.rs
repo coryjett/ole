@@ -141,9 +141,14 @@ pub fn info(path: &Path) -> Option<Info> {
 }
 
 /// Decodes a file a packet at a time into each(samples); the number of samples, None when it can't be read
-pub fn decode(path: &Path, mut each: impl FnMut(&[f32]) -> bool) -> Option<u64> {
+pub fn decode(path: &Path, each: impl FnMut(&[f32]) -> bool) -> Option<u64> {
     let b = std::fs::read(path).ok()?;
-    let ps = ogg::pages(&b);
+    decode_bytes(&b, each)
+}
+
+/// decode, on a file's bytes already in memory (Ole #204: a sealed recording, decrypted by Yogurt, comes in on stdin)
+pub fn decode_bytes(b: &[u8], mut each: impl FnMut(&[f32]) -> bool) -> Option<u64> {
+    let ps = ogg::pages(b);
     let packets = ogg::packets(&ps);
     let preskip = preskip_of(packets.first()?)? as u64;
     if packets.len() < 2 || &packets[1].get(..8)? != b"OpusTags" {
@@ -207,6 +212,10 @@ mod tests {
         let rms = |v: &[f32]| (v.iter().map(|x| (x * x) as f64).sum::<f64>() / v.len() as f64).sqrt();
         let (a, b) = (rms(&all[4800..all.len() - 4800]), rms(&out[4800..out.len() - 4800]));
         assert!((a - b).abs() < 0.05, "{a} {b}");
+        // Ole (#204): the same bytes from memory (decode -, stdin) decode to exactly the same samples
+        let mut mem = Vec::new();
+        assert_eq!(decode_bytes(&std::fs::read(&path).unwrap(), |s| { mem.extend_from_slice(s); true }), Some(n));
+        assert_eq!(mem, out);
     }
 
     #[test]
