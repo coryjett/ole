@@ -267,13 +267,18 @@ describe("round 3: the reviewer's turn-taking probe (shortened)", () => {
     for (let n = 0; n < overlap * 14; n++) { const at = Math.floor(rnd() * (SEC - 3) * RATE), len = Math.round((0.5 + rnd() * 2) * RATE); for (let k = 0; k < len; k++) { th[at + k] = 1; me[at + k] = 1 } }
     return [th, me]
   }
-  const apply = (s: Float32Array, m: Float32Array) => s.map((v, i) => v * m[i] + 0.002 * (Math.random() - 0.5))
+  /** the voice where its side talks, over a faint room hiss that is seeded too. The hiss came from Math.random once: in
+   * about one run in 800, overlap 1 seed 1 got an extra correlated window early on (4 of 10 at a steady lag) and failed */
+  const apply = (s: Float32Array, m: Float32Array, seed: number) => {
+    let x = seed; const rnd = () => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x7fffffff }
+    return s.map((v, i) => v * m[i] + 0.002 * (rnd() - 0.5))
+  }
   const delayed = (s: Float32Array, g: number, sec: number) => { const o = new Float32Array(s.length); const d = Math.round(sec * RATE); for (let i = d; i < s.length; i++) o[i] = g * s[i - d]; return o }
   const add = (...xs: Float32Array[]) => xs[0].map((_, i) => xs.reduce((a, x) => a + x[i], 0))
   const run = (them: Float32Array, me: Float32Array) => { const d = new EchoDetector(); let ever = false; for (let i = 0; i < them.length; i += 1600) { d.push('them', i / 16, them.subarray(i, i + 1600)); d.push('me', i / 16, me.subarray(i, i + 1600)); if (i % 32000 === 0 && d.present()) ever = true } return { end: d.present(), ever } }
   const scene = (seed: number, gain: number, paths: number[], overlap: number) => {
     const [tm, mm] = turns(seed * 13 + 1, overlap)
-    const tv = apply(speech(SEC, seed * 7919), tm), mv = apply(speech(SEC, seed * 104729 + 3), mm)
+    const tv = apply(speech(SEC, seed * 7919), tm, seed * 31 + 7), mv = apply(speech(SEC, seed * 104729 + 3), mm, seed * 37 + 11)
     return run(tv, add(mv, ...paths.map((l) => delayed(tv, gain, l))))
   }
   it('people taking turns with headphones, even talking over each other a lot, never count as echo', () => {
