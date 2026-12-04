@@ -219,7 +219,7 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
 const plainOnly = async (s: string) => !(await lstat(s)).isSymbolicLink()
 
 /** Adds missing meetings, recordings first. A failed merge rolls back rows and attempts to remove its copied audio. */
-export async function importBackup(o: { db: DatabaseSync; meetingsDir: string; zip: string; staging: string; passphrase?: string }): Promise<ImportResult> {
+export async function importBackup(o: { db: DatabaseSync; meetingsDir: string; zip: string; staging: string; passphrase?: string; cost?: number }): Promise<ImportResult> {
   let work: string | undefined
   const copied: string[] = []
   let from: DatabaseSync | undefined
@@ -230,7 +230,7 @@ export async function importBackup(o: { db: DatabaseSync; meetingsDir: string; z
     if (await isSealed(o.zip)) {
       if (!o.passphrase) return { ok: false, error: 'passphrase' }
       zip = join(work, 'backup.zip')
-      try { await openBackup(o.zip, zip, o.passphrase) } catch (e) {
+      try { await openBackup(o.zip, zip, o.passphrase, o.cost) } catch (e) {
         if (e instanceof WrongPassphraseError) return { ok: false, error: 'wrong-passphrase' }
         throw e
       }

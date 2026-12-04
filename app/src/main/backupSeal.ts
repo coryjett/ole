@@ -58,9 +58,11 @@ export async function sealBackup(plainFile: string, out: string, passphrase: str
 
 /**
  * Decrypts a sealed backup into out, written with mode 0600. A wrong passphrase throws WrongPassphraseError before
- * anything is written; a changed or cut file throws the same at the end, and out is removed.
+ * anything is written; a changed or cut file throws the same at the end, and out is removed. cost: the scrypt cost Ole
+ * seals with (tests pass their small one). The file's own cost is never trusted: anything but this one is refused
+ * before any key is derived, so a crafted header can't make Ole spend gigabytes and minutes on scrypt.
  */
-export async function openBackup(sealed: string, out: string, passphrase: string) {
+export async function openBackup(sealed: string, out: string, passphrase: string, cost = BACKUP_COST) {
   const size = (await stat(sealed)).size
   if (size < HEADER + TAG) throw new WrongPassphraseError()
   const fh = await open(sealed, 'r')
@@ -71,9 +73,10 @@ export async function openBackup(sealed: string, out: string, passphrase: string
   } finally { await fh.close() }
   if (!header.subarray(0, MAGIC.length).equals(MAGIC)) throw new WrongPassphraseError()
   let at = MAGIC.length
-  const [cost, r, p] = header.subarray(at, at += 3)
-  if (r !== 8 || p !== 1 || cost < 10 || cost > 22) throw new WrongPassphraseError()
+  const [fileCost, r, p] = header.subarray(at, at += 3)
+  if (fileCost !== cost || r !== 8 || p !== 1) throw new WrongPassphraseError()
   const salt = header.subarray(at, at += SALT), iv = header.subarray(at, at += IV), check = header.subarray(at, at += CHECK)
+  // the pinned cost, not the file's: maxmem follows from it
   const k = await keys(passphrase, salt, cost)
   if (!timingSafeEqual(k.check, check)) throw new WrongPassphraseError()
   const decipher = createDecipheriv('aes-256-gcm', k.enc, iv).setAAD(header).setAuthTag(tag)
