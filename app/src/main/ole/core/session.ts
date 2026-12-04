@@ -31,6 +31,7 @@ import { createLiveLookup, liveTimeoutOf } from './liveLookup'
 import { buildLocalStore, capturing, usable } from './prefetch'
 import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
 import { createAccountStore, freshMsOf, retentionDaysOf, type StoredEntry } from './accountStore'
+import { inviteHints, type InviteHints } from './inviteHints'
 import { createDocsIndex, indexRequests, INDEX_DOCS_MAX, type IndexDoc } from './docsIndex'
 import { createFinder, deeperSubject, docsQuery, foundText, lookupKindOf, productTermsOf } from './finder'
 import { createIncrementFeed, type IncrementListener } from './increments'
@@ -409,7 +410,16 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     send()
   }
 
-  async function prepare(o: { focus?: string | null; meetingTitle?: string | null; forMeeting?: string; startsAt?: number | null; domains?: string[]; auto?: Meeting }): Promise<OleLiveState> {
+  /** the hints a calendar invite gives Prepare: the accounts Ole keeps records for are the names it can match (#198) */
+  const hintsOf = (invite: Meeting['invite'], domains: string[] | undefined): InviteHints | null => {
+    if (!invite) return null
+    let known: string[] = []
+    try { known = accounts?.names() ?? [] } catch (e) { host.log.warn('reading the kept accounts failed', e) }
+    const hints = inviteHints(invite, known, domains ?? [])
+    return hints.text || hints.account ? hints : null
+  }
+
+  async function prepare(o: { focus?: string | null; meetingTitle?: string | null; forMeeting?: string; startsAt?: number | null; domains?: string[]; invite?: Meeting['invite']; auto?: Meeting }): Promise<OleLiveState> {
     // enforced here, not only in the panel: Assistant = Local (without local Prepare) never reaches OpenAI or an MCP server
     if (blocked()) { error = null; send(); return state() }
     if (!serversOf(host.settings.get()).some(s => s.enabled)) { error = 'Add an MCP server in Settings'; send(); return state() }
@@ -430,7 +440,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       // on this Mac (#5) the notes queue runs it, so it never overlaps a summary
       const onMac = providersOf(host.settings.get()).prepareOn === 'local' && local
       const raw = await prepareContext({ chat: onMac ? createLocalChat(onMac) : prepareChat, tools, call, meetingTitle, focus, startsAt: o.startsAt ?? null, instructions, serverPrompts,
-        source: meetings, domains: o.domains ?? null })
+        source: meetings, domains: o.domains ?? null, invite: hintsOf(o.invite, o.domains) })
       // text posing as a mid-call section never reaches the briefing as one (#86): only the enricher adds those
       const result = { ...raw, text: stripMentioned(raw.text) }
       if (seq !== prepareSeq) return state()
@@ -484,7 +494,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     try { next = pickAutoPrepare(await meetings.upcomingMeetings(now, now + lead), now, lead, autoDone, host.genericTitle) } catch (e) { host.log.warn('reading the calendar failed', e); return }
     if (!next) return
     autoDone.add(next.id)
-    await prepare({ meetingTitle: next.title, startsAt: next.start, domains: next.domains, auto: next })
+    await prepare({ meetingTitle: next.title, startsAt: next.start, domains: next.domains, invite: next.invite, auto: next })
     if (prepared?.meetingTitle === next.title && !error) host.notify?.('Your briefing is ready', next.title)
   }
 
@@ -492,7 +502,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   async function prepareNext(): Promise<OleLiveState> {
     const it = next
     if (meetingId || preparing || !it) return state()
-    const result = await prepare({ meetingTitle: it.title, startsAt: it.start, domains: it.domains, auto: it })
+    const result = await prepare({ meetingTitle: it.title, startsAt: it.start, domains: it.domains, invite: it.invite, auto: it })
     // only a Prepare that worked takes the meeting from auto-prepare; a failed or blocked one leaves it to retry (#144)
     if (!result.error && result.prepared?.meetingTitle === it.title) autoDone.add(it.id)
     return state()
@@ -1067,7 +1077,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         const title = named ?? useEvent?.title ?? null
         callStartsAt = useEvent?.start ?? callStartedAt
         preparedFromDefault = !title
-        await prepare({ meetingTitle: title, forMeeting: m.id, startsAt: callStartsAt, domains: useEvent?.domains })
+        await prepare({ meetingTitle: title, forMeeting: m.id, startsAt: callStartsAt, domains: useEvent?.domains, invite: useEvent?.invite })
       })()
       // each bullets turn is kept with the call, on this Mac, for Export for replay (#70); lookups go through the live
       // layer (#198): local first, short timeouts, measured

@@ -6,7 +6,7 @@
 // this module never logs it, never puts it in a status, and keeps the access token in memory only.
 import { createHash } from 'node:crypto'
 import type { CalEvent, CalendarSource } from '../../calendar'
-import { eventIds, meetingLink } from '../../calendar'
+import { eventIds, inviteOf, meetingLink } from '../../calendar'
 import type { Settings } from '../../settings'
 import type { GoogleCalendarStatus } from '../core/types'
 import { authUrl, chooseClient, exchangeCode, GoogleAuthError, listenLoopback, pkcePair, randomState, refreshAccess, revokeToken, type Client, type ClientSource, type Fetch } from '../core/googleOAuth'
@@ -81,6 +81,8 @@ export function googleEvent(raw: unknown, calendar: CalendarSource, account?: st
   return {
     id: `${GOOGLE_EVENT_PREFIX}${safeId(id)}`, title: safeText(str(r.summary) ?? '', 200), start, end, attendees,
     url: googleCallLink(r), calendar, ...(own ? { ownEmail: own } : {}), ...(uid ? { uid } : {}), ...(allDay ? { allDay: true as const } : {}),
+    // the invite's text, for matching the meeting to a record only (inviteHints.ts); never past the main process
+    ...inviteOf(str(r.description), str(r.location)),
   }
 }
 
@@ -100,6 +102,8 @@ export function mergeCalendars(google: CalEvent[], others: CalEvent[]): CalEvent
     out[i] = {
       ...kept, url: kept.url ?? copy.url, attendees: kept.attendees.length ? kept.attendees : copy.attendees,
       ...(kept.ownEmail ?? copy.ownEmail ? { ownEmail: kept.ownEmail ?? copy.ownEmail } : {}), ...(aliases.length ? { aliases } : {}),
+      ...(kept.description ?? copy.description ? { description: kept.description ?? copy.description } : {}),
+      ...(kept.location ?? copy.location ? { location: kept.location ?? copy.location } : {}),
     }
   }
   for (const e of [...google, ...others]) {

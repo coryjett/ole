@@ -6,6 +6,7 @@ import { MEETING_CONTEXT_TOOL, MORE_TOOLS, MORE_TOOLS_DEF, narrowForPrepare, toO
 import { knownOrganisations, rankOrgs, recordNames } from './anonymize'
 import { hasMatchedRecord } from './bullets'
 import { mayGetNames } from './enrich'
+import { HINTS_MAX, type InviteHints } from './inviteHints'
 import { createMeetingSource, cleanNote, failureKind as failureKindOf, noteLine, DOMAINS_MAX, type MeetingContext, type MeetingSource } from './meetingSource'
 
 // moved to meetingSource.ts (#98); re-exported for callers of the #93 helpers
@@ -66,6 +67,8 @@ export const SERVER_MATCHED_LINE = "The server already matched this meeting (see
 
 /** the request line naming the calendar event's other attendees' domains, for matching the meeting to a record */
 export const DOMAINS_PREFIX = "Attendees' email domains (from the calendar):"
+/** the request line with the calendar invite's hints (inviteHints.ts): known account names, deal phrases, domains */
+export const HINTS_PREFIX = 'Hints from the calendar invite:'
 
 const cap = (s: string) => s.length > TOTAL_CAP ? `${s.slice(0, TOTAL_CAP)}\n[truncated]` : s
 
@@ -81,6 +84,11 @@ export async function prepareContext(opts: {
   note?: { text: string; source?: string } | null
   /** the calendar event's other attendees' email domains (meetingSource attendeeDomains), for matching it to a record */
   domains?: string[] | null
+  /**
+   * the calendar invite's hints (inviteHints): the line for the request, and the one known account it names, which the
+   * meeting-context call tries first. Never logged
+   */
+  invite?: InviteHints | null
   /** who answers "what is this meeting" (#98); by default the tools given here, in their order */
   source?: Pick<MeetingSource, 'meetingContext'>
   instructions?: string | null
@@ -127,13 +135,15 @@ export async function prepareContext(opts: {
   // order, the first match wins
   const startsAt = typeof opts.startsAt === 'number' && Number.isFinite(opts.startsAt) ? opts.startsAt : null
   const domains = (opts.domains ?? []).filter(d => typeof d === 'string' && /^[a-z0-9.-]{3,253}$/i.test(d)).slice(0, DOMAINS_MAX)
+  const hints = (opts.invite?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, HINTS_MAX)
+  const account = opts.invite?.account?.replace(/\s+/g, ' ').trim().slice(0, 100) || null
   const source = opts.source ?? createMeetingSource({ tools: () => opts.tools, call: (name, argsJson) => opts.call(name, argsJson), log, mayGetDomains: mayGetNames })
   let fast: MeetingContext | null = null
   if (maxToolCalls > 0) {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       fast = await Promise.race([
-        source.meetingContext({ title: meetingTitle, focus, startsAt, domains }),
+        source.meetingContext({ title: meetingTitle, focus, startsAt, domains, ...(hints ? { hints } : {}), ...(account ? { account } : {}) }),
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), FAST_PATH_TIMEOUT_MS) }),
       ])
     } catch (e) {
@@ -147,6 +157,7 @@ export async function prepareContext(opts: {
     meetingTitle ? `Meeting: ${meetingTitle}` : 'Meeting: not given; look only for a meeting happening now (started in the last 15 minutes or starting in the next 15) if a tool can find it. Never brief a later meeting.',
     focus ? `Focus: ${focus}` : null,
     domains.length ? `${DOMAINS_PREFIX} ${domains.join(', ')}` : null,
+    hints ? `${HINTS_PREFIX} ${hints}` : null,
     note ? noteLine(note) : null,
     matched ? SERVER_MATCHED_LINE : null,
     'Gather the facts, then write the briefing.',

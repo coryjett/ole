@@ -10,7 +10,17 @@ import { ownAddress } from '../shared/people'
 /** One meeting on the calendar, times in ms */
 export type CalEvent = { id: string; title: string; start: number; end: number; attendees: Person[]; url: string | null; calendar?: CalendarSource; aliases?: string[]; ownEmail?: string | null; /** the iCalendar UID, the same in every calendar that has the meeting (Ole #200 merges by it) */ uid?: string
   /** an all-day event (a date, no time; Ole: Google's, as the Mac helper and calendar links leave them out): never "now" or a meeting to record */
-  allDay?: true }
+  allDay?: true
+  /** Ole: the invite's description (the Mac helper's notes, a calendar link's DESCRIPTION, Google's description) and location, at most INVITE_RAW_MAX chars each. Main process only: readCalendar drops them before an event goes anywhere else */
+  description?: string; location?: string }
+/** Ole: the most of an invite's description or location an event keeps */
+export const INVITE_RAW_MAX = 4000
+/** Ole: an event without its invite text, for everything but Ole's record matching (the renderer, the tray, snapshots) */
+export const withoutInvite = (event: CalEvent): CalEvent => {
+  if (event.description === undefined && event.location === undefined) return event
+  const { description: _d, location: _l, ...rest } = event
+  return rest
+}
 export type CalendarSource = { id: string; name: string; source: string; color?: string }
 export const eventIds = (event: CalEvent): string[] => [event.id, ...(event.aliases ?? [])]
 export const matchesEvent = (event: CalEvent, id: string | null): boolean => !!id && eventIds(event).includes(id)
@@ -125,6 +135,12 @@ export async function calendars(): Promise<CalendarSource[]> {
   } catch { status = 'error'; return linked }
 }
 
+/** Ole: an event's description and location as kept, capped; absent when empty */
+export const inviteOf = (description: string | null, location: string | null): Pick<CalEvent, 'description' | 'location'> => ({
+  ...(description?.trim() ? { description: description.slice(0, INVITE_RAW_MAX) } : {}),
+  ...(location?.trim() ? { location: location.slice(0, INVITE_RAW_MAX) } : {}),
+})
+
 export function parseEvents(raw: unknown, hidden: string[] = []): CalEvent[] {
   if (!Array.isArray(raw)) return []
   const groups = new Map<string, CalEvent[]>()
@@ -149,6 +165,7 @@ export function parseEvents(raw: unknown, hidden: string[] = []): CalEvent[] {
       url: meetingLink(str(r.url)) ?? meetingLink(str(r.location)) ?? meetingLink(str(r.notes)),
       ...(calendarId ? { calendar: { id: calendarId, name: str(r.calendar) ?? '', source: str(r.calendarSource) ?? '' } } : {}),
       ...(identity ? { uid: identity } : {}),
+      ...inviteOf(str(r.notes), str(r.location)),
     })
     groups.set(key, copies)
   }

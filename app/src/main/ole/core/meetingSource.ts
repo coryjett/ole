@@ -10,17 +10,29 @@
 import type { OleTool } from './types'
 import { eventNow, type Upcoming } from './calendarMatch'
 import { MEETING_CONTEXT_TOOL } from './tools'
+import type { MeetingInvite } from './inviteHints'
 
 /** a meeting in the list, as the host calendar gives it */
 export type Meeting = Upcoming & {
   /** the other attendees' email domains (attendeeDomains), for matching the meeting to a record */
   domains?: string[]
+  /**
+   * the invite's description and location, cleaned (inviteHints.ts readInvite): for matching only. Main process only:
+   * never sent to the renderer, never logged
+   */
+  invite?: MeetingInvite
 }
 
 /** a server's answer to "what is this meeting": the call as the model would have made it, and the server's result */
 export type MeetingContext = { tool: OleTool; serverName: string; argsJson: string; result: string }
 
-export type MeetingQuery = { title: string | null; focus: string | null; startsAt: number | null; domains?: string[] | null }
+export type MeetingQuery = {
+  title: string | null; focus: string | null; startsAt: number | null; domains?: string[] | null
+  /** the calendar invite's hints (inviteHints): to a tool that declares a hints argument, under mayGetNames only */
+  hints?: string | null
+  /** the one known account the invite names (inviteHints): the match to try first, under mayGetNames only */
+  account?: string | null
+}
 
 /** the interface the rest of Ole uses */
 export type MeetingSource = {
@@ -98,7 +110,7 @@ export function createMeetingSource(o: {
   /** the #93 failure line, one per server that failed */
   log?: (line: string) => void
   contextTimeoutMs?: number
-  /** the tools the attendees' domains may go to (enrich's mayGetNames, #91); without it, none */
+  /** the tools the attendees' domains and the invite's hints and account may go to (enrich's mayGetNames, #91); without it, none */
   mayGetDomains?: (tool: OleTool) => boolean
 }): MeetingSource {
   const log = o.log ?? ((line: string) => console.info(line))
@@ -124,7 +136,7 @@ export function createMeetingSource(o: {
       const offering = (await o.tools()).filter(t => t.tool === MEETING_CONTEXT_TOOL && (!opts?.allow || opts.allow(t)))
       const ms = o.contextTimeoutMs ?? MEETING_CONTEXT_TIMEOUT_MS
       for (const tool of offering) {
-        const argsJson = JSON.stringify(meetingContextArgs(tool, o.mayGetDomains?.(tool) ? q : { ...q, domains: null }))
+        const argsJson = JSON.stringify(meetingContextArgs(tool, o.mayGetDomains?.(tool) ? q : { ...q, domains: null, hints: null, account: null }))
         try {
           const result = await timed(o.call(tool.name, argsJson, { timeoutMs: ms }), ms)
           if (/^error:/.test(result)) throw new Error(result.slice(6).trim().slice(0, 120))
@@ -168,22 +180,35 @@ const propType = (tool: OleTool, key: string): unknown => {
 /** the argument names a meeting-context tool may declare for the attendees' domains */
 const DOMAIN_ARGS = ['attendee_domains', 'domains', 'email_domains']
 
+/** the argument names a meeting-context tool may declare for the calendar invite's hints */
+const HINT_ARGS = ['invite_hints', 'calendar_hints', 'hints']
+/** the argument names a meeting-context tool may declare for the account the invite names */
+const ACCOUNT_ARGS = ['account', 'account_name', 'organization', 'company']
+
 /**
  * the arguments a meeting-context tool gets: only known values, and only those its schema declares when it declares
- * any. The attendees' domains go only to a tool that declares one of DOMAIN_ARGS (an array or a comma-separated string);
- * the meeting source leaves them out for a tool not allowed to receive names (#91)
+ * any. The attendees' domains go only to a tool that declares one of DOMAIN_ARGS (an array or a comma-separated string),
+ * the invite's hints only to one that declares one of HINT_ARGS, and the account the invite names to one that declares
+ * one of ACCOUNT_ARGS, else as the focus when none was given (the match to try first, as a domain is). The meeting source
+ * leaves all three out for a tool not allowed to receive names (#91)
  */
 export function meetingContextArgs(tool: OleTool, o: MeetingQuery): Record<string, string | string[]> {
+  const declared = declaredOf(tool)
+  const account = o.account?.trim() || null
+  const accountKey = declared && account ? ACCOUNT_ARGS.find(k => declared.has(k)) : undefined
   const known: Record<string, string | null> = {
     meeting_title: o.title,
-    focus: o.focus,
+    focus: o.focus || (accountKey ? null : account),
     starts_at: o.startsAt !== null && Number.isFinite(o.startsAt) ? new Date(o.startsAt).toISOString() : null,
   }
-  const declared = declaredOf(tool)
   const args: Record<string, string | string[]> = {}
   for (const [k, v] of Object.entries(known)) if (v && (!declared || declared.has(k))) args[k] = v
   const domains = (o.domains ?? []).filter(Boolean)
   const key = declared && domains.length ? DOMAIN_ARGS.find(k => declared.has(k)) : undefined
   if (key) args[key] = propType(tool, key) === 'array' ? domains : domains.join(', ')
+  const hints = o.hints?.trim()
+  const hintKey = declared && hints ? HINT_ARGS.find(k => declared.has(k)) : undefined
+  if (hintKey) args[hintKey] = hints!
+  if (accountKey) args[accountKey] = account!
   return args
 }

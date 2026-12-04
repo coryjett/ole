@@ -44,6 +44,7 @@ import { createOpenAIModel } from './ole/yogurt/openaiModel'
 import { hookOle, testServer } from './ole/yogurt/session'
 import { hookChatShortcut } from './ole/yogurt/chatShortcutHook'
 import { attendeeDomains } from './ole/core/meetingSource'
+import { readInvite } from './ole/core/inviteHints'
 import { createFileGoogleCalendar, hookGoogleCalendar } from './ole/yogurt/googleCalendarIpc'
 import { parseRecordedCall } from './ole/core/turnRecorder'
 import { savedCallMemory } from './ole/core/callSummary'
@@ -63,7 +64,7 @@ import { SetupController } from './setup'
 import { fakeMeasure, measureSpeed, speedClipPath, speedStore } from './asr/speedCheck'
 import { vadModelPath, whisperServerPath } from './asr/server'
 import type { Store } from './store'
-import { calendars, eventIds, matchesEvent, setCalendarSelection, setCalendarOwnEmail, calendarStatus, createHelperRunner, helperPath, killAllHelpers, refreshCalendarStatus, requestCalendarAccess, runHelper, setCalendarLinkSource, systemCalendarStatus, setCalendarSupported, setHelper, upcoming, type CalEvent, type CalendarStatus } from './calendar'
+import { calendars, eventIds, matchesEvent, setCalendarSelection, setCalendarOwnEmail, calendarStatus, createHelperRunner, helperPath, killAllHelpers, refreshCalendarStatus, requestCalendarAccess, runHelper, setCalendarLinkSource, systemCalendarStatus, setCalendarSupported, setHelper, upcoming, withoutInvite, type CalEvent, type CalendarStatus } from './calendar'
 import { createCalendarLinks } from './calendarLink'
 import { getCalendar } from './calendarLink/get'
 import { createSignals } from './detectSignals'
@@ -293,10 +294,12 @@ const anyCalendarStatus = (): CalendarStatus => (googleCalendar.connected() ? 'g
 const allCalendars = async () => [...googleCalendar.calendars(), ...await calendars()]
 // Yogurt's calendar reads (the Agenda, coming up, call detection, the menu bar) and Ole's meetings are the person's
 // calendars only: Google, the Mac calendar and calendar links. No MCP server is a calendar (Ole is source-neutral).
-async function readCalendar(from: number, to: number, keep?: Parameters<typeof upcoming>[2]): Promise<CalEvent[]> {
+// Ole: an invite's description and location stay for Ole's record matching only, so they are dropped here unless asked for
+async function readCalendar(from: number, to: number, keep?: Parameters<typeof upcoming>[2], o?: { invite?: boolean }): Promise<CalEvent[]> {
   const events = await readCalendars(from, to, keep)
-  refreshEventSnapshots(events)
-  return events
+  const plain = events.map(withoutInvite)
+  refreshEventSnapshots(plain)
+  return o?.invite ? events : plain
 }
 
 /** What is still to come today and tomorrow (meetings on now included), soonest first */
@@ -619,9 +622,12 @@ app.whenReady().then(() => {
     // the calendar names a default-titled call (#56) and starts auto-prepare (#52)
     // the person's calendars only (Google, Mac, links): the only source of meetings; the other attendees' domains go with
     // each event so Prepare can match it to a record
-    upcoming: async (from, to) => (await readCalendar(from, to)).map(e => {
-      const domains = attendeeDomains(e.attendees, [e.ownEmail, ...(storeRef?.ownEmails() ?? [])])
-      return { id: e.id, title: e.title, start: e.start, end: e.end, ...(domains.length ? { domains } : {}) }
+    // the invite's description and location become cleaned matching hints (readInvite), here in the main process only
+    upcoming: async (from, to) => (await readCalendar(from, to, undefined, { invite: true })).map(e => {
+      const own = [e.ownEmail, ...(storeRef?.ownEmails() ?? [])]
+      const domains = attendeeDomains(e.attendees, own)
+      const invite = readInvite(e, own)
+      return { id: e.id, title: e.title, start: e.start, end: e.end, ...(domains.length ? { domains } : {}), ...(invite ? { invite } : {}) }
     }),
     // the call's summary, open questions and commitments (#82)
     saveCall: (id, memory) => writeOleFile(userDataDir(), id, 'ole-call.json', JSON.stringify(memory, null, 2), filesKey()),
