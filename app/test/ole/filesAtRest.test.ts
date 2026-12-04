@@ -208,6 +208,33 @@ describe("the recorder's working folder", () => {
     expect(existsSync(join(data, 'meetings'))).toBe(false)
   })
 
+  it('a gone meeting\'s working folder with parts never joined is kept, and a store error never counts as gone', async () => {
+    const data = tmp(), a = workDirOf(data, ID), b = workDirOf(data, '00000000-0000-4000-8000-000000000210')
+    mkdirSync(a, { recursive: true }); mkdirSync(b, { recursive: true })
+    writeFileSync(join(a, 'part.1.json'), '{}'); writeFileSync(join(a, 'me.1.m4a'), m4a(100))
+    writeFileSync(join(b, 'me.m4a'), m4a(100))
+    const logged: string[] = []
+    await settleWorkFolders(data, { key: KEY, busy: () => false, known: (id) => (id === ID ? false : 'unknown'), join: async () => { throw new Error('no join for a gone meeting') }, log: (m) => logged.push(m) })
+    expect(readdirSync(a).sort()).toEqual(['me.1.m4a', 'part.1.json'])
+    expect(readdirSync(b)).toEqual(['me.m4a'])
+    expect(logged.join()).toContain('kept')
+  })
+
+  it('the sweep after a failed resume removes a working folder without parts and keeps one with parts', async () => {
+    const { removeWorkDir } = await import('../../src/main/ole/yogurt/audioAtRest')
+    const data = tmp(), work = workDirOf(data, ID), meeting = join(data, 'meetings', ID)
+    mkdirSync(meeting, { recursive: true })
+    writeFileSync(join(meeting, 'me.m4a'), m4a(500))
+    await sealInPlace(join(meeting, 'me.m4a'), KEY)
+    const copies = await openForResume(meeting, work, KEY)
+    await discardResumeCopies(copies)
+    expect(await removeWorkDir(work)).toBe('removed')
+    expect(existsSync(work)).toBe(false)
+    mkdirSync(work, { recursive: true }); writeFileSync(join(work, 'part.1.json'), '{}')
+    expect(await removeWorkDir(work)).toBe('parts')
+    expect(existsSync(join(work, 'part.1.json'))).toBe(true)
+  })
+
   it('deleting a recording removes its working folder too, unless that holds parts never joined', async () => {
     const data = tmp(), work = workDirOf(data, ID), meeting = join(data, 'meetings', ID)
     mkdirSync(meeting, { recursive: true }); mkdirSync(work, { recursive: true })

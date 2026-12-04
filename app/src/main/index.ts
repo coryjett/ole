@@ -57,7 +57,7 @@ import { protectFromCapture, shouldProtect } from './ole/yogurt/capture'
 import { openOleDataStore, quitUnopened } from './ole/yogurt/dataKeystore'
 import { filesKey } from './ole/yogurt/dataProtection'
 import { isSealedFile, sealVerifiedTo } from './ole/yogurt/fileCrypt'
-import { discardResumeCopies, makeWorkDir, migrateMeetingFolders, openForResume, openSealedTrack, sealRecording, settleWorkFolders, workDirOf } from './ole/yogurt/audioAtRest'
+import { discardResumeCopies, removeWorkDir, makeWorkDir, migrateMeetingFolders, openForResume, openSealedTrack, sealRecording, settleWorkFolders, workDirOf } from './ole/yogurt/audioAtRest'
 import { loginItemOn, openedAtLogin, setLoginItem, syncLoginItem } from './loginItem'
 import { createMedia } from './media'
 import { createTray, linuxTrayHost } from './tray'
@@ -917,7 +917,13 @@ app.whenReady().then(() => {
     } finally {
       clearTimeout(timer)
       // Ole (#204): a resume that never started takes back only the tracks it decrypted, while it still holds the lock
-      if (!started && resumeCopies && activeMeeting()?.id !== id) await discardResumeCopies(resumeCopies).catch((e) => console.warn('DATA', 'removing a resume\'s decrypted tracks failed', e instanceof Error ? e.name : 'error'))
+      if (!started && filesKey() && activeMeeting()?.id !== id) {
+        try {
+          if (resumeCopies) await discardResumeCopies(resumeCopies)
+          // fail closed: a working folder without parts holds nothing that isn't sealed elsewhere
+          await removeWorkDir(workDirOf(userDataDir(), id))
+        } catch (e) { console.warn('DATA', 'removing a resume\'s decrypted tracks failed', e instanceof Error ? e.name : 'error') }
+      }
       resumingId = null; analysis.release(!started)
     }
   })
@@ -1028,7 +1034,7 @@ app.whenReady().then(() => {
     if (!key) return
     const log = (m: string, e?: unknown) => console.warn('DATA', m, e ?? '')
     const busy = (id: string) => activeMeeting()?.id === id || resumingId === id
-    await settleWorkFolders(userDataDir(), { key, join: joinParts, busy, known: (id) => !!store.meeting(id), log })
+    await settleWorkFolders(userDataDir(), { key, join: joinParts, busy, known: (id) => { try { return !!store.meeting(id) } catch { return 'unknown' } }, log })
     const r = await migrateMeetingFolders(join(userDataDir(), 'meetings'), { key, skip: busy, log })
     if (r.sealed || r.failed || r.waiting) console.info('DATA', `meeting files sealed: ${r.sealed}, failed and kept as they were: ${r.failed}, folders waiting for a join: ${r.waiting}`)
   }

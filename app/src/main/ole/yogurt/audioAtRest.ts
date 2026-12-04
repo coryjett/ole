@@ -111,15 +111,24 @@ export async function removeWorkDir(dir: string): Promise<'removed' | 'parts'> {
 /**
  * At start: recordings a quit or crash left in working folders are joined (when they have parts) and sealed, each on
  * its own; one failing never stops the others. busy: a meeting that is recording again (left alone). A folder whose
- * meeting no longer exists (known false) is deleted: its plain audio belongs to nothing.
+ * meeting no longer exists (known false) is deleted, its plain audio belonging to nothing, unless it holds parts never
+ * joined; known 'unknown' (the store failed) leaves it.
  */
-export async function settleWorkFolders(dataDir: string, o: { key: Uint8Array; join: (dir: string) => Promise<void>; busy: (id: string) => boolean; known: (id: string) => boolean; log?: (message: string, error?: unknown) => void }) {
+export async function settleWorkFolders(dataDir: string, o: { key: Uint8Array; join: (dir: string) => Promise<void>; busy: (id: string) => boolean; known: (id: string) => boolean | 'unknown'; log?: (message: string, error?: unknown) => void }) {
   const root = recordingRoot(dataDir)
   for (const id of list(root)) {
     const dir = join(root, id)
     if (!MEETING_ID.test(id) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory() || o.busy(id)) continue
     try {
-      if (!o.known(id)) { await rm(dir, { recursive: true, force: true }); continue }
+      const known = o.known(id)
+      // the store couldn't say: never taken as gone
+      if (known === 'unknown') continue
+      if (!known) {
+        // parts never joined may hold words the transcript lacks: kept even without a meeting
+        if (hasParts(dir)) { o.log?.('a working folder with parts never joined has no meeting; kept'); continue }
+        await rm(dir, { recursive: true, force: true })
+        continue
+      }
       if (hasParts(dir)) await o.join(dir)
       await sealRecording(dir, join(dataDir, 'meetings', id), o.key, o.log)
     } catch (e) { o.log?.('a left-over recording could not be finished; kept for the next start', errorForLog(e)) }
