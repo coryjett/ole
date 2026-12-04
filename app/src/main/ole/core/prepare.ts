@@ -5,7 +5,8 @@ import type { ChatMessage, ToolCall } from './bullets'
 import { MEETING_CONTEXT_TOOL, MORE_TOOLS, MORE_TOOLS_DEF, narrowForPrepare, toOpenAiTools, type WarmupPrompt } from './tools'
 import { knownOrganisations, rankOrgs, recordNames } from './anonymize'
 import { hasMatchedRecord } from './bullets'
-import { createMeetingSource, cleanNote, failureKind as failureKindOf, noteLine, type MeetingContext, type MeetingSource } from './meetingSource'
+import { mayGetNames } from './enrich'
+import { createMeetingSource, cleanNote, failureKind as failureKindOf, noteLine, DOMAINS_MAX, type MeetingContext, type MeetingSource } from './meetingSource'
 
 // moved to meetingSource.ts (#98); re-exported for callers of the #93 helpers
 export { cleanNote, failureKind, meetingContextArgs, NOTE_PREFIX, noteLine, serverMatched } from './meetingSource'
@@ -63,6 +64,9 @@ export const FAST_PATH_TIMEOUT_MS = 25_000
 /** added to the request when a server already matched the meeting to a record (#93) */
 export const SERVER_MATCHED_LINE = "The server already matched this meeting (see the first tool result); do not reply that you couldn't match it."
 
+/** the request line naming the calendar event's other attendees' domains, for matching the meeting to a record */
+export const DOMAINS_PREFIX = "Attendees' email domains (from the calendar):"
+
 const cap = (s: string) => s.length > TOTAL_CAP ? `${s.slice(0, TOTAL_CAP)}\n[truncated]` : s
 
 export async function prepareContext(opts: {
@@ -73,8 +77,10 @@ export async function prepareContext(opts: {
   focus?: string | null
   /** the meeting's start (ms) when a calendar event gave it; passed to a meeting-context tool (#93) */
   startsAt?: number | null
-  /** a server's one-line note on the chosen meeting (#98), with the server's name */
+  /** a one-line note on the chosen meeting (#98), with where it came from */
   note?: { text: string; source?: string } | null
+  /** the calendar event's other attendees' email domains (meetingSource attendeeDomains), for matching it to a record */
+  domains?: string[] | null
   /** who answers "what is this meeting" (#98); by default the tools given here, in their order */
   source?: Pick<MeetingSource, 'meetingContext'>
   instructions?: string | null
@@ -120,13 +126,14 @@ export async function prepareContext(opts: {
   // the meeting source answers "what is this meeting" first, with no model involved (#93, #98): servers in Settings
   // order, the first match wins
   const startsAt = typeof opts.startsAt === 'number' && Number.isFinite(opts.startsAt) ? opts.startsAt : null
-  const source = opts.source ?? createMeetingSource({ tools: () => opts.tools, call: (name, argsJson) => opts.call(name, argsJson), log })
+  const domains = (opts.domains ?? []).filter(d => typeof d === 'string' && /^[a-z0-9.-]{3,253}$/i.test(d)).slice(0, DOMAINS_MAX)
+  const source = opts.source ?? createMeetingSource({ tools: () => opts.tools, call: (name, argsJson) => opts.call(name, argsJson), log, mayGetDomains: mayGetNames })
   let fast: MeetingContext | null = null
   if (maxToolCalls > 0) {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       fast = await Promise.race([
-        source.meetingContext({ title: meetingTitle, focus, startsAt }),
+        source.meetingContext({ title: meetingTitle, focus, startsAt, domains }),
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), FAST_PATH_TIMEOUT_MS) }),
       ])
     } catch (e) {
@@ -139,6 +146,7 @@ export async function prepareContext(opts: {
     `Now: ${new Date(now).toISOString()}.`,
     meetingTitle ? `Meeting: ${meetingTitle}` : 'Meeting: not given; look only for a meeting happening now (started in the last 15 minutes or starting in the next 15) if a tool can find it. Never brief a later meeting.',
     focus ? `Focus: ${focus}` : null,
+    domains.length ? `${DOMAINS_PREFIX} ${domains.join(', ')}` : null,
     note ? noteLine(note) : null,
     matched ? SERVER_MATCHED_LINE : null,
     'Gather the facts, then write the briefing.',

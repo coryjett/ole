@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { FAST_PATH_TIMEOUT_MS, meetingContextArgs, prepareContext, SERVER_MATCHED_LINE, serverMatched, type PrepareChatFn } from '../../src/main/ole/core/prepare'
+import { DOMAINS_PREFIX, FAST_PATH_TIMEOUT_MS, meetingContextArgs, prepareContext, SERVER_MATCHED_LINE, serverMatched, type PrepareChatFn } from '../../src/main/ole/core/prepare'
 import type { ToolCall } from '../../src/main/ole/core/bullets'
 import type { OleTool } from '../../src/main/ole/core/types'
 
@@ -80,19 +80,44 @@ describe('Prepare: meeting-context fast path (#93)', () => {
     expect(log).toHaveBeenCalledWith('ole prepare: 0 tool calls')
   })
 
-  it('takes a meeting source in place of the tools, and passes a server note as one capped line (#98)', async () => {
+  it('takes a meeting source in place of the tools, and passes a note as one capped line (#98)', async () => {
     const tools = [tool('s', 'get_meeting_context', CTX_PROPS), tool('s', 'search_accounts')]
     const call = vi.fn(async () => MATCHED)
     const meetingContext = vi.fn(async () => null)
     const chat = vi.fn<PrepareChatFn>().mockResolvedValueOnce({ content: 'brief' })
     const out = await prepareContext({ chat, tools, call, meetingTitle: 'Sync', focus: 'f', startsAt, now, log: () => {}, source: { meetingContext },
       note: { text: `Renewal\n  due ${'x'.repeat(400)}`, source: 'CRM' } })
-    expect(meetingContext).toHaveBeenCalledWith({ title: 'Sync', focus: 'f', startsAt })
+    expect(meetingContext).toHaveBeenCalledWith({ title: 'Sync', focus: 'f', startsAt, domains: [] })
     expect(call).not.toHaveBeenCalled()
     const ask = chat.mock.calls[0][0].messages.find(m => m.role === 'user' && m.content?.startsWith('Now:'))!.content!
     const line = ask.split('\n').find(l => l.startsWith('Note about this meeting from CRM: Renewal due x'))!
     expect(line.length).toBeLessThan(260)
     expect(out.note?.source).toBe('CRM')
+  })
+
+  it('matches a calendar event to its record: the attendees\' domains go to a context tool that declares them', async () => {
+    const ctx = { ...tool('s', 'get_meeting_context', { ...CTX_PROPS, attendee_domains: { type: 'array' } }), openWorld: false }
+    const call = vi.fn(async (_name: string, _args: string) => MATCHED)
+    const chat = vi.fn<PrepareChatFn>().mockResolvedValueOnce({ content: '## Before you join\n- Renewal in March (account: Example Co)' })
+    const out = await prepareContext({ chat, tools: [ctx, tool('s', 'search_accounts')], call, meetingTitle: 'Weekly sync', startsAt, now, log: () => {},
+      domains: ['example.com', 'partner.io'] })
+    expect(JSON.parse(call.mock.calls[0][1])).toEqual({ meeting_title: 'Weekly sync', starts_at: '2026-11-19T15:30:00.000Z', attendee_domains: ['example.com', 'partner.io'] })
+    const ask = chat.mock.calls[0][0].messages.find(m => m.role === 'user' && m.content?.startsWith('Now:'))!.content!
+    expect(ask).toContain(`${DOMAINS_PREFIX} example.com, partner.io`)
+    expect(ask).toContain(SERVER_MATCHED_LINE)
+    expect(out.records).toEqual(['Example Co'])
+  })
+
+  it('without a context tool the model gets the domains to search with; a tool that may not get names gets none (#91)', async () => {
+    const open = tool('s', 'get_meeting_context', { ...CTX_PROPS, attendee_domains: { type: 'array' } })
+    const call = vi.fn(async (_name: string, _args: string) => '{"matchedBy":null}')
+    const chat = vi.fn<PrepareChatFn>().mockResolvedValueOnce({ content: 'brief' })
+    await prepareContext({ chat, tools: [open, tool('s', 'search_accounts')], call, meetingTitle: 'Weekly sync', now, log: () => {},
+      domains: ['example.com', 'bad domain!'] })
+    expect(JSON.parse(call.mock.calls[0][1])).toEqual({ meeting_title: 'Weekly sync' })
+    const ask = chat.mock.calls[0][0].messages.find(m => m.role === 'user' && m.content?.startsWith('Now:'))!.content!
+    expect(ask).toContain(`${DOMAINS_PREFIX} example.com`)
+    expect(ask).not.toContain('bad domain')
   })
 
   it('a failed call logs one line and the loop runs as it would without the tool', async () => {

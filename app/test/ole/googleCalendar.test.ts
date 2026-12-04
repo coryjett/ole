@@ -26,7 +26,6 @@ import type { CalEvent, CalendarSource } from '../../src/main/calendar'
 import { createGoogleCalendar, googleEvent, mergeCalendars, type GoogleCalendarDeps } from '../../src/main/ole/yogurt/googleCalendar'
 import { createFileGoogleCalendar, hookGoogleCalendar } from '../../src/main/ole/yogurt/googleCalendarIpc'
 import { authUrl, builtInClient, chooseClient, GOOGLE_SCOPE, listenLoopback, pkcePair, type Fetch } from '../../src/main/ole/core/googleOAuth'
-import { createServerCalendar } from '../../src/main/ole/yogurt/serverCalendar'
 import { hookOleProviders } from '../../src/main/ole/yogurt/providers'
 import { loadSettings, updateSettings, type Settings } from '../../src/main/settings'
 import { NO_CLIENT_TEXT, OleGoogleCalendar, RECONNECT_TEXT } from '../../src/renderer/src/ole/OleGoogleCalendar'
@@ -236,8 +235,7 @@ describe('a token Google no longer takes', () => {
   })
 })
 
-describe('source order: Google, then Mac Calendar and links, then the meetings server', () => {
-  const server = vi.fn(async () => ({ serverName: 'Meetings', meetings: [{ id: 's1', title: 'From server', start: T0, end: T0 + HOUR, source: 'Meetings' }] }))
+describe('source order: Google, then Mac Calendar and links', () => {
 
   it('connected: Google events come first and win a shared meeting; Mac-only events stay', async () => {
     const m = memoryDeps({ token: REFRESH })
@@ -257,28 +255,6 @@ describe('source order: Google, then Mac Calendar and links, then the meetings s
     expect(await g.read(T0, T0 + HOUR, 'link-event', others)).toEqual([mac()])
     expect(others).toHaveBeenCalledWith(T0, T0 + HOUR, 'link-event')
     expect(m.deps.fetch).not.toHaveBeenCalled()
-  })
-
-  it('a connected Google calendar keeps the meetings server out, even with no Mac calendar', async () => {
-    const m = memoryDeps({ token: REFRESH, fetch: fakeGoogle({ events: [] }).fetch })
-    const g = createGoogleCalendar(m.deps)
-    server.mockClear()
-    const cal = createServerCalendar({
-      mac: (f, t, k) => g.read(f, t, k, async () => []), status: () => (g.connected() ? 'granted' : 'denied'),
-      calendars: async () => g.calendars(), server, hideWithoutLink: () => false, now: () => T0,
-    })
-    expect(await cal.read(T0, T0 + HOUR)).toEqual({ events: [], server: null })
-    expect(server).not.toHaveBeenCalled()
-  })
-
-  it('no Google and no Mac calendar: the meetings server, last resort', async () => {
-    const m = memoryDeps()
-    const g = createGoogleCalendar(m.deps)
-    const cal = createServerCalendar({
-      mac: (f, t, k) => g.read(f, t, k, async () => []), status: () => (g.connected() ? 'granted' : 'denied'),
-      calendars: async () => g.calendars(), server, hideWithoutLink: () => false, now: () => T0,
-    })
-    expect((await cal.read(T0, T0 + HOUR)).server).toBe('Meetings')
   })
 
   it('a hidden Google calendar is left out, and Google is asked at most once a minute per range', async () => {
