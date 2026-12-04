@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { openStore, type Store } from '../../store'
+import { errorForLog } from '../core/logSafe'
 import { DB_KEY_BYTES, encryptedCopy, fileKind, LockedDatabaseError, openDb, type Db } from '../../sqlite'
 
 /** The system keystore: seal and open a short string. available() false: nothing can be sealed (Linux without a secret service) */
@@ -32,19 +33,31 @@ let activeKey: Buffer | null = null
 /** Whether this run's database is encrypted. Data that may only be kept encrypted (#198's account prefetch and knowledge cache) reads this, or the store's own `encrypted`. */
 export const dataEncrypted = (): boolean => encryptedNow
 
+/** where openSiblingDatabase reports: openDataStore's warn and log, kept for the run */
+let siblingReport: Pick<OpenOptions, 'warn' | 'log'> | null = null
+
 /**
  * Another database of Ole's beside yogurt.db (#198's ole-context.db), encrypted with the same key. null when this run
  * isn't encrypted: then nothing may be written to disk. A plain file of it from before is encrypted first, the same
- * way as yogurt.db; if that fails, null (keep it in memory) and the plain file is left as it was. A file the key
- * doesn't open throws LockedDatabaseError, as yogurt.db's would.
+ * way as yogurt.db. If that fails: null (keep it in memory), the failure is logged (its kind, never its message), and
+ * the plain file is deleted when it is only a cache (cache: true, refetched as needed); a plain file that can't be
+ * deleted, or isn't a cache, is reported like yogurt.db's plain-copy-left. A file the key doesn't open throws
+ * LockedDatabaseError, as yogurt.db's would.
  */
-export function openSiblingDatabase(file: string): Db | null {
+export function openSiblingDatabase(file: string, o: { cache?: boolean } = {}): Db | null {
   if (!activeKey) return null
   if (fileKind(file) === 'plain') {
     try {
       const done = encryptDatabase(file, activeKey)
       if (done.backupLeft) rmSync(done.backupLeft, { force: true })
-    } catch { return null }
+    } catch (e) {
+      siblingReport?.log?.('encrypting another of Ole\'s databases failed; it is kept in memory this run', errorForLog(e))
+      if (o.cache) {
+        try { removeAll(file); return null } catch { /* reported below */ }
+      }
+      siblingReport?.warn('plain-copy-left', { path: file, why: o.cache ? 'delete-failed' : 'not-verified', of: 'sibling' })
+      return null
+    }
   }
   return openDb(file, { key: activeKey })
 }
@@ -183,7 +196,12 @@ export function encryptDatabase(file: string, key: Uint8Array): { backupLeft?: s
 }
 
 /** a plain copy of the database is still on disk: why it was kept */
-export type PlainCopyLeft = { path: string; why: 'not-verified' | 'delete-failed' }
+export type PlainCopyLeft = {
+  path: string
+  why: 'not-verified' | 'delete-failed'
+  /** sibling: another of Ole's databases (openSiblingDatabase) that couldn't be encrypted, not yogurt.db's copy */
+  of?: 'sibling'
+}
 
 /**
  * What a crash mid-swap left. No database but its plain backup: put the backup back. An encrypted database and a plain
@@ -240,6 +258,7 @@ export type OpenOptions = {
  * person says so.
  */
 export function openDataStore(o: OpenOptions): DataStore {
+  siblingReport = { warn: o.warn, log: o.log }
   const keyPath = join(dirname(o.file), KEY_FILE)
   const opened = (store: Store, key?: Buffer): DataStore => {
     encryptedNow = store.encrypted

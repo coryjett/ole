@@ -85,7 +85,7 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
     log: { warn: (message, error) => { if (error === undefined) console.warn(message); else console.warn(message, errorForLog(error)) } },
     // prefetched records and the knowledge cache (#198): Ole's own file beside yogurt.db, encrypted with its key (#201);
     // openSiblingDatabase is null when this run isn't encrypted, and then nothing is written
-    contextDb: d.contextFile === null ? undefined : createContextDb({ file: d.contextFile ?? join(dirname(d.file), 'ole-context.db'), open: openSiblingDatabase, memory: () => openDb(':memory:') }),
+    contextDb: d.contextFile === null ? undefined : createContextDb({ file: d.contextFile ?? join(dirname(d.file), 'ole-context.db'), open: (file) => openSiblingDatabase(file, { cache: true }), memory: () => openDb(':memory:') }),
   }
   const { handlers: h, ...session } = createOleSession(host, { checkEveryMs: d.checkEveryMs, summaryEveryMs: d.summaryEveryMs, autoEveryMs: d.autoEveryMs })
 
