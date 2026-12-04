@@ -1117,6 +1117,57 @@ if args.count >= 2, args[1] == "writer-probe" {
   }
   exit(0)
 }
+// Ole (#204): an audio file held in memory, read through AudioFile's callbacks and ExtAudioFile's converter to float32
+// at the file's own rate and channels (AVAudioFile only opens a path).
+final class MemoryAudio {
+  let data: Data
+  var file: AudioFileID?
+  var ext: ExtAudioFileRef?
+  let format: AVAudioFormat
+  var failed = false
+  init?(_ data: Data) {
+    self.data = data
+    var fid: AudioFileID?
+    let me = Unmanaged.passUnretained(MemoryAudioBox.shared).toOpaque()
+    MemoryAudioBox.shared.data = data
+    let read: AudioFile_ReadProc = { box, position, count, buffer, actual in
+      let d = Unmanaged<MemoryAudioBox>.fromOpaque(box).takeUnretainedValue().data
+      let start = Int(position)
+      guard start >= 0, start <= d.count else { actual.pointee = 0; return OSStatus(kAudioFileInvalidPacketOffsetError) }
+      let n = min(Int(count), d.count - start)
+      d.copyBytes(to: buffer.assumingMemoryBound(to: UInt8.self), from: start..<(start + n))
+      actual.pointee = UInt32(n)
+      return noErr
+    }
+    let size: AudioFile_GetSizeProc = { box in Int64(Unmanaged<MemoryAudioBox>.fromOpaque(box).takeUnretainedValue().data.count) }
+    guard AudioFileOpenWithCallbacks(me, read, nil, size, nil, 0, &fid) == noErr, let fid else { return nil }
+    file = fid
+    var e: ExtAudioFileRef?
+    guard ExtAudioFileWrapAudioFileID(fid, false, &e) == noErr, let e else { AudioFileClose(fid); return nil }
+    ext = e
+    var src = AudioStreamBasicDescription()
+    var sz = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+    guard ExtAudioFileGetProperty(e, kExtAudioFileProperty_FileDataFormat, &sz, &src) == noErr, src.mSampleRate > 0,
+          let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: src.mSampleRate, channels: max(1, src.mChannelsPerFrame), interleaved: false) else { ExtAudioFileDispose(e); AudioFileClose(fid); return nil }
+    var client = fmt.streamDescription.pointee
+    guard ExtAudioFileSetProperty(e, kExtAudioFileProperty_ClientDataFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &client) == noErr else { ExtAudioFileDispose(e); AudioFileClose(fid); return nil }
+    format = fmt
+  }
+  /** up to frames frames, nil or empty at the end; failed says whether it stopped on an error */
+  func read(_ frames: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+    guard let ext, let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return nil }
+    // the buffer list says how much room there is: the whole capacity
+    b.frameLength = frames
+    var n = frames
+    let status = ExtAudioFileRead(ext, &n, b.mutableAudioBufferList)
+    if status != noErr { failed = true; return nil }
+    b.frameLength = n
+    return b
+  }
+  deinit { if let ext { ExtAudioFileDispose(ext) }; if let file { AudioFileClose(file) } }
+}
+/** what the AudioFile callbacks read from (one decode per process) */
+final class MemoryAudioBox { static let shared = MemoryAudioBox(); var data = Data() }
 // Tests: where buffers go on Apple speech's timeline, "ms frames" lines in, one start sample per line out
 if args.count >= 3, args[1] == "speech-clock", let rate = Double(args[2]) {
   var c = SpeechClock(rate: rate)
@@ -1130,6 +1181,18 @@ if args.count >= 3, args[1] == "speech-clock", let rate = Double(args[2]) {
 // Local measurement only: a 16 kHz mono wav through Apple's speech in LOCALE, final lines as speech frames on stdout
 // A recording made before the speech model was in, transcribed later (#30): the file as 16 kHz mono float32
 // (little-endian) on stdout, nothing else. One converter for the whole file, so its filter carries across buffers.
+// Ole (#204): decode - reads the file's bytes from stdin instead (a recording sealed at rest, decrypted as Yogurt reads
+// it): held in memory and parsed through AudioFile callbacks, so no plain copy is ever written to disk.
+if args.count >= 3, args[1] == "decode", args[2] == "-" {
+  let bytes = FileHandle.standardInput.readDataToEndOfFile()
+  guard let memory = MemoryAudio(bytes), let conv = AVAudioConverter(from: memory.format, to: mono16) else { fail("can't read the audio on stdin") }
+  let out = FileHandle.standardOutput
+  while let b = memory.read(48000), b.frameLength > 0 {
+    // the reader gone (Yogurt quit or gave up): stop quietly
+    if let m = convert(conv, b), m.frameLength > 0, (try? out.write(contentsOf: Data(bytes: m.floatChannelData![0], count: Int(m.frameLength) * MemoryLayout<Float>.size))) == nil { exit(0) }
+  }
+  exit(memory.failed ? 1 : 0)
+}
 if args.count >= 3, args[1] == "decode" {
   guard let f = try? AVAudioFile(forReading: URL(fileURLWithPath: args[2])), let conv = AVAudioConverter(from: f.processingFormat, to: mono16) else { fail("can't read \(args[2])") }
   let out = FileHandle.standardOutput

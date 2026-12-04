@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import type { Readable } from 'node:stream'
 import type { Track } from '../capture'
 import { readWav } from '../fakeCapture'
 
@@ -54,16 +55,25 @@ export async function feedRecording(p: {
   return Math.max(0, ...feeds.map((f) => f.ms))
 }
 
-/** The recorder's own decoder (decode FILE): 16 kHz mono float32 on its stdout */
-export async function* helperDecode(binary: string, file: string): AsyncGenerator<Float32Array> {
-  const child = spawn(binary, ['decode', file], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+/**
+ * The recorder's own decoder (decode FILE): 16 kHz mono float32 on its stdout. Ole (#204): input, the file's bytes
+ * decrypted as they are read, goes in on stdin (decode -), so a sealed recording is never written out plain.
+ */
+export async function* helperDecode(binary: string, file: string, input?: Readable): AsyncGenerator<Float32Array> {
+  const child = spawn(binary, ['decode', input ? '-' : file], { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true })
   let err = ''
-  child.stderr.on('data', (d: Buffer) => { err = (err + d.toString()).slice(-500) })
+  child.stderr!.on('data', (d: Buffer) => { err = (err + d.toString()).slice(-500) })
+  if (input && child.stdin) {
+    // the decoder stopping early (or failing) closes its stdin: that is not an error here, its exit code says
+    child.stdin.on('error', () => {})
+    input.on('error', (e) => { err = (err + ` input: ${e.name}`).slice(-500); child.kill() })
+    input.pipe(child.stdin)
+  }
   const closed = new Promise<number | null>((r) => child.on('close', (code) => r(code)))
   let rest: Buffer = Buffer.alloc(0)
   let finished = false
   try {
-    for await (const d of child.stdout as AsyncIterable<Buffer>) {
+    for await (const d of child.stdout! as AsyncIterable<Buffer>) {
       const b = rest.length ? Buffer.concat([rest, d]) : d
       const n = b.length - (b.length % 4)
       // copied into its own buffer: a Float32Array needs 4-byte alignment
@@ -73,7 +83,7 @@ export async function* helperDecode(binary: string, file: string): AsyncGenerato
     const code = await closed
     finished = true
     if (code !== 0) throw new Error(`decoding ${file} failed (${code}): ${err.trim()}`)
-  } finally { if (!finished) child.kill() }
+  } finally { if (!finished) child.kill(); input?.destroy() }
 }
 
 /** Fake mode records wav: read as it is */

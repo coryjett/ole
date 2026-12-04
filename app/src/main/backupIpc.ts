@@ -23,7 +23,9 @@ const unencryptedAsked = (o: unknown) => !!o && typeof o === 'object' && (o as {
  * Ole (#201): a backup is sealed with a passphrase the person types in Settings; exporting without one is a separate
  * choice, confirmed here. Its plain pieces are staged in staging (Ole's data folder), never the system's temp folder.
  */
-export function hookBackup(d: { db: DatabaseSync; meetingsDir: string; staging: string; window: () => BrowserWindow | undefined; recording: () => boolean; changed: () => void; beforeExport: () => string | undefined }) {
+export function hookBackup(d: { db: DatabaseSync; meetingsDir: string; staging: string; window: () => BrowserWindow | undefined; recording: () => boolean; changed: () => void; beforeExport: () => string | undefined
+  /** Ole (#204): the key this run's meeting files are sealed with (null: plain) */
+  filesKey?: () => Uint8Array | null }) {
   let last: string | undefined
   /** a sealed backup picked for import, waiting for its passphrase */
   let pending: string | undefined
@@ -56,7 +58,7 @@ export function hookBackup(d: { db: DatabaseSync; meetingsDir: string; staging: 
       if (d.recording()) return { ok: false, error: 'recording' }
       unsaved = d.beforeExport()
       if (unsaved) return { ok: false, error: 'unsaved', meetingId: unsaved }
-      const r = await exportBackup({ db: d.db, meetingsDir: d.meetingsDir, out: path, appVersion: app.getVersion(), staging: d.staging, ...(passphrase ? { passphrase } : {}) })
+      const r = await exportBackup({ db: d.db, meetingsDir: d.meetingsDir, out: path, appVersion: app.getVersion(), staging: d.staging, filesKey: d.filesKey?.() ?? null, ...(passphrase ? { passphrase } : {}) })
       last = path
       return { ok: true, meetings: r.meetings }
     } catch (e) {
@@ -80,7 +82,7 @@ export function hookBackup(d: { db: DatabaseSync; meetingsDir: string; staging: 
         path = r.filePaths[0]
       }
       if (d.recording()) return { ok: false, error: 'recording' }
-      const r = await importBackup({ db: d.db, meetingsDir: d.meetingsDir, zip: path, staging: d.staging, ...(passphrase ? { passphrase } : {}) })
+      const r = await importBackup({ db: d.db, meetingsDir: d.meetingsDir, zip: path, staging: d.staging, filesKey: d.filesKey?.() ?? null, ...(passphrase ? { passphrase } : {}) })
       pending = !r.ok && (r.error === 'passphrase' || r.error === 'wrong-passphrase') ? path : undefined
       if (r.ok && r.added) {
         try { d.changed() } catch (e) { console.warn('backup imported; window refresh failed', e) }

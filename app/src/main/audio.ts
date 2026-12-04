@@ -42,7 +42,10 @@ export function trackFile(dir: string, track: string, exts: readonly AudioExt[])
  * Serves only me and them of a meeting the store knows, from its own folder, once its files are final
  * (the m4a is only playable after the recorder closes it). Range requests let the player seek.
  */
-export function createAudioHandler(p: { dirOf: (id: string) => string; known: (id: string) => boolean; ready: (id: string) => Promise<void>; exts: readonly AudioExt[] }) {
+/** Ole (#204): a track sealed at rest, opened for reading (null when the file is plain): its plain size and byte ranges, decrypted as they are read */
+export type SealedTrack = { size: number; range(start: number, end: number): Readable; close(): Promise<void> }
+
+export function createAudioHandler(p: { dirOf: (id: string) => string; known: (id: string) => boolean; ready: (id: string) => Promise<void>; exts: readonly AudioExt[]; sealed?: (file: string) => Promise<SealedTrack | null> }) {
   return async (req: Request): Promise<Response> => {
     let url: URL
     try { url = new URL(req.url) } catch { return notFound() }
@@ -51,13 +54,17 @@ export function createAudioHandler(p: { dirOf: (id: string) => string; known: (i
     await p.ready(id)
     const file = trackFile(p.dirOf(id), track, p.exts)
     if (!file) return notFound()
+    // Ole (#204): a sealed track is decrypted as the player reads it, range by range; no plain copy is written
+    let sealed: SealedTrack | null = null
+    try { sealed = (await p.sealed?.(file)) ?? null } catch { return notFound() }
     let size: number
-    try { size = statSync(file).size } catch { return notFound() }
+    try { size = sealed ? sealed.size : statSync(file).size } catch { return notFound() }
     const type = TYPES[file.slice(file.lastIndexOf('.') + 1) as AudioExt]
     const range = parseRange(req.headers.get('range'), size)
-    if (range === 'bad') return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } })
+    if (range === 'bad') { await sealed?.close(); return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } }) }
     const { start, end } = range ?? { start: 0, end: size - 1 }
-    const body = size ? (Readable.toWeb(createReadStream(file, { start, end })) as ReadableStream) : null
+    if (!size) await sealed?.close()
+    const body = size ? (Readable.toWeb(sealed ? sealed.range(start, end) : createReadStream(file, { start, end })) as ReadableStream) : null
     const headers: Record<string, string> = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': String(size ? end - start + 1 : 0) }
     if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`
     return new Response(body, { status: range ? 206 : 200, headers })

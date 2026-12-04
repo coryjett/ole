@@ -20,6 +20,7 @@ import { relaunchOptions, stripAppImageEnv } from './relaunch'
 import { capabilities, micListHelper, platformOf, supportedKinds } from '../shared/platform'
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, powerMonitor, protocol, safeStorage, shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { rename, rm } from 'node:fs/promises'
 import os from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -51,9 +52,12 @@ import { savedCallMemory } from './ole/core/callSummary'
 import type { OleAnswer } from './ole/core/types'
 import type { Llm } from './notes/enhance'
 import { hookOleServers } from './ole/yogurt/servers'
-import { oleMeetingFile } from './ole/yogurt/meetingFiles'
+import { readOleFile, writeOleFile } from './ole/yogurt/meetingFiles'
 import { protectFromCapture, shouldProtect } from './ole/yogurt/capture'
 import { openOleDataStore, quitUnopened } from './ole/yogurt/dataKeystore'
+import { filesKey } from './ole/yogurt/dataProtection'
+import { isSealedFile, sealVerifiedTo } from './ole/yogurt/fileCrypt'
+import { makeWorkDir, migrateMeetingFolders, openForResume, openSealedTrack, sealRecording, settleWorkFolders, workDirOf } from './ole/yogurt/audioAtRest'
 import { loginItemOn, openedAtLogin, setLoginItem, syncLoginItem } from './loginItem'
 import { createMedia } from './media'
 import { createTray, linuxTrayHost } from './tray'
@@ -614,15 +618,15 @@ app.whenReady().then(() => {
   const ole = hookOle({
     file: settingsFile,
     send: (s) => { win?.webContents.send('ole:state', s); sendWidgetTranscript('ole:state', s) },
-    save: (id, bullets) => writeFileSync(oleMeetingFile(userDataDir(), id, 'ole-bullets.json'), JSON.stringify(bullets, null, 2)),
+    save: (id, bullets) => writeOleFile(userDataDir(), id, 'ole-bullets.json', JSON.stringify(bullets, null, 2), filesKey()),
     notify: (title, body) => { if (Notification.isSupported()) new Notification({ title, body }).show() },
     // pinned bullets join the meeting's own notes (#54); notes is ready long before a call ends
     appendNotes: (id, md) => { const mine = store.notes(id).mine.trimEnd(); notes.setMine(id, mine ? `${mine}\n\n${md}` : md) },
-    saveAnswers: (id, list) => writeFileSync(oleMeetingFile(userDataDir(), id, 'ole-answers.json'), JSON.stringify(list, null, 2)),
+    saveAnswers: (id, list) => writeOleFile(userDataDir(), id, 'ole-answers.json', JSON.stringify(list, null, 2), filesKey()),
     loadAnswers: (id) => {
-      const path = oleMeetingFile(userDataDir(), id, 'ole-answers.json')
-      if (!existsSync(path)) return []
-      const list: unknown = JSON.parse(readFileSync(path, 'utf8'))
+      const text = readOleFile(userDataDir(), id, 'ole-answers.json', filesKey())
+      if (text == null) return []
+      const list: unknown = JSON.parse(text)
       return Array.isArray(list) ? list.slice(0, 200).filter((a): a is OleAnswer => !!a && typeof a === 'object' && typeof a.id === 'string' && typeof a.question === 'string' && typeof a.text === 'string' && typeof a.at === 'number') : []
     },
     // what the user types in their notes during the call reaches live bullets and Ask (#77); a local read
@@ -631,18 +635,18 @@ app.whenReady().then(() => {
     // the Mac calendar only: Ole's meeting source already asks the servers first (#149: no loop through the fallback)
     upcoming: async (from, to) => (await readMacCalendar(from, to)).map(e => ({ id: e.id, title: e.title, start: e.start, end: e.end })),
     // the call's summary, open questions and commitments (#82)
-    saveCall: (id, memory) => writeFileSync(oleMeetingFile(userDataDir(), id, 'ole-call.json'), JSON.stringify(memory, null, 2)),
-    loadCall: (id) => { const p = oleMeetingFile(userDataDir(), id, 'ole-call.json'); return existsSync(p) ? savedCallMemory(JSON.parse(readFileSync(p, 'utf8'))) : null },
+    saveCall: (id, memory) => writeOleFile(userDataDir(), id, 'ole-call.json', JSON.stringify(memory, null, 2), filesKey()),
+    loadCall: (id) => { const text = readOleFile(userDataDir(), id, 'ole-call.json', filesKey()); return text != null ? savedCallMemory(JSON.parse(text)) : null },
     // the organization the call matched, for the title written after it (#154)
-    saveOrg: (id, org) => writeFileSync(oleMeetingFile(userDataDir(), id, 'ole-org.json'), JSON.stringify({ org })),
-    loadOrg: (id) => { const p = oleMeetingFile(userDataDir(), id, 'ole-org.json'); if (!existsSync(p)) return null; const o: unknown = JSON.parse(readFileSync(p, 'utf8')); return o && typeof o === 'object' && typeof (o as { org?: unknown }).org === 'string' ? (o as { org: string }).org : null },
-    saveBriefing: (id, text) => writeFileSync(oleMeetingFile(userDataDir(), id, 'ole-briefing.md'), text),
-    loadBriefing: (id) => { const p = oleMeetingFile(userDataDir(), id, 'ole-briefing.md'); return existsSync(p) ? readFileSync(p, 'utf8').slice(0, 50_000) : '' },
+    saveOrg: (id, org) => writeOleFile(userDataDir(), id, 'ole-org.json', JSON.stringify({ org }), filesKey()),
+    loadOrg: (id) => { const text = readOleFile(userDataDir(), id, 'ole-org.json', filesKey()); if (text == null) return null; const o: unknown = JSON.parse(text); return o && typeof o === 'object' && typeof (o as { org?: unknown }).org === 'string' ? (o as { org: string }).org : null },
+    saveBriefing: (id, text) => writeOleFile(userDataDir(), id, 'ole-briefing.md', text, filesKey()),
+    loadBriefing: (id) => (readOleFile(userDataDir(), id, 'ole-briefing.md', filesKey()) ?? '').slice(0, 50_000),
     // the call's bullets turns, for Export for replay (#70): on this Mac only
-    saveTurns: (id, call) => writeFileSync(oleMeetingFile(userDataDir(), id, 'ole-turns.json'), JSON.stringify(call), { mode: 0o600 }),
+    saveTurns: (id, call) => writeOleFile(userDataDir(), id, 'ole-turns.json', JSON.stringify(call), filesKey()),
     loadTurns: (id) => {
-      const path = oleMeetingFile(userDataDir(), id, 'ole-turns.json')
-      return existsSync(path) ? parseRecordedCall(JSON.parse(readFileSync(path, 'utf8'))) : null
+      const text = readOleFile(userDataDir(), id, 'ole-turns.json', filesKey())
+      return text != null ? parseRecordedCall(JSON.parse(text)) : null
     },
     meetingForExport: (id) => {
       const m = store.meeting(id)
@@ -656,9 +660,9 @@ app.whenReady().then(() => {
       return 'saved'
     },
     load: (id) => {
-      const path = oleMeetingFile(userDataDir(), id, 'ole-bullets.json')
-      if (!existsSync(path)) return []
-      const list: unknown = JSON.parse(readFileSync(path, 'utf8'))
+      const text = readOleFile(userDataDir(), id, 'ole-bullets.json', filesKey())
+      if (text == null) return []
+      const list: unknown = JSON.parse(text)
       return Array.isArray(list) ? list.slice(0, 500).filter((b): b is { id: string; text: string; source: string; at: number } =>
         !!b && typeof b === 'object' && typeof b.id === 'string' && typeof b.text === 'string' && typeof b.source === 'string' && typeof b.at === 'number') : []
     },
@@ -746,7 +750,15 @@ app.whenReady().then(() => {
     notes.refresh(id)
   })
   // each meeting's audio lives in its own folder; a crash keeps what was recorded up to the last 5 s flush
-  hookCapture({ dirOf: (id) => join(userDataDir(), 'meetings', id), onStart: onMeetingStart, onStop: onMeetingStop, speech: (id) => speechLocaleFor(id),
+  // Ole (#204): in an encrypted run the recorder writes into its own working folder (0700), sealed into the meeting's folder when it ends
+  const recordingDirOf = (id: string) => {
+    if (!filesKey()) return join(userDataDir(), 'meetings', id)
+    const dir = workDirOf(userDataDir(), id)
+    makeWorkDir(dir)
+    return dir
+  }
+  hookCapture({ dirOf: (id) => recordingDirOf(id), onStart: onMeetingStart, onStop: onMeetingStop, speech: (id) => speechLocaleFor(id),
+    seal: async (id, dir) => { const key = filesKey(); if (key && dir !== join(userDataDir(), 'meetings', id)) await sealRecording(dir, join(userDataDir(), 'meetings', id), key, (m, e) => console.warn('DATA', m, e ?? '')) },
     mic: () => loadSettings(settingsFile).mic ?? null,
     // recording that can't go on ends the meeting, with the notes kept
     stopMeeting: (id) => { stopMeeting(id) } })
@@ -835,8 +847,10 @@ app.whenReady().then(() => {
       const tracks: Partial<Record<'me'|'them',AsyncIterable<Float32Array>>> = {}
       for(const track of ['me','them'] as const) {
         const file=trackFile(meetingDir(id),track,audioKinds)
-        if(file?.endsWith('.wav'))tracks[track]=uploadedAudio(file)
-        else if(file)tracks[track]=helperDecode(audioHelperPath(),file)
+        // Ole (#204): a sealed track is decrypted as it is read, straight into the decoder; never a plain copy on disk
+        const sealed=file?await openSealedTrack(file,filesKey()):null
+        if(file?.endsWith('.wav'))tracks[track]=uploadedAudio(file,sealed?.range(44))
+        else if(file)tracks[track]=helperDecode(audioHelperPath(),file,sealed?.range())
       }
       return tracks
     },
@@ -847,6 +861,7 @@ app.whenReady().then(() => {
   })
   const uploads = hookAudioUploads({
     root: join(userDataDir(), 'meetings'), store, window: () => win, exiting: () => allowQuit,
+    seal: async (src, dest) => { const key = filesKey(); if (key) { await sealVerifiedTo(src, dest, key); await rm(src, { force: true }) } else await rename(src, dest) },
     recording: () => !!activeMeeting() || !!resumingId || finishing,
     prepared: id => {void savedTranscriptions.start(id)}, changed: () => win?.webContents.send('meetings:changed'),
   })
@@ -884,7 +899,10 @@ app.whenReady().then(() => {
       clearTimeout(timer)
       await rejoined
       if (finishing || !store.meeting(id)) return { error: 'failed' }
-      const append = await prepareAppend(join(userDataDir(), 'meetings', id))
+      // Ole (#204): a sealed recording is opened into the working folder the recorder appends in (sealed again when it ends)
+      const resumeKey = filesKey()
+      if (resumeKey) await openForResume(join(userDataDir(), 'meetings', id), recordingDirOf(id), resumeKey)
+      const append = await prepareAppend(resumeKey ? recordingDirOf(id) : join(userDataDir(), 'meetings', id))
       // Deleted audio must not restart a retained transcript at zero.
       if (!append.startMs) append.startMs = store.segments(id, { hidden: true }).reduce((end, s) => Math.max(end, s.endMs), Math.max(append.startMs, store.meeting(id)?.durationMs ?? 0))
       // Another explicit start may have happened while the old files were settling.
@@ -898,6 +916,8 @@ app.whenReady().then(() => {
       return { error: 'failed' }
     } finally {
       clearTimeout(timer); resumingId = null; analysis.release(!started)
+      // Ole (#204): a resume that never started leaves no decrypted tracks in the working folder
+      if (!started && filesKey()) await rm(workDirOf(userDataDir(), id), { recursive: true, force: true }).catch(() => {})
     }
   })
   // Both Ask surfaces share saved conversations and the same recording-first model queue.
@@ -953,7 +973,8 @@ app.whenReady().then(() => {
   const audioKinds: AudioExt[] = isFake() && process.env.YOGURT_FAKE_AUDIO_M4A === '1' ? ['m4a'] : audioExts(process.platform, isFake())
   const meetingDir = (id: string) => join(userDataDir(), 'meetings', id)
   const finishedMeeting = (id: string) => { const m = store.meeting(id); return !!m && m.state !== 'recording' }
-  protocol.handle(AUDIO_SCHEME, createAudioHandler({ dirOf: meetingDir, known: finishedMeeting, ready: async (id) => { await rejoined; await recordingSettled(id); if (isFake()) await waitForFakeAudioMetadata() }, exts: audioKinds }))
+  protocol.handle(AUDIO_SCHEME, createAudioHandler({ dirOf: meetingDir, known: finishedMeeting, ready: async (id) => { await rejoined; await recordingSettled(id); if (isFake()) await waitForFakeAudioMetadata() }, exts: audioKinds,
+    sealed: (file) => openSealedTrack(file, filesKey()) }))
   ipcMain.handle('audio:delete', (_e, id: unknown) => isId(id) ? removeRecording(id) : 'missing')
   ipcMain.handle('audio:tracks', async (_e, id: unknown) => {
     if (!isId(id) || !finishedMeeting(id)) return []
@@ -971,13 +992,14 @@ app.whenReady().then(() => {
   void clearStaging(backupStaging)
   hookBackup({ db: store.db, meetingsDir: join(userDataDir(), 'meetings'), staging: backupStaging, window: () => win, recording: () => !!activeMeeting() || !!resumingId,
     changed: () => { win?.webContents.send('meetings:changed'); win?.webContents.send('conversations:list', conversations.list()); void indexer.refresh(); folderSuggestions.refresh() },
-    beforeExport: () => { notes.retryDrafts(); return notes.pendingDraftId() } })
+    beforeExport: () => { notes.retryDrafts(); return notes.pendingDraftId() }, filesKey })
   void hookMcp({
     store, profile: userDataDir(), me, version: app.getVersion(),
     enabled: () => !!loadSettings(settingsFile).aiApps, setEnabled: (on) => { updateSettings(settingsFile, { aiApps: on || undefined }) },
     audio: async (id) => {
       await rejoined; await recordingSettled(id)
-      return (['me', 'them'] as const).flatMap((track) => { const path = trackFile(meetingDir(id), track, audioKinds); return path ? [{ track, path }] : [] })
+      // Ole (#204): a sealed recording has no file another app could open
+      return (['me', 'them'] as const).flatMap((track) => { const path = trackFile(meetingDir(id), track, audioKinds); return path && !isSealedFile(path) ? [{ track, path }] : [] })
     },
     send: (clients) => win?.webContents.send('mcp:clients', clients),
   })
@@ -998,12 +1020,23 @@ app.whenReady().then(() => {
     if (known(id) && instruction !== undefined && !transcriptionBusy(store.meeting(id)?.transcriptionState)) void notes.writeAgain(id, instruction, true)
   })
   app.on('will-quit', () => engine.dispose())
+  // Ole (#204): after the joins, recordings a quit or crash left in working folders are sealed, then the one-time
+  // migration seals every plain file still in a meeting's folder (each verified before it replaces the original)
+  const settleSealing = async () => {
+    const key = filesKey()
+    if (!key) return
+    const log = (m: string, e?: unknown) => console.warn('DATA', m, e ?? '')
+    const busy = (id: string) => activeMeeting()?.id === id || resumingId === id
+    await settleWorkFolders(userDataDir(), { key, join: joinParts, skip: (id) => busy(id) || !store.meeting(id), log })
+    const r = await migrateMeetingFolders(join(userDataDir(), 'meetings'), { key, skip: busy, log })
+    if (r.sealed || r.failed || r.waiting) console.info('DATA', `meeting files sealed: ${r.sealed}, failed and kept as they were: ${r.failed}, folders waiting for a join: ${r.waiting}`)
+  }
   // an earlier quit or crash may have left parts unjoined: try again now
   const rejoined = rejoinInterrupted(join(userDataDir(), 'meetings'), async dir => {
     const id = basename(dir), meeting = store.meeting(id)
     if (!meeting || meeting.trashedAt != null || activeMeeting() || resumingId) return
     await joinParts(dir)
-  })
+  }).then(() => settleSealing())
   // meetings whose notes a quit or crash cut short: caught up once the models are ready, one at a time
   let caughtUp = false
   // and meetings not in the library yet (or changed since) are indexed, once nothing else is waiting

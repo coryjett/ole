@@ -48,12 +48,18 @@ fn decode(path: &str) {
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let mut down = resample::Down3::new();
     let mut buf: Vec<f32> = Vec::new();
-    let read = ogg_opus::decode(Path::new(path), |s| {
+    let sink = |s: &[f32]| {
         buf.clear();
         down.process(s, &mut buf);
         let bytes: Vec<u8> = buf.iter().flat_map(|x| x.to_le_bytes()).collect();
         out.write_all(&bytes)
-    });
+    };
+    // Ole (#204): decode - takes the file's bytes on stdin (a recording sealed at rest, decrypted by Yogurt as it reads)
+    let read = if path == "-" {
+        let mut b = Vec::new();
+        if let Err(e) = std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut b) { fail(&format!("can't read the audio on stdin: {e}")) }
+        ogg_opus::decode_from(std::io::Cursor::new(b), "stdin", sink)
+    } else { ogg_opus::decode(Path::new(path), sink) };
     if let Err(e) = read.and_then(|_| out.flush()) { fail(&format!("can't decode {path}: {e}")) }
 }
 

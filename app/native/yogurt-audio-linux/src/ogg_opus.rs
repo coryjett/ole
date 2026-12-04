@@ -120,8 +120,13 @@ pub fn info(path: &Path) -> io::Result<Info> {
 
 /// Decodes a file into 48 kHz mono, giving the audio to sink in pieces; returns how many samples there were.
 /// A file a crash cut short gives what it has.
-pub fn decode(path: &Path, mut sink: impl FnMut(&[f32]) -> io::Result<()>) -> io::Result<u64> {
-    let mut r = PacketReader::new(BufReader::new(File::open(path)?));
+pub fn decode(path: &Path, sink: impl FnMut(&[f32]) -> io::Result<()>) -> io::Result<u64> {
+    decode_from(BufReader::new(File::open(path)?), &path.display().to_string(), sink)
+}
+
+/// decode, from any reader (Ole #204: a sealed recording, decrypted by Yogurt, comes in on stdin); name is for messages
+pub fn decode_from<R: io::Read + io::Seek>(input: R, name: &str, mut sink: impl FnMut(&[f32]) -> io::Result<()>) -> io::Result<u64> {
+    let mut r = PacketReader::new(input);
     let first = r.read_packet().map_err(bad)?.ok_or_else(|| bad("empty file"))?;
     let (channels, pre_skip) = head(&first.data)?;
     let ch = if channels >= 2 { Channels::Stereo } else { Channels::Mono };
@@ -131,9 +136,9 @@ pub fn decode(path: &Path, mut sink: impl FnMut(&[f32]) -> io::Result<()>) -> io
     let mut mono = Vec::with_capacity(5760);
     let (mut decoded, mut given, mut tags) = (0u64, 0u64, false);
     loop {
-        let p = match r.read_packet() { Ok(Some(p)) => p, Ok(None) => break, Err(e) => { eprintln!("{}: stops early: {e}", path.display()); break } };
+        let p = match r.read_packet() { Ok(Some(p)) => p, Ok(None) => break, Err(e) => { eprintln!("{name}: stops early: {e}"); break } };
         if !tags { tags = true; if p.data.starts_with(b"OpusTags") { continue } }
-        let n = match dec.decode_float(&p.data, &mut pcm, false) { Ok(n) => n, Err(e) => { eprintln!("{}: bad packet: {e}", path.display()); break } };
+        let n = match dec.decode_float(&p.data, &mut pcm, false) { Ok(n) => n, Err(e) => { eprintln!("{name}: bad packet: {e}"); break } };
         mono.clear();
         for i in 0..n { mono.push(if nch == 2 { (pcm[2 * i] + pcm[2 * i + 1]) / 2.0 } else { pcm[i] }) }
         let start = decoded;
@@ -187,6 +192,10 @@ mod tests {
         w.finish().unwrap();
         let mut all = Vec::new();
         decode(&p, |s| { all.extend_from_slice(s); Ok(()) }).unwrap();
+        // Ole (#204): the same bytes from memory (decode -, stdin) decode to exactly the same samples
+        let mut mem = Vec::new();
+        decode_from(io::Cursor::new(std::fs::read(&p).unwrap()), "stdin", |s| { mem.extend_from_slice(s); Ok(()) }).unwrap();
+        assert_eq!(mem, all);
         let first = all.iter().position(|v| v.abs() > 0.05).unwrap();
         assert!((first as i64 - 48000).abs() < 480, "tone starts at {first}");
         let rms = (all[50000..90000].iter().map(|v| v * v).sum::<f32>() / 40000.0).sqrt();
