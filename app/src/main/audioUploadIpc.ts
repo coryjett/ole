@@ -1,12 +1,10 @@
 import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
-import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
 import { t } from '../shared/i18n'
 import { createAudioUploads } from './audioUpload'
 export function hookAudioUploads(d:Omit<Parameters<typeof createAudioUploads>[0],'send'>&{window:()=>BrowserWindow|null|undefined; exiting:()=>boolean}) {
   const uploads=createAudioUploads({...d,send:(owner,token,status)=>{const win=d.window();if(win?.webContents.id===owner)win.webContents.send('audio-upload:status',token,status)}})
   d.store.interruptAudioPreparations()
-  const cleaned=rm(join(d.root,'.uploads'),{recursive:true,force:true})
+  const cleaned=uploads.clearStaging()
   const watched=new Map<number,number>()
   const owner=(e:IpcMainInvokeEvent)=>{if(e.sender!==d.window()?.webContents)throw new Error('Audio uploads belong to the main window');return e.sender.id}
   ipcMain.handle('audio-upload:pick',async e=>{
