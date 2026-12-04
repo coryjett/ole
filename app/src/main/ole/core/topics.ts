@@ -1,12 +1,13 @@
 // Ole: the main topics of a live call (#184): a short list, 3 to 6 lines, of the themes covered so far, newest last,
-// each with the call time it first came up and the bullets that belong to it. Built from the call's bullets and
-// transcript by the same assistant the bullets use, at most once every few minutes of call time and only when there
-// are new bullets since the last refresh. A refresh replaces the list; a failed one keeps it and never shows an error.
+// each with the call time it first came up and the bullets that belong to it. Updated in place (#198): a refresh sends
+// the topics so far, the lines since the last refresh and only the bullets new since then, never the whole call, and
+// the reply's bullets join the ones each topic already had. At most every 30 s of call time and only when there are
+// new bullets. A failed refresh keeps the list and never shows an error.
 import type { ChatFn, TranscriptLine } from './bullets'
 import type { OleBullet, OleTopic } from './types'
 
-/** at most one refresh this often (call time) */
-export const TOPICS_EVERY_MS = 3 * 60_000
+/** at most one refresh this often (call time): 30 s, #198's target, since a refresh only sends what is new */
+export const TOPICS_EVERY_MS = 30_000
 /** topics kept */
 export const TOPICS_MAX = 6
 /** a topic's title is cut to this */
@@ -18,11 +19,11 @@ const LINES_IN_PROMPT = 160
 
 export const TOPICS_SYSTEM = [
   'You keep the list of the main topics of a live call for the user, who is on it.',
-  'Given the topics so far, the call summary, the newest part of the conversation and the context bullets shown during the call (each with an id), reply with JSON only:',
+  'Given the topics so far, the call summary, the newest part of the conversation and the context bullets shown since the last update (each with an id), reply with JSON only:',
   '{"topics":[{"title":"...","since":"m:ss","bullets":["b1","b4"]}]}',
   `"topics": 3 to ${TOPICS_MAX} themes the call has covered so far, oldest first and newest last. A title is a short phrase of at most 6 words, like "Registry before governance" or "NDA before pricing". Keep an earlier title in the same words while it still fits.`,
   '"since": when the topic first came up, from the transcript times ([m:ss]). Keep the earlier time for a topic already listed.',
-  '"bullets": the ids of the bullets that belong to the topic. A bullet goes under one topic at most; leave out bullets that fit none.',
+  '"bullets": the ids of the new bullets that belong to the topic; the bullets a topic already has stay with it. A bullet goes under one topic at most; leave out bullets that fit none.',
   'Never invent anything.',
 ].join('\n')
 
@@ -92,7 +93,22 @@ export type TopicTracker = {
  * the first refresh comes no sooner than everyMs into the call. bullets: the call's bullets as they are now;
  * summary: the running summary text, '' when none.
  */
-export function createTopicTracker(o: { chat: ChatFn; bullets: () => readonly OleBullet[]; summary?: () => string; now?: () => number; startedAt?: number; everyMs?: number; onChange?: (topics: OleTopic[]) => void }): TopicTracker {
+/**
+ * The reply's topics joined to the ones before (#198): a topic the reply keeps (same title) keeps its bullets, with the
+ * new ones after them; a bullet stays under the first topic that has it.
+ */
+export function mergeTopics(next: readonly OleTopic[], previous: readonly OleTopic[]): OleTopic[] {
+  const seen = new Set<string>()
+  return next.map(t => {
+    const before = previous.find(p => p.id === t.id)
+    const ids = [...(before?.bulletIds ?? []), ...t.bulletIds].filter(id => !seen.has(id) && (seen.add(id), true))
+    return { ...t, bulletIds: ids }
+  })
+}
+
+export function createTopicTracker(o: { chat: ChatFn; bullets: () => readonly OleBullet[]; summary?: () => string; now?: () => number; startedAt?: number; everyMs?: number; onChange?: (topics: OleTopic[]) => void
+  /** a refresh landed (#198): the lines it covered, oldest first */
+  onRefreshed?: (covered: readonly TranscriptLine[]) => void }): TopicTracker {
   const now = o.now ?? Date.now
   const every = o.everyMs ?? TOPICS_EVERY_MS
   const startedAt = o.startedAt ?? now()
@@ -116,7 +132,8 @@ export function createTopicTracker(o: { chat: ChatFn; bullets: () => readonly Ol
     lines = []
     seen = new Set(bullets.map(b => b.id))
     try {
-      const offered = [...bullets].sort((a, b) => a.at - b.at).slice(-BULLETS_IN_PROMPT)
+      // only the bullets new since the last refresh (#198): the earlier ones already sit under their topics
+      const offered = [...bullets].filter(b => !before.has(b.id)).sort((a, b) => a.at - b.at).slice(-BULLETS_IN_PROMPT)
       const summary = (() => { try { return o.summary?.() ?? '' } catch { return '' } })()
       const reply = await o.chat({ messages: [
         { role: 'system', content: TOPICS_SYSTEM },
@@ -124,12 +141,12 @@ export function createTopicTracker(o: { chat: ChatFn; bullets: () => readonly Ol
           `Topics so far:\n${current.length ? current.map(t => `- ${t.title} (since ${clock(t.at)})`).join('\n') : '(none yet)'}`,
           summary.trim() ? `The call so far (summary):\n${summary.trim()}` : '',
           `Newest part of the call:\n${taken.length ? taken.slice(-LINES_IN_PROMPT).map(l => `[${clock(l.startMs)}] ${l.speaker}: ${l.text}`).join('\n') : '(nothing new)'}`,
-          `Bullets:\n${offered.map(b => `- ${b.id}: ${clip(line(b.text), 200)}`).join('\n')}`,
+          `Bullets new since the last update:\n${offered.length ? offered.map(b => `- ${b.id}: ${clip(line(b.text), 200)}`).join('\n') : '(none)'}`,
         ].filter(Boolean).join('\n\n') },
       ], response_format: { type: 'json_object' } })
       const next = parseTopics(reply.content, { bullets, previous: current, startedAt, fallbackAt: Math.max(0, now() - startedAt) })
       if (!next) throw new Error('unreadable topics')
-      if (!stopped) { current = next; o.onChange?.(current) }
+      if (!stopped) { current = mergeTopics(next, current); o.onChange?.(current); try { o.onRefreshed?.(taken) } catch { /* measuring never breaks a refresh */ } }
     } catch {
       // the list stays as it was, never an error card; these lines and bullets count again for the next refresh
       if (!stopped) { lines = [...taken, ...lines].slice(-400); seen = before }

@@ -1,12 +1,14 @@
 // Ole's data at rest (#201): the database is SQLCipher, keyed from the keystore; an old plain one is encrypted on first
 // launch; a database that can't be opened is never replaced by a new empty one.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { openStore, type Store } from '../../src/main/store'
 import { fileKind, openDb, plainSnapshot, LockedDatabaseError } from '../../src/main/sqlite'
+import { createContextDb } from '../../src/main/ole/core/contextDb'
+import { createAccountStore } from '../../src/main/ole/core/accountStore'
 import { backupOf, clearEncrypting, dataEncrypted, encryptDatabase, KEY_FILE, openSiblingDatabase, openDataStore, verifyCopy, type Keystore, type OpenOptions } from '../../src/main/ole/yogurt/dataProtection'
 
 const LINE = 'Quarterly zanzibar forecast is confidential'
@@ -362,5 +364,119 @@ describe('Ole\'s other databases (#198\'s ole-context.db)', () => {
     expect(r.ok && r.encrypted).toBe(false)
     expect(openSiblingDatabase(join(dir, 'ole-context.db'))).toBeNull()
     expect(existsSync(join(dir, 'ole-context.db'))).toBe(false)
+  })
+
+  it('a plain one that can\'t be encrypted: logged without its message, deleted when it is a cache, else reported', () => {
+    const logged: string[] = [], warned: string[] = []
+    const r = openDataStore({ file, keystore: keystore(), askPlain: () => 'plain', warn: (w, left) => warned.push(`${w} ${JSON.stringify(left)}`), log: (m, e) => logged.push(`${m} ${String(e ?? '')}`) })
+    if (r.ok) stores.push(r.store)
+    expect(r.ok && r.encrypted).toBe(true)
+    const plainSibling = (name: string) => {
+      const f = join(dir, name)
+      const old = new DatabaseSync(f)
+      old.exec("CREATE TABLE ole_records (result TEXT); INSERT INTO ole_records VALUES ('prefetched quokka revenue')")
+      old.close()
+      // a folder where the encrypted copy goes: encrypting refuses, with the path in its message
+      mkdirSync(`${f}.encrypting`)
+      return f
+    }
+    const cache = plainSibling('ole-context.db')
+    expect(openSiblingDatabase(cache, { cache: true })).toBeNull()
+    expect(existsSync(cache)).toBe(false)
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).not.toContain('refusing')
+    expect(logged[0]).not.toContain(dir)
+    expect(warned).toEqual([])
+
+    const kept = plainSibling('other.db')
+    expect(openSiblingDatabase(kept)).toBeNull()
+    expect(fileKind(kept)).toBe('plain')
+    expect(warned).toEqual([`plain-copy-left ${JSON.stringify({ path: kept, why: 'not-verified', of: 'sibling' })}`])
+  })
+
+  /** an encrypted run (stores are closed by afterEach) with what openSiblingDatabase reports */
+  const encryptedRun = () => {
+    const logged: string[] = [], warned: Array<{ path: string; why: string; of?: string }> = []
+    const r = openDataStore({ file, keystore: keystore(), askPlain: () => 'plain', warn: (_w, left) => warned.push(left), log: (m, e) => logged.push(`${m} ${String(e ?? '')}`) })
+    if (r.ok) stores.push(r.store)
+    expect(r.ok && r.encrypted).toBe(true)
+    return { logged, warned }
+  }
+  const plainDb = (f: string, rows: string[]) => {
+    const db = new DatabaseSync(f)
+    db.exec('CREATE TABLE ole_records (result TEXT)')
+    for (const row of rows) db.prepare('INSERT INTO ole_records VALUES (?)').run(row)
+    db.close()
+  }
+
+  it('a plain backup an earlier crash left beside a cache is removed on the next open, verified or not', () => {
+    const { warned } = encryptedRun()
+    const ctx = join(dir, 'ole-context.db')
+    plainDb(ctx, ['prefetched quokka revenue'])
+    openSiblingDatabase(ctx, { cache: true })!.close()
+    expect(fileKind(ctx)).toBe('encrypted')
+    // a crash after the swap: the plain backup is still there and matches the encrypted file
+    plainDb(backupOf(ctx), ['prefetched quokka revenue'])
+    openSiblingDatabase(ctx, { cache: true })!.close()
+    expect(existsSync(backupOf(ctx))).toBe(false)
+    // one that doesn't match (the cache moved on since): still only a cache, so it goes too
+    plainDb(backupOf(ctx), ['older quokka', 'and more'])
+    const db = openSiblingDatabase(ctx, { cache: true })!
+    expect(db.prepare('SELECT result FROM ole_records').all()).toEqual([{ result: 'prefetched quokka revenue' }])
+    db.close()
+    expect(existsSync(backupOf(ctx))).toBe(false)
+    expect(warned).toEqual([])
+  })
+
+  it('a plain backup beside a sibling that is not a cache is kept and reported unless it verifies', () => {
+    const { warned } = encryptedRun()
+    const other = join(dir, 'other.db')
+    plainDb(other, ['a'])
+    openSiblingDatabase(other)!.close()
+    plainDb(backupOf(other), ['a', 'b'])
+    openSiblingDatabase(other)!.close()
+    expect(fileKind(backupOf(other))).toBe('plain')
+    expect(warned).toEqual([{ path: backupOf(other), why: 'not-verified', of: 'sibling' }])
+  })
+
+  it.skipIf(process.platform === 'win32')('a cache whose plain pieces can\'t be deleted is reported, path by path', () => {
+    const { warned } = encryptedRun()
+    const sub = join(dir, 'locked')
+    mkdirSync(sub)
+    const ctx = join(sub, 'ole-context.db')
+    plainDb(ctx, ['prefetched quokka revenue'])
+    plainDb(backupOf(ctx), ['older quokka'])
+    // a folder Ole can't write in: encrypting fails, and so does deleting
+    chmodSync(sub, 0o555)
+    try {
+      expect(openSiblingDatabase(ctx, { cache: true })).toBeNull()
+      expect(warned).toEqual([
+        { path: ctx, why: 'delete-failed', of: 'sibling' },
+        { path: backupOf(ctx), why: 'delete-failed', of: 'sibling' },
+      ])
+    } finally { chmodSync(sub, 0o755) }
+  })
+
+  it('back Ole\'s context store: encrypted on disk while the run is, in memory only while it is not', () => {
+    const file = join(dir, 'ole-context.db')
+    const { r } = open()
+    expect(r.ok && r.encrypted).toBe(true)
+    const ctx = createContextDb({ file, open: (f) => openSiblingDatabase(f, { cache: true }), memory: () => openDb(':memory:'), log: () => {} })
+    createAccountStore({ db: ctx, now: () => 0 }).save('Acme', [{ name: 'src__get', server: 'S', serverId: 's', tool: 'get', args: {}, result: 'prefetched quokka revenue', at: 0 }], null)
+    expect(ctx.get().persistent).toBe(true)
+    ctx.close()
+    if (r.ok) r.store.close()
+    expect(fileKind(file)).toBe('encrypted')
+    expect(readFileSync(file).includes('quokka')).toBe(false)
+
+    rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true })
+    const plainRun = open({ keystore: keystore(false) })
+    expect(plainRun.r.ok && plainRun.r.encrypted).toBe(false)
+    const mem = createContextDb({ file, open: (f) => openSiblingDatabase(f, { cache: true }), memory: () => openDb(':memory:'), log: () => {} })
+    createAccountStore({ db: mem, now: () => 0 }).save('Acme', [{ name: 'src__get', server: 'S', serverId: 's', tool: 'get', args: {}, result: 'x', at: 0 }], null)
+    expect(mem.get().persistent).toBe(false)
+    mem.close()
+    if (plainRun.r.ok) plainRun.r.store.close()
+    expect(existsSync(file)).toBe(false)
   })
 })

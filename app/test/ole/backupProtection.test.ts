@@ -43,10 +43,10 @@ describe('a sealed backup', { timeout: 20_000 }, () => {
     expect(readdirSync(staging)).toEqual([])
 
     const into = plain(), intoStaging = join(tmp(), 'staging')
-    expect(await importBackup({ db: into.db, meetingsDir: tmp(), zip: out, staging: intoStaging })).toEqual({ ok: false, error: 'passphrase' })
-    expect(await importBackup({ db: into.db, meetingsDir: tmp(), zip: out, staging: intoStaging, passphrase: 'not the passphrase' })).toEqual({ ok: false, error: 'wrong-passphrase' })
+    expect(await importBackup({ db: into.db, meetingsDir: tmp(), zip: out, staging: intoStaging, cost: COST })).toEqual({ ok: false, error: 'passphrase' })
+    expect(await importBackup({ db: into.db, meetingsDir: tmp(), zip: out, staging: intoStaging, passphrase: 'not the passphrase', cost: COST })).toEqual({ ok: false, error: 'wrong-passphrase' })
     expect(into.meetings({ limit: 10 })).toEqual([])
-    expect(await importBackup({ db: into.db, meetingsDir: tmp(), zip: out, staging: intoStaging, passphrase: PASS })).toEqual({ ok: true, added: 1, skipped: 0 })
+    expect(await importBackup({ db: into.db, meetingsDir: tmp(), zip: out, staging: intoStaging, passphrase: PASS, cost: COST })).toEqual({ ok: true, added: 1, skipped: 0 })
     expect(into.segments(m.id).map((l) => l.text)).toEqual([`We went over the ${SECRET}`])
     expect(into.search('pangolin', 10).map((h) => h.meetingId)).toEqual([m.id])
     expect(readdirSync(intoStaging)).toEqual([])
@@ -60,7 +60,7 @@ describe('a sealed backup', { timeout: 20_000 }, () => {
     bytes[bytes.length - 40] ^= 0xff
     writeFileSync(out, bytes)
     const into = plain()
-    expect(await importBackup({ db: into.db, meetingsDir: tmp(), zip: out, staging: join(tmp(), 'st'), passphrase: PASS })).toEqual({ ok: false, error: 'wrong-passphrase' })
+    expect(await importBackup({ db: into.db, meetingsDir: tmp(), zip: out, staging: join(tmp(), 'st'), passphrase: PASS, cost: COST })).toEqual({ ok: false, error: 'wrong-passphrase' })
     expect(into.meetings({ limit: 10 })).toEqual([])
   })
 
@@ -68,10 +68,30 @@ describe('a sealed backup', { timeout: 20_000 }, () => {
     const d = tmp(), src = join(d, 'plain.bin'), sealed = join(d, 'sealed'), back = join(d, 'back.bin')
     writeFileSync(src, Buffer.concat([Buffer.from(SECRET), Buffer.alloc(300_000, 7)]))
     await sealBackup(src, sealed, PASS, COST)
-    await expect(openBackup(sealed, back, 'wrong passphrase')).rejects.toBeInstanceOf(WrongPassphraseError)
+    await expect(openBackup(sealed, back, 'wrong passphrase', COST)).rejects.toBeInstanceOf(WrongPassphraseError)
     expect(existsSync(back)).toBe(false)
-    await openBackup(sealed, back, PASS)
+    await openBackup(sealed, back, PASS, COST)
     expect(readFileSync(back).equals(readFileSync(src))).toBe(true)
+  })
+
+  it('a cost in the file other than Ole\'s is refused before any key is derived', async () => {
+    const d = tmp(), src = join(d, 'plain.bin'), sealed = join(d, 'sealed'), back = join(d, 'back.bin')
+    writeFileSync(src, SECRET)
+    await sealBackup(src, sealed, PASS, COST)
+    const costAt = 8 // after the 8-byte magic
+    for (const crafted of [22, 30, COST + 1, COST - 1]) {
+      const bytes = readFileSync(sealed)
+      bytes[costAt] = crafted
+      const file = join(d, `crafted-${crafted}`)
+      writeFileSync(file, bytes)
+      const t0 = performance.now()
+      await expect(openBackup(file, back, PASS, COST)).rejects.toBeInstanceOf(WrongPassphraseError)
+      // scrypt at 2^22 would take seconds and 4 GiB; refused at once instead
+      expect(performance.now() - t0).toBeLessThan(1000)
+      expect(existsSync(back)).toBe(false)
+    }
+    // the app's own cost is what it pins: a test-cost file is refused there too
+    await expect(openBackup(sealed, back, PASS)).rejects.toBeInstanceOf(WrongPassphraseError)
   })
 })
 

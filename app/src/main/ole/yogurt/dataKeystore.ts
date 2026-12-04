@@ -36,7 +36,7 @@ const LOCKED: Record<'no-key' | 'keystore' | 'wrong-key', string> = {
 export function openOleDataStore(o: { file: string; fake: boolean }): Store | null {
   const r = openDataStore({
     file: o.file, keystore: systemKeystore, fake: o.fake,
-    log: (message, error) => console.warn('DATA', message, error instanceof Error ? error.message : ''),
+    log: (message, error) => console.warn('DATA', message, typeof error === 'string' ? error : error instanceof Error ? error.message : ''),
     askPlain: (why) => {
       // Retry is the default; Escape quits; running unencrypted is never the default
       const answer = dialog.showMessageBoxSync(why === 'no-keystore' ? {
@@ -53,6 +53,17 @@ export function openOleDataStore(o: { file: string; fake: boolean }): Store | nu
       return answer === 0 ? 'retry' : answer === 2 ? 'plain' : 'quit'
     },
     warn: (_what, left) => {
+      if (left.of === 'sibling') {
+        // #198's ole-context.db: account details and docs Ole fetched, refetched as needed
+        dialog.showMessageBoxSync({
+          type: 'warning', title: 'Unencrypted call data is still on disk',
+          message: 'Ole couldn\'t encrypt or delete an older, unencrypted file of account details and docs it fetched for calls. This run keeps them in memory only.',
+          detail: `The file is ${left.path}. You can delete it: Ole fetches what it needs again.`,
+          buttons: ['OK'], noLink: true,
+        })
+        shell.showItemInFolder(left.path)
+        return
+      }
       dialog.showMessageBoxSync({
         type: 'warning', title: 'An unencrypted copy of your meetings is still on disk',
         message: left.why === 'delete-failed'

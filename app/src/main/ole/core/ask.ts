@@ -5,7 +5,7 @@ import { correctionsPart } from './corrections'
 import type { OleCorrection, OleTool, PreparedContext } from './types'
 import { toOpenAiTools } from './tools'
 import type { CallToolFn, ChatFn, ChatMessage, TranscriptLine } from './bullets'
-import { anonymityFor, callKey, hasMatchedRecord, latestNotes, noRecordRule, readableSource, SOURCE_ANONYMITY } from './bullets'
+import { anonymityFor, callKey, contextMaterial, hasMatchedRecord, latestNotes, localPart, noRecordRule, readableSource, SOURCE_ANONYMITY } from './bullets'
 import { anonymizeSourceLink } from './anonymize'
 import { linkAndLabel, receivedUrls } from './links'
 
@@ -58,10 +58,16 @@ export async function answerQuestion(o: {
   mentioned?: boolean
   /** the user pressed Stop (#122): every chat and lookup is cancelled, and answerQuestion rejects with the abort */
   signal?: AbortSignal
+  /** what the lookup entry point found for this question (#198, finder.ts): local records, docs or servers, with where */
+  found?: string
 }): Promise<{ text: string; source?: string; url?: string; ok: boolean }> {
   // what doesn't change during the call first, so prompt caching covers it (#77)
   const parts = [o.context?.text ? `Briefing:\n${o.context.text}` : 'No briefing.']
+  // the records fetched with the briefing (#198): read before any lookup
+  const local = localPart(o.context)
+  if (local) parts.push(local)
   if (!hasMatchedRecord(o.context)) parts.push(noRecordRule(o.mentioned))
+  if (o.found?.trim()) parts.push(`Looked up for this question (cite the record or page each fact came from):\n${o.found.trim()}`)
   if (o.summary?.trim()) parts.push(`The call so far (summary):\n${o.summary.trim()}`)
   if (o.notes?.trim()) parts.push(`The user's notes so far:\n${latestNotes(o.notes)}`)
   const steer = directionsPart(o.directions)
@@ -110,11 +116,11 @@ export async function answerQuestion(o: {
   const source = typeof parsed.source === 'string' && parsed.source.trim() ? readableSource(parsed.source.trim()).slice(0, 120) : undefined
   // a link is kept only if Ole received that exact address: models invent plausible URLs (#42, #107); a source that is
   // a bare web address becomes a short label taken from the link actually used (#102, #107)
-  const material = `${o.context?.text ?? ''}\n${messages.filter(m => m.role === 'tool').map(m => m.content ?? '').join('\n')}`
+  const material = `${contextMaterial(o.context)}\n${o.found ?? ''}\n${messages.filter(m => m.role === 'tool').map(m => m.content ?? '').join('\n')}`
   const linked = linkAndLabel(typeof parsed.url === 'string' ? parsed.url : undefined, source, receivedUrls(material))
   // the source names no organization but the meeting's own (#109)
   const looked = messages.filter(m => m.role === 'tool').map(m => m.content ?? '')
-  const anon = linked.source ? anonymizeSourceLink(linked.source, linked.url, anonymityFor(o.context, [o.context?.text ?? '', ...looked])) : { source: undefined, url: linked.url }
+  const anon = linked.source ? anonymizeSourceLink(linked.source, linked.url, anonymityFor(o.context, [contextMaterial(o.context), o.found ?? '', ...looked])) : { source: undefined, url: linked.url }
   const url = anon.url
   const shown = anon.source
   return { text, ...(shown ? { source: shown } : {}), ...(url ? { url } : {}), ok: true }

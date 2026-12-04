@@ -142,12 +142,14 @@ export function moveServer<T extends { id: string }>(list: T[], id: string, by: 
   return next
 }
 
-function ServerRow({ server, status, saveKey, onToggle, onRemove, test, onUp, onDown }: {
+function ServerRow({ server, status, saveKey, onToggle, onRemove, test, onUp, onDown, onKnowledge }: {
   server: McpServerConfig; status?: { set: boolean; masked: string }
   saveKey: (name: SecretName, value: string) => Promise<boolean>
   onToggle: () => void; onRemove: () => void; test: (id: string) => Promise<ServerTestResult>
   /** move the server a place up or down the order; absent at that end of the list (#98) */
   onUp?: () => void; onDown?: () => void
+  /** marks the server as shared knowledge (#198): its docs and issues may be cached for every call and account */
+  onKnowledge?: () => void
 }) {
   const [result, setResult] = useState<ServerTestResult | null>(null)
   const [testing, setTesting] = useState(false)
@@ -165,6 +167,10 @@ function ServerRow({ server, status, saveKey, onToggle, onRemove, test, onUp, on
         <p className="settings-label">{server.name}</p>
         <p data-testid={`${id}-url`} className="settings-description">{server.url}</p>
         <p data-testid={`ole-key-${slug(name)}-status`} className="settings-description">Key: {keyStatusText(status)}</p>
+        {onKnowledge && <label className="settings-description" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+          <input data-testid={`${id}-knowledge`} type="checkbox" checked={!!server.knowledge} onChange={onKnowledge} />
+          Shared knowledge: docs, release notes and public issues only, never customer data. Ole keeps its lookups for every call.
+        </label>}
         {result && (
           <TestBadge testId={`${id}-result`} ok={result.ok}
             text={result.ok ? `Connected: ${result.tools} read-only ${result.tools === 1 ? 'tool' : 'tools'}` : (result.error || 'Test failed')} />
@@ -409,6 +415,11 @@ export function OleServers({ api, initialServers, initialStatus, note }: {
   const addServer = (name: string, url: string) => saveServers([...(servers ?? []), { name, url, enabled: true }])
   const toggleServer = (id: string) => void saveServers((servers ?? []).map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)))
   const removeServer = (id: string) => void saveServers((servers ?? []).filter((s) => s.id !== id))
+  const knowledgeServer = (id: string) => void saveServers((servers ?? []).map((s) => {
+    if (s.id !== id) return s
+    const { knowledge: _k, ...rest } = s
+    return s.knowledge ? rest : { ...rest, knowledge: true as const }
+  }))
   // the order is the priority for meetings (#98): saved as the order of the list
   const move = (id: string, by: -1 | 1) => void saveServers(moveServer(servers ?? [], id, by))
   return (
@@ -418,7 +429,7 @@ export function OleServers({ api, initialServers, initialStatus, note }: {
       {(servers?.length ?? 0) > 1 && <div className="settings-row"><p data-testid="ole-servers-order" className="settings-description">Order matters: the first server that knows a meeting supplies its context and the meeting list.</p></div>}
       {servers?.map((s, i) => (
         <ServerRow key={s.id} server={s} status={status?.[`mcp:${s.id}`]} saveKey={saveKey} test={(id) => api.testServer(id)}
-          onToggle={() => toggleServer(s.id)} onRemove={() => removeServer(s.id)}
+          onToggle={() => toggleServer(s.id)} onRemove={() => removeServer(s.id)} onKnowledge={() => knowledgeServer(s.id)}
           onUp={i > 0 ? () => move(s.id, -1) : undefined} onDown={i < servers.length - 1 ? () => move(s.id, 1) : undefined} />
       ))}
       {(servers?.length ?? 0) < MAX_SERVERS && <AddServer disabled={!servers} onAdd={addServer} />}

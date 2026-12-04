@@ -45,7 +45,7 @@ function cleanEntry(v: unknown): (Omit<McpServerConfig, 'id'> & { id?: string })
     id = e.id
   }
   if (e.enabled !== undefined && typeof e.enabled !== 'boolean') return null
-  return { id, name, url, enabled: e.enabled !== false }
+  return { id, name, url, enabled: e.enabled !== false, ...(e.knowledge === true ? { knowledge: true as const } : {}) }
 }
 
 /** the valid entries from a list, ids generated where missing and made unique, at most 10 */
@@ -61,7 +61,7 @@ function cleanList(list: unknown, requireId = false): McpServerConfig[] {
     if (e.id && taken.has(e.id)) continue
     const id = e.id ?? uniqueId(idFromName(e.name), new Set([...taken, ...reserved]))
     taken.add(id)
-    out.push({ id, name: e.name, url: e.url, enabled: e.enabled })
+    out.push({ id, name: e.name, url: e.url, enabled: e.enabled, ...(e.knowledge ? { knowledge: true as const } : {}) })
   }
   return out
 }

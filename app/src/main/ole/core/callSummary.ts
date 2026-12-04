@@ -7,9 +7,13 @@ import { cleanCorrections, correctionsPart, correctMemory } from './corrections'
 import type { ChatFn, TranscriptLine } from './bullets'
 import type { OleAnswer, OleCallMemory, OleCommitment, OleCorrection, OleTopic } from './types'
 import { TOPIC_TITLE_MAX, TOPICS_MAX, topicId } from './topics'
+import { savedTiming } from './latency'
 
-/** how much new conversation triggers an update */
-export const SUMMARY_EVERY_MS = 3 * 60_000
+/**
+ * how much new conversation triggers an update: 30 s toward #198's Live summary target. Each update sends only the
+ * record so far and the lines since (never the whole call), so the shorter rhythm costs small requests
+ */
+export const SUMMARY_EVERY_MS = 30_000
 /** the summary is kept to about this many characters */
 export const SUMMARY_MAX = 1200
 /** open questions and commitments kept, each (#82) */
@@ -150,6 +154,8 @@ export function savedCallMemory(v: unknown): OleCallMemory | null {
     // the person's fixes to the record (#185), so a later read and the after-call summary keep them
     ...(Array.isArray(o.corrections) ? { corrections: cleanCorrections(o.corrections) } : {}),
     ...(Array.isArray(o.topics) && savedTopics(o.topics).length ? { topics: savedTopics(o.topics) } : {}),
+    // how fast Ole was on the call (#198)
+    ...(savedTiming(o.timing) ? { timing: savedTiming(o.timing)! } : {}),
   }
 }
 
@@ -236,7 +242,9 @@ export function fromOleNotes(m: OleCallMemory, answers: OleAnswer[] = []): strin
 
 export function createCallSummarizer(o: { chat: ChatFn; now?: () => number; everyMs?: number; onChange?: (m: OleCallMemory) => void
   /** the person's corrections this call (#185): in the prompt, and applied to every reply so a wrong name never comes back */
-  corrections?: () => readonly OleCorrection[] }): {
+  corrections?: () => readonly OleCorrection[]
+  /** an update landed (#198): the lines it covered, oldest first, for how long the summary took to catch up */
+  onUpdated?: (covered: readonly TranscriptLine[]) => void }): {
   push(line: TranscriptLine): void
   /** the summary text with the open questions and commitments, for the prompts (#82) */
   summary(): string
@@ -277,7 +285,7 @@ export function createCallSummarizer(o: { chat: ChatFn; now?: () => number; ever
       if (!parsed) throw new Error('unreadable summary')
       // the person's corrections win over the model, which may keep the old words from the transcript (#185)
       const next = correctMemory(parsed, o.corrections?.() ?? []).memory
-      if (!stopped) { current = next; o.onChange?.(current) }
+      if (!stopped) { current = next; o.onChange?.(current); try { o.onUpdated?.(lines) } catch { /* measuring never breaks an update */ } }
     } catch {
       // a failed update keeps the last record; these lines are folded into the next one
       if (!stopped) pending = [...lines, ...pending].slice(-400)

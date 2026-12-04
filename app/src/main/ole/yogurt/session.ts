@@ -8,8 +8,12 @@ import type { RecordedCall } from '../core/turnRecorder'
 import type { ExportSegment } from '../core/replayExport'
 import { createOleSession, type OleSession } from '../core/session'
 import { errorForLog } from '../core/logSafe'
+import { dirname, join } from 'node:path'
 import { genericTitle } from '../../titles'
 import { fileSecrets, fileSettings } from './settingsFile'
+import { createContextDb } from '../core/contextDb'
+import { openSiblingDatabase } from './dataProtection'
+import { openDb } from '../../sqlite'
 
 export { testServer, TEST_TIMEOUT_MS } from '../core/serverTest'
 
@@ -50,6 +54,8 @@ type Deps = {
   meetingForExport?: (meetingId: string) => { title: string; startedAt: number; attendees: Array<{ name: string; email?: string | null }>; segments: ExportSegment[] } | null
   /** shows the save panel with this file name and writes the content where the person picks */
   saveExport?: (defaultName: string, content: string) => Promise<'saved' | 'cancelled' | 'failed'>
+  /** Ole's context database (#198); default ole-context.db beside the settings file (the data folder), null for none */
+  contextFile?: string | null
 }
 
 export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
@@ -77,6 +83,9 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
     },
     // an error's kind, never its message (#201): messages can carry what was said or a server's values
     log: { warn: (message, error) => { if (error === undefined) console.warn(message); else console.warn(message, errorForLog(error)) } },
+    // prefetched records and the knowledge cache (#198): Ole's own file beside yogurt.db, encrypted with its key (#201);
+    // openSiblingDatabase is null when this run isn't encrypted, and then nothing is written
+    contextDb: d.contextFile === null ? undefined : createContextDb({ file: d.contextFile ?? join(dirname(d.file), 'ole-context.db'), open: (file) => openSiblingDatabase(file, { cache: true }), memory: () => openDb(':memory:') }),
   }
   const { handlers: h, ...session } = createOleSession(host, { checkEveryMs: d.checkEveryMs, summaryEveryMs: d.summaryEveryMs, autoEveryMs: d.autoEveryMs })
 

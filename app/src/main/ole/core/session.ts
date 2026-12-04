@@ -27,6 +27,16 @@ import { callMemoryText, createCallSummarizer, EMPTY_MEMORY, fromOleNotes, isEmp
 import { createTopicTracker, type TopicTracker } from './topics'
 import { buildReplayFixture, exportFileName } from './replayExport'
 import { cleanOrg, matchedOrg, titleWithOrg } from './orgTitle'
+import { createLiveLookup, liveTimeoutOf } from './liveLookup'
+import { buildLocalStore, capturing, usable } from './prefetch'
+import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
+import { createAccountStore, freshMsOf, retentionDaysOf, type StoredEntry } from './accountStore'
+import { createKnowledgeCache, createKnowledgeIndex, INDEX_DOCS_MAX, knowledgeKindOf, knowledgeMbOf, knowledgeServers } from './knowledge'
+import { createFinder, deeperSubject, foundText, lookupKindOf, productTermsOf } from './finder'
+import { createIncrementFeed, type IncrementListener } from './increments'
+import { narrowForPrepare, type WarmupPrompt } from './tools'
+import type { CallToolFn, TranscriptLine } from './bullets'
+import type { LocalEntry } from './types'
 
 /** tools older than this are gathered again before the meeting source uses them (#98) */
 const TOOLS_FRESH_MS = 10 * 60_000
@@ -46,6 +56,11 @@ export type OleSessionOptions = {
   topicsEveryMs?: number
   /** how often auto-prepare looks at the calendar; 0 turns the timer off (tests) */
   autoEveryMs?: number
+  /**
+   * how often the context database is tidied (#198): accounts unused past the retention window lose their prefetched
+   * records, the knowledge sources are read again and the docs index is rebuilt; default daily (and once at start), 0 off
+   */
+  housekeepingEveryMs?: number
 }
 
 /** a question is cut to this */
@@ -91,6 +106,11 @@ export type OleSession = {
   serverMeetings(fromMs: number, toMs: number): Promise<ServerMeetings | null>
   /** the UI's requests, one per IPC channel in Yogurt; each takes the UI's input unchecked and validates it */
   handlers: OleHandlers
+  /**
+   * follows the live call's transcript in increments (#198): each part of it once, as the bullets engine takes it.
+   * The function it returns stops following. Proactive lookups (part 4 of #198) will subscribe here.
+   */
+  onIncrement(fn: IncrementListener): () => void
 }
 
 export type OleHandlers = {
@@ -217,6 +237,24 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   let recorder: ReturnType<typeof createTurnRecorder> | null = null
   const finishedTurns = new Map<string, RecordedCall>()
 
+  /** how fast this call is (#198): time to card, summary and topics lag, MCP latency; null outside a call */
+  let latency: LatencyRecorder | null = null
+  /** when each transcript line reached Ole, for time to card (#198) */
+  const arrivals = new WeakMap<TranscriptLine, number>()
+  /** Prepare's own lookups while it runs, the seed of the call's local store (#198) */
+  let capture: LocalEntry[] | null = null
+  /** the call's transcript in increments, for other modules to follow (#198) */
+  const increments = createIncrementFeed()
+  /** prefetched records per account and the shared knowledge cache with its index (#198), when the host keeps a database */
+  const accounts = host.contextDb ? createAccountStore({ db: host.contextDb, now: () => host.clock.now(), freshMs: () => freshMsOf(host.settings.get()) }) : null
+  const knowledge = host.contextDb ? createKnowledgeCache({ db: host.contextDb, now: () => host.clock.now(), maxBytes: () => knowledgeMbOf(host.settings.get()) * 1024 * 1024 }) : null
+  const docsIndex = host.contextDb ? createKnowledgeIndex({ db: host.contextDb }) : null
+  /**
+   * the call's account: strictly the record Prepare matched (#109's allowlist), never a title or focus that only looks
+   * alike. null without one: then nothing is kept per account and the call's data stays in memory
+   */
+  const accountOf = (): string | null => hasMatchedRecord(prepared) ? (prepared?.records?.[0]?.trim() || null) : null
+
   /** the Mac's own model for Prepare (#5), handed over once Yogurt's notes queue exists */
   let local: LocalRun | null = null
   /** why live context is off, or null when it can run: it needs the Assistant on OpenAI with a key, or a Custom server (#11, #17) */
@@ -286,7 +324,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     tools = servers.length ? await collectTools(servers, u => failed.push(u)) : []
     unavailable = failed
     const runner = createToolRunner(servers, tools)
-    call = (name, argsJson, opts) => runner.call(name, argsJson, opts)
+    // while Prepare runs, what its lookups return seeds the call's local store (#198); the run is fixed when a call starts
+    call = capturing((name, argsJson, opts) => runner.call(name, argsJson, opts), () => capture, name => tools.find(x => x.name === name), () => host.clock.now())
     toolsLoadedAt = host.clock.now()
   }
 
@@ -311,20 +350,72 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     warn: (m, e) => host.log.warn(m, e),
   })
 
+  /**
+   * MCP during a call, only on a miss and fast (#198): the local store, the call's and the account's caches and the
+   * shared knowledge cache first, then the server with the live timeout. Bullets, Ask, Go deeper and the chat use it.
+   */
+  const live = createLiveLookup({
+    call: (name, argsJson, opts) => call(name, argsJson, opts),
+    tools: () => tools,
+    store: () => hasMatchedRecord(prepared) ? prepared?.local : null,
+    account: accountOf,
+    now: () => host.clock.now(),
+    after: (ms, fn) => host.clock.after(ms, fn),
+    timeoutMs: () => liveTimeoutOf(host.settings.get()),
+    recorder: () => latency,
+    knowledge: () => knowledge,
+    knowledgeServers: () => knowledgeServers(serversOf(host.settings.get())),
+  })
+  /** the one lookup entry point by kind (#198, finder.ts): Go deeper today, proactive lookups later */
+  const finder = createFinder({
+    live, tools: () => liveTools(), store: () => hasMatchedRecord(prepared) ? prepared?.local : null,
+    names: () => [...(prepared?.records ?? []), ...speakers, ...(prepared?.focus ? [prepared.focus] : []), ...(prepared?.meetingTitle ? [prepared.meetingTitle] : [])],
+    knowledgeServers: () => knowledgeServers(serversOf(host.settings.get())),
+    productTerms: () => productTermsOf(host.settings.get()),
+    now: () => host.clock.now(), recorder: () => latency, index: () => docsIndex, knowledge: () => knowledge,
+  })
+
+  /**
+   * The call's local store (#198), after a briefing with a matched record: Prepare's own lookups, what an earlier call
+   * kept for this account while still fresh, and narrow reads of the rest. In the background: the briefing shows at
+   * once. Kept for the account afterwards (when the host may write), so the next call reuses it.
+   */
+  async function prefetchFor(seq: number, seed: LocalEntry[], serverPrompts: WarmupPrompt[]): Promise<void> {
+    // no matched record id: the store is built for this call, in memory only, and never kept per account
+    const account = accountOf()
+    let kept: StoredEntry[] = []
+    if (account) try { kept = accounts?.load(account) ?? [] } catch (e) { host.log.warn('reading the kept records failed', e) }
+    const offered = liveTools()
+    const narrowed = narrowForPrepare(offered, serverPrompts)
+    const preferred = new Set(narrowed.rest.length ? narrowed.first.map(t => t.name) : [])
+    const store = await buildLocalStore({ tools: offered, call: (n, a, opts) => call(n, a, opts), seed, now: () => host.clock.now(), records: prepared?.records ?? [], kept, preferred })
+    // kept for the account even when a newer briefing replaced this one meanwhile: the records are still its own
+    if (account) try { accounts?.save(account, store.entries, meetingId) } catch (e) { host.log.warn('keeping the prefetched records failed', e) }
+    console.info(`ole prefetch: ${store.entries.length} records, ${store.prefetch.kept} of ${store.prefetch.calls} requests in ${(store.prefetch.ms / 1000).toFixed(1)}s, ${kept.filter(k => k.fresh).length} reused`)
+    if (seq !== prepareSeq || !prepared || !hasMatchedRecord(prepared) || accountOf() !== account) return
+    prepared = { ...prepared, local: store }
+    latency?.prefetch(store.prefetch)
+    send()
+  }
+
   async function prepare(o: { focus?: string | null; meetingTitle?: string | null; forMeeting?: string; startsAt?: number | null; note?: Meeting['note']; noteSource?: string; auto?: Meeting }): Promise<OleLiveState> {
     // enforced here, not only in the panel: Assistant = Local (without local Prepare) never reaches OpenAI or an MCP server
     if (blocked()) { error = null; send(); return state() }
     if (!serversOf(host.settings.get()).some(s => s.enabled)) { error = 'Add an MCP server in Settings'; send(); return state() }
     const seq = ++prepareSeq
     preparing = true; error = null; send()
+    const captured: LocalEntry[] = []
+    let prompts: WarmupPrompt[] = []
     try {
       await loadTools()
+      capture = captured
       const instructions = providersOf(host.settings.get()).warmupInstructions
       // every enabled server failed: say so rather than write a briefing from nothing (#33)
       if (!tools.length && unavailable.length) throw new Error(`Couldn't use any MCP server: ${unavailable.map(u => `${u.name} (${u.reason})`).join(', ')}.`)
       const meetingTitle = o.meetingTitle ?? null, focus = o.focus ?? null
       // each server's own warm-up prompt (MCP prompts, prepare_for_meeting) comes first; the person's instructions refine it
       const serverPrompts = await collectWarmupPrompts(enabledServers(), { meetingTitle, focus })
+      prompts = serverPrompts
       // on this Mac (#5) the notes queue runs it, so it never overlaps a summary
       const onMac = providersOf(host.settings.get()).prepareOn === 'local' && local
       const raw = await prepareContext({ chat: onMac ? createLocalChat(onMac) : prepareChat, tools, call, meetingTitle, focus, startsAt: o.startsAt ?? null, instructions, serverPrompts,
@@ -339,9 +430,13 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       if (meetingId) prepared = { ...prepared, text: withSections(prepared.text) }
       // before a call: how it came about decides whether the call reuses it (#128)
       else preparedBy = o.auto ? { kind: 'auto', event: o.auto } : { kind: 'manual', at: host.clock.now() }
+      // what the call is likely to need, fetched now into the call's local store (#198)
+      if (hasMatchedRecord(prepared)) void prefetchFor(seq, captured, prompts).catch(e => host.log.warn('prefetching for the call failed', e))
     } catch (e) {
       if (seq !== prepareSeq) return state()
       error = e instanceof Error ? e.message : String(e)
+    } finally {
+      if (capture === captured) capture = null
     }
     preparing = false
     send()
@@ -402,6 +497,37 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   if (autoEvery > 0) {
     host.clock.after(5_000, () => void refreshNext())
     host.clock.every(autoEvery, () => void refreshNext().then(() => autoPrepare()).catch(e => host.log.warn('auto-prepare failed', e)))
+  }
+
+  /**
+   * The context database's upkeep (#198), at start and once a day: accounts unused past the retention window lose their
+   * prefetched records (one transaction), the knowledge servers' list-style sources (docs, release notes, read with no
+   * arguments) are read again, and the docs index is rebuilt from the most used docs and release notes.
+   */
+  async function housekeeping(): Promise<void> {
+    if (!host.contextDb) return
+    try {
+      const gone = accounts?.purge(retentionDaysOf(host.settings.get())) ?? 0
+      if (gone) console.info(`ole context: ${gone} accounts unused past the retention window lost their prefetched records`)
+    } catch (e) { host.log.warn('purging prefetched records failed', e) }
+    if (serversAllowed() && !meetingId) {
+      try {
+        if (!toolsLoadedAt) await loadTools()
+        const marked = knowledgeServers(serversOf(host.settings.get()))
+        const sources = tools.filter(t => isLiveTool(t) && !/^(?:search|find|lookup|query)[_-]/i.test(t.tool) && !((t.parameters as { required?: unknown[] }).required ?? []).length
+          && (knowledgeKindOf(t, marked) === 'docs' || knowledgeKindOf(t, marked) === 'release')).slice(0, 10)
+        await Promise.all(sources.map(async t => {
+          const result = await call(t.name, '{}', { timeoutMs: 15_000 })
+          if (usable(result)) knowledge?.put({ name: t.name, server: t.serverName, tool: t.tool, args: {}, result, kind: knowledgeKindOf(t, marked)! })
+        }))
+      } catch (e) { host.log.warn('reading the knowledge sources failed', e) }
+    }
+    try { if (knowledge && docsIndex) docsIndex.rebuild(knowledge.mostUsed(INDEX_DOCS_MAX)) } catch (e) { host.log.warn('building the docs index failed', e) }
+  }
+  const tidyEvery = o.housekeepingEveryMs ?? 24 * 60 * 60_000
+  if (tidyEvery > 0 && host.contextDb) {
+    host.clock.after(30_000, () => void housekeeping())
+    host.clock.every(tidyEvery, () => void housekeeping())
   }
 
   /**
@@ -485,19 +611,57 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
    * The call Ask for one question (#53): null when stopped. A failure is an answer saying so, logged by its kind only,
    * never its message (#122).
    */
-  async function answerFor(question: string, id: string, forMeeting: string, signal?: AbortSignal): Promise<Omit<OleAnswer, 'id' | 'question' | 'at'> | null> {
+  type Answered = Omit<OleAnswer, 'id' | 'question' | 'at'> & {
+    /** a lookup it needed timed out (#198): settles when every such lookup has answered, so it can be answered again */
+    late?: Promise<unknown>
+  }
+  async function answerFor(question: string, id: string, forMeeting: string, signal?: AbortSignal, again = false): Promise<Answered | null> {
     try {
       // the call's memory: running summary (#75), the user's notes (#77), earlier questions oldest first (#76)
       const earlier = answers.filter(a => !a.pending && a.id !== id && a.text).slice(0, 3).reverse().map(a => ({ question: a.question, text: a.text }))
-      return await untilStopped(answerQuestion({ chat, question, context: prepared, lines: engine?.recent() ?? [], tools: liveTools(),
-        call: (n, a, opts) => call(n, a, opts), summary: summarizer?.summary(), notes: notesNow(forMeeting), earlier, directions, corrections, mentioned: sections.length > 0,
-        ...(signal ? { signal } : {}) }), signal)
+      // lookups through the live layer (#198): local first, a slow server answers "source was slow" and is waited for after
+      const lates: Array<Promise<string>> = []
+      const lookup: CallToolFn = async (n, a, opts) => { const r = await live.call(n, a, opts); const l = live.late(n, a); if (l) lates.push(l); return r }
+      // Go deeper (#177) asks the lookup entry point first: local records, the docs index and docs, then the servers
+      let found = ''
+      const about = deeperSubject(question)
+      if (about) {
+        try {
+          const f = await untilStopped(finder.find({ kind: lookupKindOf(about), query: about, ...(signal ? { signal } : {}) }), signal)
+          found = foundText(f)
+          for (const h of f.hits) if (h.slow) { const l = live.late(h.name, h.argsJson); if (l) lates.push(l) }
+        } catch (e) { if (signal?.aborted) throw e }
+      }
+      const got = await untilStopped(answerQuestion({ chat, question, context: prepared, lines: engine?.recent() ?? [], tools: liveTools(),
+        call: lookup, summary: summarizer?.summary(), notes: notesNow(forMeeting), earlier, directions, corrections, mentioned: sections.length > 0,
+        ...(found ? { found } : {}), ...(signal ? { signal } : {}) }), signal)
+      return !again && lates.length ? { ...got, slow: true, late: Promise.allSettled(lates) } : got
     } catch (e) {
       if (signal?.aborted) return null
       const kind = askErrorKind(e)
       host.log.warn(`the call Ask failed (${kind})`)
       return { text: `Couldn't answer (${kind}). Try again.`, ok: false }
     }
+  }
+
+  /**
+   * An answer given while a lookup was slow (#198), answered again once that lookup returned: the same entry gets the
+   * new answer and loses its "source was slow" mark. Only on the live call, once; a failed second answer keeps the mark.
+   */
+  async function answerAgain(id: string, question: string, forMeeting: string): Promise<void> {
+    const was = answers.find(a => a.id === id)
+    if (forMeeting !== meetingId || !was?.slow || was.pending) return
+    const got = await answerFor(question, id, forMeeting, undefined, true)
+    if (!got?.ok || forMeeting !== meetingId) return
+    answers = answers.map(a => {
+      if (a.id !== id) return a
+      const n: OleAnswer = { ...a, text: got.text, ok: true }
+      delete n.slow; delete n.source; delete n.url
+      if (got.source) n.source = got.source
+      if (got.url) n.url = got.url
+      return n
+    })
+    send()
   }
 
   /** an entry of the chat settled: the live call's list, or the finished call's saved one when the call ended meanwhile */
@@ -518,8 +682,10 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     const id = `a${++answerSeq}`
     answers = [{ id, question, text: '', at: host.clock.now(), pending: true }, ...answers]
     send()
-    const got = await answerFor(question, id, forMeeting, signal)
-    settleEntry(id, forMeeting, got && { id, question, at: entryAt(id, forMeeting), ...got })
+    const r = await answerFor(question, id, forMeeting, signal)
+    const { late, ...got } = r ?? {}
+    settleEntry(id, forMeeting, r && { id, question, at: entryAt(id, forMeeting), ...(got as Omit<Answered, 'late'>) })
+    if (late) void late.then(() => answerAgain(id, question, forMeeting))
   }
 
   /**
@@ -628,10 +794,12 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     }
     // the actions show while the answer comes
     if (actions.length && forMeeting === meetingId) { answers = answers.map(a => a.id === id ? { ...a, ...withActions } : a); send() }
-    const got = await answerFor(routed.answer, id, forMeeting, signal)
-    const entry: OleAnswer | null = got ? { id, question: message, at: entryAt(id, forMeeting), ...got, ...withActions }
+    const r = await answerFor(routed.answer, id, forMeeting, signal)
+    const { late, ...got } = r ?? {}
+    const entry: OleAnswer | null = r ? { id, question: message, at: entryAt(id, forMeeting), ...(got as Omit<Answered, 'late'>), ...withActions }
       : actions.length ? { id, question: message, text: '', at, ok: true, ...withActions } : null
     settleEntry(id, forMeeting, entry)
+    if (late && entry) { const q = routed.answer; void late.then(() => answerAgain(id, q, forMeeting)) }
     return entry
   }
 
@@ -856,8 +1024,14 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         preparedFromDefault = !title
         await prepare({ meetingTitle: title, forMeeting: m.id, startsAt: callStartsAt, note: useEvent?.note, noteSource: useEvent?.source })
       })()
-      // each bullets turn is kept with the call, on this Mac, for Export for replay (#70)
-      recorder = !liveBlocked() ? createTurnRecorder({ chat, callTool: (name, argsJson) => call(name, argsJson) }) : null
+      // each bullets turn is kept with the call, on this Mac, for Export for replay (#70); lookups go through the live
+      // layer (#198): local first, short timeouts, measured
+      live.newCall(); finder.newCall()
+      recorder = !liveBlocked() ? createTurnRecorder({ chat, callTool: (name, argsJson) => live.call(name, argsJson) }) : null
+      latency = recorder ? createLatencyRecorder() : null
+      if (prepared?.local) latency?.prefetch(prepared.local.prefetch)
+      /** when a line was said, on the host's clock: the call's start plus its time in the call, never after it reached Ole */
+      const saidAt = (l: TranscriptLine) => { const said = (callStartedAt ?? host.clock.now()) + l.startMs; const came = arrivals.get(l); return came === undefined ? said : Math.min(said, came) }
       // bullets need the OpenAI key; without it the meeting records as Yogurt does
       engine = recorder ? createBulletsEngine({
         chat: recorder.chat,
@@ -873,14 +1047,27 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         directions: () => directions,
         corrections: () => corrections,
         mentioned: () => sections.length > 0,
+        // a lookup that timed out fills in its card when it answers (#198)
+        late: (name, argsJson) => live.late(name, argsJson),
+        detailChat: chat,
+        // time to card (#198): from when the line it is about was said, and from when it reached Ole
+        onCard: (b, about) => {
+          if (!about || meetingId !== m.id) return
+          const shown = host.clock.now(), came = arrivals.get(about)
+          latency?.card(shown - saidAt(about), came === undefined ? null : shown - came, !!b.act)
+        },
+        onIncrement: lines => increments.publish(lines),
       }) : null
       // the running summary updates in the background from the live model (#75)
       // open questions and commitments show in the panel as they change (#82)
-      summarizer = engine ? createCallSummarizer({ chat, everyMs: o.summaryEveryMs, onChange: () => { if (meetingId === m.id) send() }, corrections: () => corrections }) : null
+      summarizer = engine ? createCallSummarizer({ chat, everyMs: o.summaryEveryMs, onChange: () => { if (meetingId === m.id) send() }, corrections: () => corrections,
+        // how long the summary took to catch up (#198): from the oldest line it covered
+        onUpdated: covered => { if (covered[0] && meetingId === m.id) latency?.summary(host.clock.now() - saidAt(covered[0])) } }) : null
       // the call's main topics (#184): the same assistant as the bullets, at most every few minutes of call time and only
       // with new bullets; a failure keeps the list as it was and is never shown as an error
       topics = engine ? createTopicTracker({ chat, bullets: () => bullets, summary: () => summarizer?.summary() ?? '', now: () => host.clock.now(),
-        everyMs: o.topicsEveryMs, onChange: () => { if (meetingId === m.id) send() } }) : null
+        everyMs: o.topicsEveryMs, onChange: () => { if (meetingId === m.id) send() },
+        onRefreshed: covered => { if (covered[0] && meetingId === m.id) latency?.topics(host.clock.now() - saidAt(covered[0])) } }) : null
       // a name the other side says that the briefing doesn't cover is looked up in the background (#86); its section
       // joins the briefing, so the bullets, Ask, the panel and the saved briefing all have it. Not through the turn
       // recorder: these are not bullets turns. All lookup-style tools, even on a call with no matching record (#57),
@@ -930,6 +1117,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       if (seg.speaker) speakers.add(seg.speaker)
       // a speaker a correction renamed keeps the corrected name (#185)
       const line = { speaker: renamed.get(heard) ?? heard, text: seg.text, startMs: seg.startMs }
+      arrivals.set(line, host.clock.now())
       engine.push(line)
       summarizer?.push(line)
       topics?.push(line)
@@ -951,15 +1139,20 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       // the corrections, so the after-call summary and a later ole:call keep them (#185),
       // and its main topics as they stood at the end, so the finished note has the final list (#184)
       const finalTopics = topics?.topics() ?? []
+      // how fast Ole was on this call (#198): saved with its record, and one log line of numbers
+      const timing = latency?.timing()
+      if (latency) console.info(timingLine(timing))
+      latency = null
+      live.newCall(); finder.newCall()
       const memory = { ...(summarizer?.memory() ?? EMPTY_MEMORY), ...(directions.length ? { directions } : {}),
-        ...(corrections.length ? { corrections } : {}), ...(finalTopics.length ? { topics: finalTopics } : {}) }
+        ...(corrections.length ? { corrections } : {}), ...(finalTopics.length ? { topics: finalTopics } : {}), ...(timing ? { timing } : {}) }
       directions = []
       corrections = []
       undos = new Map()
       summarizer = null
       topics = null
       // the call's open questions and commitments stay with the meeting (#82)
-      if (!isEmptyMemory(memory)) { finishedCalls.set(id, memory); try { host.files.saveCall?.(id, memory) } catch (e) { host.log.warn('saving the call summary failed', e) } }
+      if (!isEmptyMemory(memory) || memory.timing) { finishedCalls.set(id, memory); try { host.files.saveCall?.(id, memory) } catch (e) { host.log.warn('saving the call summary failed', e) } }
       finished.set(id, bullets)
       try { host.files.saveBullets?.(id, bullets) } catch (e) { host.log.warn('saving the context bullets failed', e) }
       // pinned bullets (#54) and what Ole kept of the call (#83) reach the summary through notesInput, not the person's
@@ -1012,6 +1205,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     serverMeetings: (fromMs, toMs) => meetings.serverMeetings(fromMs, toMs),
     bulletsOf: (id) => finished.get(id) ?? (id === meetingId ? bullets : []),
     handlers,
+    onIncrement: fn => increments.subscribe(fn),
   }
 }
 
