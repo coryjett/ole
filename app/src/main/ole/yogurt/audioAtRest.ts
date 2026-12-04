@@ -19,6 +19,11 @@ export const TRACK_FILE = /^(me|them)\.(m4a|ogg|wav)$/
 /** what a recorder leaves until its parts are joined */
 const PART_FILE = /^part\.\d+\.json$|^(me|them)\.\d+\.(m4a|ogg|wav)$/
 const AUDIO_FILE = /\.(m4a|ogg|wav)$/i
+/**
+ * Every name a track goes by in a meeting's folder: the final track, and what a join, an older version or a crash
+ * leaves beside it (.joined, .tmp, .sealing, the .f32 scratch). deleteRecording removes the same names.
+ */
+export const AUDIO_NAME = /^(me|them)(\.joined)?\.(m4a|ogg|wav|f32)(\.joined|\.tmp|\.sealing)?$/
 
 /** where a meeting's recorder writes while it records, when the run is encrypted */
 export const recordingRoot = (dataDir: string) => join(dataDir, 'recording')
@@ -72,27 +77,49 @@ export async function sealRecording(workDir: string, meetingDir: string, key: Ui
 /**
  * Resuming a sealed meeting's recording (append): the recorder joins the new part onto the old tracks, so those are
  * decrypted into the working folder (0700), where the new part is recorded too. Like the new audio, they stay there
- * only until the recording ends and is sealed again.
+ * only until the recording ends and is sealed again. Returns the files written, for discardResumeCopies when the
+ * resume never starts. A working folder that already holds tracks or parts (a recording not yet sealed) is refused,
+ * never written over; a failure part way removes what this call wrote and nothing else.
  */
-export async function openForResume(meetingDir: string, workDir: string, key: Uint8Array) {
+export async function openForResume(meetingDir: string, workDir: string, key: Uint8Array): Promise<string[]> {
+  if (list(workDir).some((f) => AUDIO_NAME.test(f) || PART_FILE.test(f))) throw new Error('the working folder still holds a recording')
   makeWorkDir(workDir)
-  for (const f of list(meetingDir).filter((x) => TRACK_FILE.test(x))) {
-    const src = join(meetingDir, f), dest = join(workDir, f)
-    if (isSealedFile(src)) await unsealFile(src, dest, key)
-    else await copyFile(src, dest)
-  }
+  const written: string[] = []
+  try {
+    for (const f of list(meetingDir).filter((x) => TRACK_FILE.test(x))) {
+      const src = join(meetingDir, f), dest = join(workDir, f)
+      if (isSealedFile(src)) await unsealFile(src, dest, key)
+      else await copyFile(src, dest)
+      written.push(dest)
+    }
+  } catch (e) { await discardResumeCopies(written); throw e }
+  return written
+}
+
+/** a resume that never started: only the tracks openForResume decrypted go (the folder, its parts and originals stay) */
+export async function discardResumeCopies(files: readonly string[]) {
+  for (const f of files) await rm(f, { force: true })
+}
+
+/** a meeting's working folder goes with its recording (deleteRecording); one with parts is kept (failed), like the meeting folder's */
+export async function removeWorkDir(dir: string): Promise<'removed' | 'parts'> {
+  if (hasParts(dir)) return 'parts'
+  await rm(dir, { recursive: true, force: true })
+  return 'removed'
 }
 
 /**
  * At start: recordings a quit or crash left in working folders are joined (when they have parts) and sealed, each on
- * its own; one failing never stops the others. skip: a meeting that is recording again or no longer exists.
+ * its own; one failing never stops the others. busy: a meeting that is recording again (left alone). A folder whose
+ * meeting no longer exists (known false) is deleted: its plain audio belongs to nothing.
  */
-export async function settleWorkFolders(dataDir: string, o: { key: Uint8Array; join: (dir: string) => Promise<void>; skip: (id: string) => boolean; log?: (message: string, error?: unknown) => void }) {
+export async function settleWorkFolders(dataDir: string, o: { key: Uint8Array; join: (dir: string) => Promise<void>; busy: (id: string) => boolean; known: (id: string) => boolean; log?: (message: string, error?: unknown) => void }) {
   const root = recordingRoot(dataDir)
   for (const id of list(root)) {
     const dir = join(root, id)
-    if (!MEETING_ID.test(id) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory() || o.skip(id)) continue
+    if (!MEETING_ID.test(id) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory() || o.busy(id)) continue
     try {
+      if (!o.known(id)) { await rm(dir, { recursive: true, force: true }); continue }
       if (hasParts(dir)) await o.join(dir)
       await sealRecording(dir, join(dataDir, 'meetings', id), o.key, o.log)
     } catch (e) { o.log?.('a left-over recording could not be finished; kept for the next start', errorForLog(e)) }
@@ -112,7 +139,8 @@ export type MigrationResult = { sealed: number; failed: number; waiting: number 
  * The one-time migration, run at each start of an encrypted run (it finds nothing to do once it is done): every plain
  * track, kept original and Ole file in each meeting's folder is sealed in place, verified before it replaces the
  * original; a failure leaves that original as it was and is counted. A folder with parts still to join waits for the
- * join (waiting). What a crash left half-sealed (*.sealing) is removed first. skip: a meeting that is recording.
+ * join (waiting). What a crash left half-sealed (*.sealing) is removed first, and the intermediates a join or an older
+ * version left (.joined, .tmp, .f32) once the folder has a final track. skip: a meeting that is recording.
  */
 export async function migrateMeetingFolders(meetingsDir: string, o: { key: Uint8Array; skip?: (id: string) => boolean; log?: (message: string, error?: unknown) => void }): Promise<MigrationResult> {
   const r: MigrationResult = { sealed: 0, failed: 0, waiting: 0 }
@@ -121,6 +149,9 @@ export async function migrateMeetingFolders(meetingsDir: string, o: { key: Uint8
     if (!MEETING_ID.test(id) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory() || o.skip?.(id)) continue
     if (hasParts(dir)) { r.waiting++; continue }
     for (const d of [dir, join(dir, 'original')]) for (const f of await readdir(d).catch(() => [] as string[])) if (f.endsWith('.sealing')) await rm(join(d, f), { force: true })
+    // what a join, an older version or a crash left beside a final track (.joined, .tmp, .f32): stale once the track is there
+    const names = list(dir)
+    if (names.some((f) => TRACK_FILE.test(f))) for (const f of names) if (AUDIO_NAME.test(f) && !TRACK_FILE.test(f)) await rm(join(dir, f), { force: true })
     for (const file of sealableFiles(dir)) {
       if (isSealedFile(file)) continue
       try { await sealInPlace(file, o.key); r.sealed++ } catch (e) { r.failed++; o.log?.(`sealing ${basename(file)} failed; the original is kept`, errorForLog(e)) }

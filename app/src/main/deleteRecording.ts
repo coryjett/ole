@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { Store } from './store'
 import { isId } from './ipcArgs'
 import type { DeleteRecordingResult } from '../shared/types'
+import { AUDIO_NAME, hasParts, removeWorkDir } from './ole/yogurt/audioAtRest'
 
 /** Only audio files go away. No meeting rows, text, people or folder links change. */
 export async function deleteRecording(id: string, p: {
@@ -11,6 +12,8 @@ export async function deleteRecording(id: string, p: {
   busy: (id: string) => boolean
   settle: (id: string) => Promise<void>
   removed: (id: string) => void
+  /** Ole (#204): the meeting's recorder working folder (plain audio while it records, or after a failed seal); removed too */
+  workDirOf?: (id: string) => string
   /** Supplied only for automatic deletion, checked again after the recorder settles. */
   keep?: (endedAt: number | null) => boolean
 }): Promise<DeleteRecordingResult> {
@@ -41,10 +44,14 @@ export async function deleteRecording(id: string, p: {
     }
     // A failed join may still contain words missing from the saved transcript.
     if (files.some(f => /^part\.\d+\.json$|^(me|them)\.\d+\.(m4a|ogg|wav)$/.test(f))) return 'failed'
+    // Ole (#204): the same for the meeting's recorder working folder
+    if (p.workDirOf && hasParts(p.workDirOf(id))) return 'failed'
     // Native joins retain exact audio inputs here, sometimes as hard links.
     rmSync(join(dir, 'original'), { recursive: true, force: true })
     // Unlink synchronously so a resumed recording cannot start between the guard and deletion.
-    for (const f of files) if (/^(me|them)(\.joined)?\.(m4a|ogg|wav|f32)(\.joined|\.tmp|\.sealing)?$/.test(f)) unlinkSync(join(dir, f))
+    for (const f of files) if (AUDIO_NAME.test(f)) unlinkSync(join(dir, f))
+    // Ole (#204): its working folder too (plain audio a failed seal or an earlier resume left)
+    if (p.workDirOf) await removeWorkDir(p.workDirOf(id))
     try { p.removed(id) } catch (e) { console.warn('recording deleted; window refresh failed', id, e) }
     return 'deleted'
   } catch (e) {

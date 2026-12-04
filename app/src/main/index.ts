@@ -57,7 +57,7 @@ import { protectFromCapture, shouldProtect } from './ole/yogurt/capture'
 import { openOleDataStore, quitUnopened } from './ole/yogurt/dataKeystore'
 import { filesKey } from './ole/yogurt/dataProtection'
 import { isSealedFile, sealVerifiedTo } from './ole/yogurt/fileCrypt'
-import { makeWorkDir, migrateMeetingFolders, openForResume, openSealedTrack, sealRecording, settleWorkFolders, workDirOf } from './ole/yogurt/audioAtRest'
+import { discardResumeCopies, makeWorkDir, migrateMeetingFolders, openForResume, openSealedTrack, sealRecording, settleWorkFolders, workDirOf } from './ole/yogurt/audioAtRest'
 import { loginItemOn, openedAtLogin, setLoginItem, syncLoginItem } from './loginItem'
 import { createMedia } from './media'
 import { createTray, linuxTrayHost } from './tray'
@@ -818,7 +818,7 @@ app.whenReady().then(() => {
   const folderSuggestions = createFolderSuggestions({ store, queue, model, changed: () => win?.webContents.send('folders:changed') })
   let resumingId: string | null = null
   const removeRecording = (id: string, automatic = false) => deleteRecording(id, {
-    store, dirOf: id => join(userDataDir(), 'meetings', id),
+    store, dirOf: id => join(userDataDir(), 'meetings', id), workDirOf: id => workDirOf(userDataDir(), id),
     busy: id => resumingId === id || stopSavePending(id),
     settle: async id => { await rejoined; await recordingFinished(id); await transcriptFinished(id) },
     removed: id => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('audio:deleted', id) },
@@ -890,7 +890,7 @@ app.whenReady().then(() => {
     if (transcriptionBusy(existing.transcriptionState) || resumingId || stopSavePending(id) || finishing || !notes.retryDrafts(id)) return { error: 'failed' }
     resumingId = id
     const analysis = notes.suspendForResume(id)
-    let started = false, timer: NodeJS.Timeout | undefined
+    let started = false, timer: NodeJS.Timeout | undefined, resumeCopies: string[] | null = null
     try {
       await Promise.race([
         Promise.all([recordingFinished(id), transcriptFinished(id), callNames.finished(id), analysis.settled]),
@@ -901,7 +901,7 @@ app.whenReady().then(() => {
       if (finishing || !store.meeting(id)) return { error: 'failed' }
       // Ole (#204): a sealed recording is opened into the working folder the recorder appends in (sealed again when it ends)
       const resumeKey = filesKey()
-      if (resumeKey) await openForResume(join(userDataDir(), 'meetings', id), recordingDirOf(id), resumeKey)
+      if (resumeKey) resumeCopies = await openForResume(join(userDataDir(), 'meetings', id), workDirOf(userDataDir(), id), resumeKey)
       const append = await prepareAppend(resumeKey ? recordingDirOf(id) : join(userDataDir(), 'meetings', id))
       // Deleted audio must not restart a retained transcript at zero.
       if (!append.startMs) append.startMs = store.segments(id, { hidden: true }).reduce((end, s) => Math.max(end, s.endMs), Math.max(append.startMs, store.meeting(id)?.durationMs ?? 0))
@@ -915,9 +915,10 @@ app.whenReady().then(() => {
       console.error('resume recording failed; previous note and recording retained', id, e)
       return { error: 'failed' }
     } finally {
-      clearTimeout(timer); resumingId = null; analysis.release(!started)
-      // Ole (#204): a resume that never started leaves no decrypted tracks in the working folder
-      if (!started && filesKey()) await rm(workDirOf(userDataDir(), id), { recursive: true, force: true }).catch(() => {})
+      clearTimeout(timer)
+      // Ole (#204): a resume that never started takes back only the tracks it decrypted, while it still holds the lock
+      if (!started && resumeCopies && activeMeeting()?.id !== id) await discardResumeCopies(resumeCopies).catch((e) => console.warn('DATA', 'removing a resume\'s decrypted tracks failed', e instanceof Error ? e.name : 'error'))
+      resumingId = null; analysis.release(!started)
     }
   })
   // Both Ask surfaces share saved conversations and the same recording-first model queue.
@@ -1027,7 +1028,7 @@ app.whenReady().then(() => {
     if (!key) return
     const log = (m: string, e?: unknown) => console.warn('DATA', m, e ?? '')
     const busy = (id: string) => activeMeeting()?.id === id || resumingId === id
-    await settleWorkFolders(userDataDir(), { key, join: joinParts, skip: (id) => busy(id) || !store.meeting(id), log })
+    await settleWorkFolders(userDataDir(), { key, join: joinParts, busy, known: (id) => !!store.meeting(id), log })
     const r = await migrateMeetingFolders(join(userDataDir(), 'meetings'), { key, skip: busy, log })
     if (r.sealed || r.failed || r.waiting) console.info('DATA', `meeting files sealed: ${r.sealed}, failed and kept as they were: ${r.failed}, folders waiting for a join: ${r.waiting}`)
   }
