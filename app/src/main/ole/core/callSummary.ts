@@ -5,7 +5,7 @@
 import { DIRECTIONS_MAX, steerLine } from './steer'
 import { cleanCorrections, correctionsPart, correctMemory } from './corrections'
 import type { ChatFn, TranscriptLine } from './bullets'
-import type { OleAnswer, OleCallMemory, OleCommitment, OleCorrection, OleTopic } from './types'
+import type { OleAnswer, OleCallMemory, OleCommitment, OleCorrection, OleStatement, OleTopic } from './types'
 import { TOPIC_TITLE_MAX, TOPICS_MAX, topicId } from './topics'
 import { savedTiming } from './latency'
 
@@ -22,15 +22,20 @@ export const LIST_MAX = 8
 const EVICT_MAX = 3
 /** an open question or a commitment is cut to this */
 export const ITEM_MAX = 140
+/** key statements kept (#198): the Live tab shows them all on one screen */
+export const STATEMENTS_MAX = 6
 
 export const SUMMARY_SYSTEM = [
   'You keep a running record of a live call for the user, who is on it.',
   'Given the record so far and the newest part of the conversation, reply with the updated record as JSON only:',
-  '{"summary":"...","openQuestions":["..."],"commitments":[{"who":"...","what":"...","done":false}]}',
+  '{"summary":"...","openQuestions":["..."],"answeredQuestions":["..."],"decisions":["..."],"commitments":[{"who":"...","what":"...","done":false}],"keyStatements":[{"who":"...","what":"..."}]}',
   '"summary": plain short lines, about 150 words at most. Keep topics discussed, decisions and names of things (products, features, numbers, dates). Drop small talk.',
   '"openQuestions": questions raised on the call that are still unanswered, each one short line. Drop a question once it has been answered.',
+  '"answeredQuestions": questions raised on the call that have since been answered, each one short line in the words it had as an open question. Return every earlier one.',
+  '"decisions": what the people on the call agreed or decided (a choice made, a plan settled, a date fixed), each one short line. Return every earlier decision, in the same words. Never a proposal or a wish that nobody agreed to.',
   '"commitments": what someone on the call said they will do. "who" is the person or side as the call names them ("Me" for the user), "what" one short line. Return every earlier commitment, in the same words. If the call clearly takes one back, return it with "withdrawn": true.',
   '"done": true only when the newest part of the call shows the commitment was actually carried out on the call (it was shown, sent, answered or done while everyone was there), otherwise false. Never guess and never mark one done because it was only discussed or promised again. A commitment already marked done stays done unless the conversation clearly reopens it. Return every earlier commitment with its done flag.',
+  `"keyStatements": at most ${STATEMENTS_MAX} things said on the call that matter most for what happens next (a requirement, a constraint, a goal, a concern, a number or date they gave), each with "who" said it as the call names them ("Me" for the user) and "what", one short line in their sense, not a quote. Keep earlier ones unless newer ones matter more. Never small talk.`,
   `At most ${LIST_MAX} of each. Never invent anything; when the new part adds nothing, return the record unchanged.`,
 ].join('\n')
 
@@ -66,6 +71,63 @@ function commitments(v: unknown): OleCommitment[] {
     if (out.length === LIST_MAX * 2) break
   }
   return out
+}
+
+/** decisions, answered questions or key statements from a reply, cleaned like the open questions (#198) */
+function statements(v: unknown[]): OleStatement[] {
+  const out: OleStatement[] = [], seen = new Set<string>()
+  for (const item of v) {
+    const o = item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : null
+    const what = clip(line(o ? o.what : item), ITEM_MAX)
+    if (!what || seen.has(what.toLowerCase())) continue
+    seen.add(what.toLowerCase()); out.push({ who: clip(line(o?.who), 60), what })
+    if (out.length === STATEMENTS_MAX) break
+  }
+  return out
+}
+
+const sameWords = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+/**
+ * The call's decisions across updates (#198), the way commitments are kept: an earlier decision the reply leaves out
+ * is kept, never silently dropped; new ones follow in the reply's order; at the cap the newest additions give way.
+ */
+function mergeDecisions(reply: string[], previous: readonly string[]): string[] {
+  const out = [...previous]
+  const have = new Set(previous.map(sameWords))
+  for (const d of reply) {
+    if (out.length >= LIST_MAX) break
+    if (have.has(sameWords(d))) continue
+    have.add(sameWords(d)); out.push(d)
+  }
+  return out
+}
+
+/**
+ * Questions answered so far (#198): the earlier ones and the reply's, never one that is still open; at the cap the
+ * newest are kept. The reply says which were answered; a question merely missing from the open list is not assumed
+ * answered (the model may have reworded it).
+ */
+function mergeAnswered(reply: string[] | null, previous: readonly string[], open: readonly string[]): string[] {
+  const stillOpen = new Set(open.map(sameWords))
+  const out: string[] = [], seen = new Set<string>()
+  for (const q of [...previous, ...(reply ?? [])]) {
+    const k = sameWords(q)
+    if (!k || stillOpen.has(k) || seen.has(k)) continue
+    seen.add(k); out.push(q)
+  }
+  return out.slice(-LIST_MAX)
+}
+
+/** the Live tab's lists on a record (#198), each only when it has something, so records without them read as before */
+export function withNutshell(m: OleCallMemory, lists: { decisions?: string[]; answeredQuestions?: string[]; keyStatements?: OleStatement[] }): OleCallMemory {
+  const { decisions: _d, answeredQuestions: _a, keyStatements: _k, ...rest } = m
+  return {
+    ...rest,
+    ...(lists.decisions?.length ? { decisions: lists.decisions } : {}),
+    ...(lists.answeredQuestions?.length ? { answeredQuestions: lists.answeredQuestions } : {}),
+    ...(lists.keyStatements?.length ? { keyStatements: lists.keyStatements } : {}),
+  }
 }
 
 /** the same commitment across updates: its words, case, spacing and punctuation aside (the model may name who differently) */
@@ -135,11 +197,18 @@ export function parseCallMemory(content: string | null, previous: OleCallMemory)
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
   const o = parsed as Record<string, unknown>
   const summary = typeof o.summary === 'string' && o.summary.trim() ? o.summary.trim().slice(0, SUMMARY_MAX) : previous.summary
-  return {
+  const openQuestions = Array.isArray(o.openQuestions) ? questions(o.openQuestions) : previous.openQuestions
+  // the Live tab's lists (#198), from the same reply: decisions kept like commitments, answered questions gathered,
+  // key statements as the reply curates them (the earlier ones when it leaves the field out)
+  return withNutshell({
     summary,
-    openQuestions: Array.isArray(o.openQuestions) ? questions(o.openQuestions) : previous.openQuestions,
+    openQuestions,
     commitments: Array.isArray(o.commitments) ? mergeCommitments(commitments(o.commitments), previous.commitments, o.commitments) : previous.commitments,
-  }
+  }, {
+    decisions: Array.isArray(o.decisions) ? mergeDecisions(questions(o.decisions), previous.decisions ?? []) : previous.decisions,
+    answeredQuestions: mergeAnswered(Array.isArray(o.answeredQuestions) ? questions(o.answeredQuestions) : null, previous.answeredQuestions ?? [], openQuestions),
+    keyStatements: Array.isArray(o.keyStatements) ? statements(o.keyStatements) : previous.keyStatements,
+  })
 }
 
 /** a saved record read back from disk, or null when it is not one */
@@ -150,6 +219,10 @@ export function savedCallMemory(v: unknown): OleCallMemory | null {
     summary: typeof o.summary === 'string' ? o.summary.slice(0, SUMMARY_MAX) : '',
     openQuestions: Array.isArray(o.openQuestions) ? questions(o.openQuestions) : [],
     commitments: Array.isArray(o.commitments) ? commitments(o.commitments) : [],
+    // the Live tab's lists (#198)
+    ...(Array.isArray(o.decisions) && questions(o.decisions).length ? { decisions: questions(o.decisions) } : {}),
+    ...(Array.isArray(o.answeredQuestions) && questions(o.answeredQuestions).length ? { answeredQuestions: questions(o.answeredQuestions) } : {}),
+    ...(Array.isArray(o.keyStatements) && statements(o.keyStatements).length ? { keyStatements: statements(o.keyStatements) } : {}),
     ...(Array.isArray(o.directions) ? { directions: o.directions.map(d => steerLine(d)).filter(Boolean).slice(-DIRECTIONS_MAX) } : {}),
     // the person's fixes to the record (#185), so a later read and the after-call summary keep them
     ...(Array.isArray(o.corrections) ? { corrections: cleanCorrections(o.corrections) } : {}),
@@ -174,7 +247,7 @@ function savedTopics(v: unknown[]): OleTopic[] {
   return out
 }
 
-export const isEmptyMemory = (m: OleCallMemory) => !m.summary.trim() && !m.openQuestions.length && !m.commitments.length && !m.directions?.length && !m.corrections?.length && !m.topics?.length
+export const isEmptyMemory = (m: OleCallMemory) => !m.summary.trim() && !m.openQuestions.length && !m.commitments.length && !m.decisions?.length && !m.keyStatements?.length && !m.directions?.length && !m.corrections?.length && !m.topics?.length
 
 const commitmentLine = (c: OleCommitment) => c.who ? `${c.who}: ${c.what}` : c.what
 const open = (m: OleCallMemory) => m.commitments.filter(c => !c.done)
@@ -184,6 +257,7 @@ const done = (m: OleCallMemory) => m.commitments.filter(c => c.done)
 export function callMemoryText(m: OleCallMemory): string {
   const parts: string[] = []
   if (m.summary.trim()) parts.push(m.summary.trim())
+  if (m.decisions?.length) parts.push(`Decisions:\n${m.decisions.map(d => `- ${d}`).join('\n')}`)
   if (m.openQuestions.length) parts.push(`Open questions:\n${m.openQuestions.map(q => `- ${q}`).join('\n')}`)
   if (open(m).length) parts.push(`Commitments:\n${open(m).map(c => `- ${commitmentLine(c)}`).join('\n')}`)
   if (done(m).length) parts.push(`Done during the call:\n${done(m).map(c => `- ${commitmentLine(c)}`).join('\n')}`)
@@ -223,6 +297,8 @@ export function fromOleNotes(m: OleCallMemory, answers: OleAnswer[] = []): strin
   // every item from the call is one flat line (noteItem): only Ole writes this section's structure
   const summary = m.summary.split('\n').map(l => noteItem(l)).filter(Boolean)
   if (summary.length) parts.push(summary.join('\n'))
+  const decided = (m.decisions ?? []).map(d => noteItem(d)).filter(Boolean)
+  if (decided.length) parts.push(`**Decisions**\n${decided.map(d => `- ${d}`).join('\n')}`)
   const questions = m.openQuestions.map(q => noteItem(q)).filter(Boolean)
   if (questions.length) parts.push(`**Open questions**\n${questions.map(q => `- ${q}`).join('\n')}`)
   const flat = (cs: OleCommitment[]) => cs.map(c => ({ who: noteItem(c.who), what: noteItem(c.what) })).filter(c => c.what)
@@ -276,6 +352,10 @@ export function createCallSummarizer(o: { chat: ChatFn; now?: () => number; ever
           `Open questions so far:\n${before.openQuestions.length ? before.openQuestions.map(q => `- ${q}`).join('\n') : '(none)'}`,
           // as JSON with the flag (#158), so the reply can carry each one back in the same words and shape
           `Commitments so far:\n${before.commitments.length ? JSON.stringify(before.commitments.map(c => ({ who: c.who, what: c.what, done: !!c.done }))) : '(none)'}`,
+          // the Live tab's lists so far (#198), so the reply carries them forward instead of starting over
+          `Answered questions so far:\n${before.answeredQuestions?.length ? before.answeredQuestions.map(q => `- ${q}`).join('\n') : '(none)'}`,
+          `Decisions so far:\n${before.decisions?.length ? before.decisions.map(d => `- ${d}`).join('\n') : '(none)'}`,
+          `Key statements so far:\n${before.keyStatements?.length ? JSON.stringify(before.keyStatements) : '(none)'}`,
           `Newest part of the call:\n${lines.map(l => `[${clock(l.startMs)}] ${l.speaker}: ${l.text}`).join('\n')}`,
           correctionsPart(o.corrections?.()),
         ].filter(Boolean).join('\n\n') },

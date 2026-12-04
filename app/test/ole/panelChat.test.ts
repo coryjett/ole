@@ -1,15 +1,15 @@
-// #184 + #185 together: the call's side panel (Right now, Main topics, ...) sits above the one chat box, and 📝 on a
-// Right now card in the panel focuses that chat about the bullet, exactly as on the Live tab; it never writes a note
-// through noteBullet itself.
+// #184 + #185 + #198 together: the call's side panel (the Right now cards) sits above the one chat box, and 📝 on a
+// Right now card focuses that chat about the bullet; it never writes a note through noteBullet itself. Main topics
+// are on the Live tab, not here.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { OleBullet } from '../../src/main/ole/core/types'
 import type { OleLiveState } from '../../src/shared/types'
 import { OleCallInsights } from '../../src/renderer/src/ole/OleCallPanel'
-import { OleLiveTab } from '../../src/renderer/src/ole/OleNoteTabs'
 import { OleAskColumn, OleAskPanel } from '../../src/renderer/src/ole/OleAsk'
-import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
+import { BulletControls } from '../../src/renderer/src/ole/OleBullets'
+import { OleRightNow } from '../../src/renderer/src/ole/OleRightNow'
 import { registerOleAskDock } from '../../src/renderer/src/ole/oleAskDock'
 
 const MID = 'm-panel-chat'
@@ -26,27 +26,29 @@ function findType(node: ReactNode, type: unknown): ReactElement<any> | undefined
   return el.type === type ? el : findType(el.props.children, type)
 }
 
+function findCard(node: ReactNode): ReactElement<any> | undefined {
+  if (Array.isArray(node)) return node.map(findCard).find(Boolean)
+  if (!isValidElement(node)) return
+  const el = node as ReactElement<any>
+  return el.props?.b && typeof el.type === 'function' ? el : findCard(el.props.children)
+}
+
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('the side panel and the one chat box (#184, #185)', () => {
-  it("📝 on the panel's Right now card focuses the chat about the bullet, not noteBullet, the same as the Live tab", () => {
+  it("📝 on the panel's Right now card focuses the chat about the bullet, not noteBullet", () => {
     const noteBullet = vi.fn(), pinBullet = vi.fn(), rateBullet = vi.fn()
     vi.stubGlobal('window', { yogurt: { ole: { noteBullet, pinBullet, rateBullet } } })
     const focus = vi.fn()
     const off = registerOleAskDock(MID, focus)
     try {
-      const panel = findType(OleCallInsights({ state: live(), meetingId: MID }), OleBullets)!
-      expect(panel.props.spotlight).toBe(true)
-      expect(panel.props.earlier).toBe(false)
-      panel.props.onNote(card)
+      const panel = findType(OleCallInsights({ state: live(), meetingId: MID }), OleRightNow)!
+      // the card component inside the cards list, rendered once by hand to reach its controls
+      const cardEl = findCard(OleRightNow(panel.props))!
+      const controls = findType((cardEl.type as (p: unknown) => ReactNode)(cardEl.props), BulletControls)!
+      controls.props.onNote()
       expect(focus).toHaveBeenCalledTimes(1)
       expect(focus).toHaveBeenCalledWith({ id: 'n1', text: 'Renewal is in March' })
-      expect(noteBullet).not.toHaveBeenCalled()
-      // the Live tab's 📝 does exactly the same
-      const tab = findType(OleLiveTab({ state: live() }), OleBullets)!
-      tab.props.onNote(card)
-      expect(focus).toHaveBeenCalledTimes(2)
-      expect(focus).toHaveBeenLastCalledWith({ id: 'n1', text: 'Renewal is in March' })
       expect(noteBullet).not.toHaveBeenCalled()
     } finally { off() }
     // the panel's card shows the 📝 button but no note field of its own
@@ -66,7 +68,7 @@ describe('the side panel and the one chat box (#184, #185)', () => {
       expect(box).toBeGreaterThan(above)
       expect(html.indexOf('Renewal is in March')).toBeGreaterThan(above)
       expect(html.indexOf('Renewal is in March')).toBeLessThan(box)
-      expect(html.indexOf('data-testid="ole-main-topics"')).toBeLessThan(box)
+      expect(html).not.toContain('data-testid="ole-main-topics"')
       // no quick-note bar anywhere: the chat is the one place to type
       expect(html).not.toContain('Add a note…')
     }

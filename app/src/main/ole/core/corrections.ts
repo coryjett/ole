@@ -66,8 +66,17 @@ export function correctMemory(m: OleCallMemory, list: readonly OleCorrection[]):
     commitments++
     return { ...c, who, what }
   })
-  const changed = summary !== m.summary || questions > 0 || commitments > 0
-  return { memory: changed ? { ...m, summary, openQuestions, commitments: cs } : m, counts: { summary: summary !== m.summary, commitments, questions } }
+  // the Live tab's lists (#198): decisions and key statements read like the summary, answered questions like the open ones
+  let nutshell = false
+  const fix = (t: string, part: OleCorrectionScope) => { const r = correctText(t, list, part); if (r !== t) nutshell = true; return r }
+  const decisions = m.decisions?.map(d => fix(d, 'summary'))
+  const answeredQuestions = m.answeredQuestions?.map(q => fix(q, 'questions'))
+  const keyStatements = m.keyStatements?.map(k => ({ who: fix(k.who, 'summary'), what: fix(k.what, 'summary') }))
+  const changed = summary !== m.summary || questions > 0 || commitments > 0 || nutshell
+  return {
+    memory: changed ? { ...m, summary, openQuestions, commitments: cs, ...(decisions ? { decisions } : {}), ...(answeredQuestions ? { answeredQuestions } : {}), ...(keyStatements ? { keyStatements } : {}) } : m,
+    counts: { summary: summary !== m.summary, commitments, questions },
+  }
 }
 
 /** a bullet with corrections applied to its text and its "Heard:" line; the same object when nothing changed */

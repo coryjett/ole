@@ -1,16 +1,16 @@
-// The live call's side panel (#184): Right now, then Main topics, then open questions, and no transcript (#198); never
-// "Earlier"; no topics section (and no error) when there are none; nothing for another meeting's call. The Live tab
-// groups earlier bullets by topic; commitments live on their own tab.
+// The live call's side panel (#184, #198 part 3): Right now cards only, typed and actionable, no topics, open
+// questions or transcript (they are on the Live tab, so nothing shows twice); nothing for another meeting's call.
+// The Live tab (#198 part 2) is the call in a nutshell: topics with their times, decisions, open questions unanswered
+// first, the commitments count and key statements by who said them, on one screen with no bullet feed.
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { OleBullet, OleCommitment, OleTopic } from '../../src/main/ole/core/types'
 import type { OleLiveState } from '../../src/shared/types'
 import { OleCallInsights, OleMainTopics } from '../../src/renderer/src/ole/OleCallPanel'
-import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
 import { OleCallSources, OleLiveTab, OleTabLabel } from '../../src/renderer/src/ole/OleNoteTabs'
 import { OleCommitmentsView, openCommitments } from '../../src/renderer/src/ole/OleCallLists'
-import { groupByTopic } from '../../src/renderer/src/ole/oleTopics'
+import { COMMITMENTS_TAB_ID, commitmentsLine, questionsInOrder } from '../../src/renderer/src/ole/OleNutshell'
 import { oleTabName, oleTabs } from '../../src/renderer/src/ole/oleTabs'
 
 const MID = 'm-184'
@@ -23,112 +23,110 @@ const live = (o: Partial<OleLiveState> = {}): OleLiveState => ({
 const count = (html: string, needle: string) => html.split(needle).length - 1
 const six: OleCommitment[] = Array.from({ length: 6 }, (_, i) => ({ who: i % 2 ? 'Me' : 'Dana', what: `Commitment ${i}` }))
 
-describe('the side panel during a call (#184)', () => {
+describe('the side panel during a call (#184, #198)', () => {
   const state = live({
     bullets: [act(1), act(2), ...Array.from({ length: 25 }, (_, i) => quiet(i))],
     topics: [topic(1, ['e1']), topic(2), topic(3), topic(4)],
     openQuestions: ['Who owns the pilot?'],
+    decisions: ['Pilot starts in January'],
     commitments: six,
   })
-  it('2 Right now cards, then 4 topics, then the open questions, no transcript and no Earlier (#198)', () => {
+  it('Right now cards only: no topics, no open questions, no transcript, no background bullets', () => {
     const html = renderToStaticMarkup(createElement(OleCallInsights, { state, meetingId: MID }))
-    expect(count(html, 'class="ole-now-card"')).toBe(2)
-    expect(count(html, 'data-testid="ole-main-topic"')).toBe(4)
-    const order = ['data-testid="ole-now"', 'data-testid="ole-main-topics"', 'data-testid="ole-open-questions"']
-    const at = order.map(n => html.indexOf(n))
-    expect(at.every(i => i >= 0)).toBe(true)
-    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    expect(count(html, 'data-testid="ole-card"')).toBe(2)
+    expect(html).toContain('data-testid="ole-now"')
+    expect(html).not.toContain('data-testid="ole-main-topics"')
+    expect(html).not.toContain('Topic 1')
+    expect(html).not.toContain('Who owns the pilot?')
+    expect(html).not.toContain('data-testid="ole-open-questions"')
+    expect(html).not.toContain('Pilot starts in January')
+    expect(html).not.toContain('data-testid="ole-panel-transcript"')
     expect(html).not.toContain('Earlier')
     expect(html).not.toContain('Earlier bullet')
-    expect(html).not.toContain('data-testid="ole-earlier"')
-    // topics newest last, each with the time it first came up
-    expect(html.indexOf('Topic 1')).toBeLessThan(html.indexOf('Topic 4'))
-    expect(html).toContain('04:00')
-    expect(html).not.toContain('data-testid="ole-panel-transcript"')
-    // the commitments are on their own tab
     expect(html).not.toContain('Commitment 0')
-    expect(html).not.toContain('data-testid="ole-commitments"')
   })
-  it('the narrow bottom dock puts Right now and Main topics first, without the lists or the transcript', () => {
+  it('the narrow bottom dock shows the same cards', () => {
     const html = renderToStaticMarkup(createElement(OleCallInsights, { state, meetingId: MID, compact: true }))
     expect(html).toContain('data-testid="ole-dock-insights"')
-    expect(count(html, 'class="ole-now-card"')).toBe(2)
-    expect(count(html, 'data-testid="ole-main-topic"')).toBe(4)
-    expect(html).not.toContain('data-testid="ole-open-questions"')
-    expect(html).not.toContain('data-testid="ole-panel-transcript"')
-  })
-  it('no topics (Local mode with nothing reachable, or early in the call): no topics section and no error', () => {
-    const html = renderToStaticMarkup(createElement(OleCallInsights, { state: live({ bullets: [act(1)], topics: [] }), meetingId: MID }))
+    expect(count(html, 'data-testid="ole-card"')).toBe(2)
     expect(html).not.toContain('data-testid="ole-main-topics"')
-    expect(html).not.toContain('Main topics')
-    expect(html).not.toContain('data-testid="ole-error"')
-    expect(html).not.toContain('role="alert"')
-    expect(renderToStaticMarkup(createElement(OleMainTopics, {}))).toBe('')
+    expect(html).not.toContain('Who owns the pilot?')
   })
-  it('the finished note shows the final list, under the Summary (a finished note has no Live tab, #170)', () => {
+  it('the finished note shows the final topics, under the Summary (a finished note has no Live tab, #170)', () => {
     const call = { summary: 's', openQuestions: [], commitments: [], topics: [topic(1), topic(2)] }
     const ole = { state: null, saved: { meetingId: MID, bullets: [], answers: [], call, briefing: '' }, tabs: ['commitments' as const], unseen: 0 }
     const html = renderToStaticMarkup(createElement(OleCallSources, { meetingId: MID, ole }))
     expect(html).toContain('data-testid="ole-final-topics"')
     expect(count(html, 'data-testid="ole-main-topic"')).toBe(2)
+    expect(renderToStaticMarkup(createElement(OleMainTopics, {}))).toBe('')
   })
   it("another meeting's call: nothing", () => {
     expect(renderToStaticMarkup(createElement(OleCallInsights, { state: live({ meetingId: 'other', bullets: [act(1)] }), meetingId: MID }))).toBe('')
   })
 })
 
-describe('the Live tab groups earlier bullets by topic (#184)', () => {
-  const earlier = Array.from({ length: 102 }, (_, i) => quiet(i))
-  const topics = Array.from({ length: 5 }, (_, k) => topic(k + 1, earlier.filter((_, i) => i % 6 === k).map(b => b.id)))
-  const bullets = [act(1), act(2), ...earlier]
-  it('102 earlier bullets and 5 topics: 5 collapsed topic lines plus Other, and no flat list', () => {
-    const html = renderToStaticMarkup(createElement(OleBullets, { bullets, prepared: null, spotlight: true, header: false, maxHeight: 'none', topics }))
-    expect(count(html, 'data-testid="ole-topic-toggle"')).toBe(5)
-    expect(count(html, 'data-testid="ole-topic-other-toggle"')).toBe(1)
-    expect(count(html, 'aria-expanded="false"')).toBe(6)
-    expect(html).not.toContain('data-testid="ole-earlier"')
-    expect(html).not.toContain('Earlier (')
-    // collapsed: only the 2 Right now cards are bullets on screen
-    expect(count(html, 'data-testid="ole-bullet"')).toBe(2)
-    // a line: title, the time it first came up and the count; the 17 that fit no topic under Other
-    expect(html).toContain('Topic 2 · 02:00 · 17')
-    expect(html).toContain('Other (17)')
+describe('the Live tab: the call in a nutshell (#198)', () => {
+  const state = live({
+    bullets: [act(1), act(2), ...Array.from({ length: 102 }, (_, i) => quiet(i))],
+    topics: [topic(1), topic(2), topic(3)],
+    decisions: ['Pilot starts in January', 'Okta for SSO'],
+    openQuestions: ['Who owns the pilot?'],
+    answeredQuestions: ['Which regions?'],
+    keyStatements: [{ who: 'Dana', what: 'Budget is approved for Q1' }, { who: '', what: 'Security review takes two weeks' }],
+    commitments: six.map((c, i) => i === 0 ? { ...c, done: true } : c),
   })
-  it('opening a topic shows exactly its bullets', () => {
-    const { groups } = groupByTopic(earlier, topics)
-    expect(groups[1].bullets.map(b => b.id).sort()).toEqual([...topics[1].bulletIds].sort())
-    const html = renderToStaticMarkup(createElement(OleBullets, { bullets, prepared: null, spotlight: true, header: false, maxHeight: 'none', topics, openTopics: [topics[1].id] }))
-    expect(count(html, 'data-testid="ole-bullet"')).toBe(2 + topics[1].bulletIds.length)
-    for (const id of topics[1].bulletIds) expect(html).toContain(`>Earlier bullet ${id.slice(1)}<`)
-    expect(html).not.toContain('>Earlier bullet 0<')
+  const html = renderToStaticMarkup(createElement(OleLiveTab, { state }))
+  it('topics so far with the time each came up, oldest first', () => {
+    expect(count(html, 'data-testid="ole-nutshell-topic"')).toBe(3)
+    expect(html.indexOf('Topic 1')).toBeLessThan(html.indexOf('Topic 3'))
+    expect(html).toContain('03:00')
   })
-  it('a pinned bullet stays visible with its topic closed', () => {
-    const pinned = earlier.map(b => b.id === 'e7' ? { ...b, pinned: true } : b)
-    const html = renderToStaticMarkup(createElement(OleBullets, { bullets: [act(1), ...pinned], prepared: null, spotlight: true, header: false, maxHeight: 'none', topics,
-      onPin: () => {}, onRate: () => {} }))
-    expect(html).toContain('>Earlier bullet 7<')
-    expect(count(html, 'data-testid="ole-bullet"')).toBe(2)
+  it('decisions, key statements by who said them, and the commitments count', () => {
+    expect(count(html, 'data-testid="ole-nutshell-decision"')).toBe(2)
+    expect(html).toContain('Okta for SSO')
+    expect(count(html, 'data-testid="ole-nutshell-statement"')).toBe(2)
+    expect(html).toContain('<span class="ole-who">Dana</span> Budget is approved for Q1')
+    expect(html).toContain('Security review takes two weeks')
+    expect(html).toContain('data-testid="ole-nutshell-commitments"')
+    expect(html).toContain('Commitments: 5 open, 1 done')
+    // the commitments themselves are on their own tab
+    expect(html).not.toContain('Commitment 1')
   })
-  // already held before #184 (the toggle is unchanged); kept to pin that it stays when there are no topics
-  it("with no topics, today's Earlier (N) toggle", () => {
-    const html = renderToStaticMarkup(createElement(OleBullets, { bullets, prepared: null, spotlight: true, header: false, maxHeight: 'none', topics: [] }))
-    expect(html).toContain('Earlier (102)')
-    expect(html).not.toContain('data-testid="ole-topic-groups"')
+  it('open questions, unanswered first, then the answered ones marked', () => {
+    expect(html.indexOf('Who owns the pilot?')).toBeLessThan(html.indexOf('Which regions?'))
+    expect(count(html, 'data-testid="ole-nutshell-question"')).toBe(1)
+    expect(count(html, 'data-testid="ole-nutshell-answered"')).toBe(1)
+    expect(html).toContain('Answered: </span>')
+    expect(questionsInOrder(['b'], ['a'])).toEqual([{ text: 'b', answered: false }, { text: 'a', answered: true }])
   })
-  it('the Live tab shows them below Right now', () => {
-    const html = renderToStaticMarkup(createElement(OleLiveTab, { state: live({ bullets, topics }) }))
-    expect(html.indexOf('data-testid="ole-now"')).toBeLessThan(html.indexOf('data-testid="ole-topic-groups"'))
+  it('no per-moment bullet feed, no Earlier, no expanding sections, no answers', () => {
+    expect(html).not.toContain('data-testid="ole-bullet"')
+    expect(html).not.toContain('Earlier')
+    expect(html).not.toContain('Act bullet')
+    expect(html).not.toContain('aria-expanded')
+    expect(html).not.toContain('<details')
+    expect(html).not.toContain('data-testid="ole-answers"')
+  })
+  it('early in the call every section is there and says so', () => {
+    const empty = renderToStaticMarkup(createElement(OleLiveTab, { state: live() }))
+    for (const id of ['topics', 'decisions', 'questions', 'statements']) expect(empty).toContain(`data-testid="ole-nutshell-${id}"`)
+    expect(count(empty, 'None yet')).toBe(4)
+    expect(empty).toContain('Commitments: No commitments yet')
+    expect(empty).not.toContain('role="alert"')
+  })
+  it('the count reads plainly and points at the Commitments tab the note renders', () => {
+    expect(commitmentsLine([])).toBe('No commitments yet')
+    expect(commitmentsLine([{ who: '', what: 'x' }])).toBe('1 open')
+    expect(COMMITMENTS_TAB_ID).toBe('note-ole-commitments-tab')
   })
 })
 
 describe('commitments on their own tab (#184)', () => {
-  it('a live call with 6 commitments shows none on the Live tab or the side panel', () => {
+  it('a live call with 6 commitments lists none on the Live tab or the side panel', () => {
     const state = live({ commitments: six, openQuestions: ['Who owns the pilot?'], bullets: [act(1)] })
     for (const html of [renderToStaticMarkup(createElement(OleLiveTab, { state })), renderToStaticMarkup(createElement(OleCallInsights, { state, meetingId: MID }))]) {
       expect(html).not.toContain('Commitment ')
       expect(html).not.toContain('data-testid="ole-commitments"')
-      // open questions stay where they are
-      expect(html).toContain('Who owns the pilot?')
     }
   })
   it('the Commitments tab lists all 6 with its count label; marking one done updates the count', () => {

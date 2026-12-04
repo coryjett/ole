@@ -4,7 +4,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
+import { OleRightNow } from '../../src/renderer/src/ole/OleRightNow'
 import { OleAnswers } from '../../src/renderer/src/ole/OleAsk'
 import { OleCallTimingView } from '../../src/renderer/src/ole/OleCallTiming'
 import { OleSettings, type OleSettingsApi } from '../../src/renderer/src/ole/OleSettings'
@@ -12,7 +12,7 @@ import { createLatencyRecorder } from '../../src/main/ole/core/latency'
 import type { McpServerConfig } from '../../src/main/ole/core/types'
 
 const card = { id: 'b1', text: '429s seen before', source: 'ticket 4821', at: 0, act: true as const }
-const render = (b: object) => renderToStaticMarkup(createElement(OleBullets, { bullets: [{ ...card, ...b }], prepared: null, spotlight: true, onPin: () => {}, onRate: () => {} }))
+const render = (b: object) => renderToStaticMarkup(createElement(OleRightNow, { bullets: [{ ...card, ...b }], meetingId: 'm1' }))
 
 describe('near real-time on screen (#198)', () => {
   it('a slow card says so until its detail arrives', () => {
