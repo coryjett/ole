@@ -1,11 +1,15 @@
 import { expect, test } from '@playwright/test'
-import { CRM_FACT, fakeServerSettings, launchOle, startFakeServer } from './oleFakes'
+import { CRM_FACT, fakeServerSettings, googleSettings, launchOle, startFakeServer } from './oleFakes'
 
-// Ole (#180): Prepare on the next meeting from the calendar (the fake calendar's standup in five minutes), with a fake
-// MCP server whose meeting-context tool answers first and a fake model that writes the briefing from it.
+// Ole (#180): Prepare on the next meeting from the calendar, with a fake MCP server whose meeting-context tool answers
+// first and a fake model that writes the briefing from it. The meeting is the fake Mac calendar's standup in five
+// minutes; Windows and Linux have no Mac calendar, so there it comes from the fake Google Calendar.
 test('@everywhere Prepare now on the next calendar meeting asks the MCP server, and the briefing shows what it said', async () => {
-  const server = await startFakeServer()
-  const { app, page } = await launchOle({ settings: fakeServerSettings(server), server })
+  const mac = (process.env.YOGURT_FAKE_PLATFORM ?? process.platform) === 'darwin'
+  const start = new Date(Date.now() + 5 * 60_000), end = new Date(start.getTime() + 30 * 60_000)
+  const server = await startFakeServer({ googleEvents: mac ? [] : [{ id: 'g-standup', status: 'confirmed', eventType: 'default', summary: 'Team standup',
+    start: { dateTime: start.toISOString() }, end: { dateTime: end.toISOString() }, attendees: [{ email: 'me@example.com', self: true }, { email: 'ann@example.com', displayName: 'Ann Lee' }] }] })
+  const { app, page } = await launchOle({ settings: { ...fakeServerSettings(server), ...(mac ? {} : googleSettings()) }, server })
   try {
     // Ole reads the next meeting five seconds after it starts
     const next = page.getByTestId('ole-next')

@@ -51,6 +51,12 @@ export const QUARANTINE: Record<string, string> = {
   'user-review-layout': POLISH, widget: STALE, windowChrome: POLISH,
 }
 
+const RECORDER = /(audioCompact|sealedRecorder)\.spec\.ts$/
+const IGNORED = [
+  ...(process.env.CI ? ['**/zz-*.spec.ts', '**/zz-fixtures/**'] : []),
+  ...(process.env.OLE_E2E_ALL === '1' ? [] : Object.keys(QUARANTINE).map((name) => `**/${name}.spec.ts`)),
+]
+
 // CI machines are slower: a test that only passes on its second try is reported as flaky, not hidden
 export default defineConfig({
   testDir: 'e2e', timeout: 60_000, retries: process.env.CI ? 1 : 0,
@@ -60,8 +66,12 @@ export default defineConfig({
   globalSetup: './e2e/globalSetup.ts',
   // Ole (#180): the list reporter on CI too, for each test's time
   reporter: process.env.CI ? [['github'], ['list']] : 'list',
-  testIgnore: [
-    ...(process.env.CI ? ['**/zz-*.spec.ts', '**/zz-fixtures/**'] : []),
-    ...(process.env.OLE_E2E_ALL === '1' ? [] : Object.keys(QUARANTINE).map((name) => `**/${name}.spec.ts`)),
+  testIgnore: IGNORED,
+  // Ole (#180): the recorder specs drive the Mac helper's real-time writer, one at a time (with both running beside the
+  // app specs on CI, the plain writer probe never fed its fixture); everything else runs side by side. A project's
+  // testIgnore replaces the one above, so both carry it.
+  projects: [
+    { name: 'recorder', testMatch: RECORDER, testIgnore: IGNORED, workers: 1 },
+    { name: 'app', testIgnore: [...IGNORED, RECORDER] },
   ],
 })
