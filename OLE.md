@@ -33,6 +33,21 @@ cd app && npx -y pnpm@10.7.0 typecheck && npx -y pnpm@10.7.0 exec vitest run
 
 Expect conflicts only at the seams. `app/package.json` `version` is Ole's own (keep ours).
 
+## End-to-end tests (#180)
+
+```bash
+cd app && npx -y pnpm@10.7.0 e2e          # helpers, build, then the default run
+cd app && npx playwright test oleBriefing  # one spec, after a build
+OLE_E2E_ALL=1 npx playwright test           # Yogurt's specs too
+```
+
+- **The default run** is short enough to require: Ole's own flows (`e2e/ole*.spec.ts`), the recorder and playback specs (`sealedRecorder`, `audioCompact`, `playerClock`), backups, AI apps (`mcp`) and the `@everywhere` specs. 53 tests: about 3 minutes on a Mac with two workers; on CI, three workers (the two recorder specs one at a time) and about 4 minutes of tests. `e2e-other` (Windows, Linux) runs the `@everywhere` ones, Ole's flows included.
+- **Yogurt's other specs** are listed in `QUARANTINE` in `app/playwright.config.ts`, each with its reason (UI polish Yogurt's own CI covers, a flow Ole changed, expected text that says Yogurt). Their files stay exactly as Yogurt has them so upstream merges never conflict on them. A spec Yogurt adds later runs by default until it is triaged. To bring one back, fix it for Ole and take it off the list.
+- **No network, no accounts, no user data.** Test mode (`YOGURT_FAKE`) fakes the recorder, transcriber, notes model and Mac calendar. Ole's specs add one local server (`e2e/oleFakes.ts`, `startFakeServer`) that is a model (Chat Completions: the briefing, Right now cards as JSON, notes streamed), an MCP server (one `get_meeting_context` tool) and Google Calendar (token and events). Ole takes only https addresses, so `pointFetchAt` points the app's fetch at it right after launch. Settings are written to the data folder before launch (`launchOle`).
+- **Keys in test mode** never touch the keychain: `sealSecret` keeps them as `t:` and base64, which only test mode opens. That is how a spec connects Google Calendar on any computer.
+- **Waits** are on conditions (`expect.poll`, locator assertions), never fixed sleeps. Each spec launches its own app in a fresh data folder, so files run side by side.
+- **This Mac:** `~/.yogurt-no-local-e2e` turns local runs off. Windows stay hidden (`YOGURT_BACKGROUND=1`) unless set to 0.
+
 ## Releasing
 
 1. Bump `version` in `app/package.json` (a pre-release like `0.1.0-alpha.2` publishes as a GitHub pre-release).
@@ -277,7 +292,7 @@ Replacing the client later is safe: people connected with the old one see Reconn
 - **Reading them never writes a plain copy:** playback (`yogurt-audio://`) decrypts the ranges the player asks for, so seeking works; re-transcription feeds the decrypted bytes to the recorder's decoder on stdin (`yogurt-audio decode -`, held in memory: Swift through AudioFile callbacks, Rust from a buffer) or, for an imported WAV, reads them straight in Node. The Rust decoders' tests (stdin decodes exactly what the path does) run in CI's `e2e-other` job on Windows and Linux on every PR. The AI apps' `get_audio` gives no paths for a sealed recording (no other app could open it).
 - **The migration:** each start of an encrypted run seals every plain track, kept original and Ole file in the meeting folders, each verified before it replaces the original; a failure leaves that original as it was and is logged (counts only). Folders with parts still to join wait for the join. The intermediates a join, an older version or a crash left beside a final track (`.joined`, `.tmp`, `.sealing`, `.f32`) are removed; `audioAtRest.ts`'s `AUDIO_NAME` is the one list of those names, shared with `deleteRecording`. Once done it finds nothing to do.
 - **Backups** with a passphrase keep sealed files sealed: each file's key is rewrapped from this computer's files key to a key made for that backup (`files-key.json`, inside the sealed archive), and back to the importing computer's own (or opened plain if that run is unencrypted). An export without a passphrase carries them plain, like its database; an encrypted run seals plain files it imports. The backup format is 2, so older versions refuse these backups instead of copying in files they can't read.
-- **Test mode** (`YOGURT_FAKE`) stays plain so the end-to-end specs can read the database; it still refuses an encrypted one.
+- **Test mode** (`YOGURT_FAKE`) stays plain so the end-to-end specs can read the database; it still refuses an encrypted one. With `YOGURT_FAKE_SEALED=1` it seals the meeting files (audio, Ole's files) with a key made for that run and never saved, so a spec sees an encrypted run's files on disk and its playback (#180).
 
 ## The menu bar schedule (#222)
 

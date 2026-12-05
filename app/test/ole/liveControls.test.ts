@@ -42,4 +42,14 @@ describe('call settings (#51, #52)', () => {
     expect(html).toContain('Prepare before calendar meetings')
     expect(html).toMatch(/<option value="10" selected="">10 minutes before<\/option>/)
   })
+
+  it("says each computer's own words (#183): the menu bar and macOS only on a Mac", () => {
+    const rows = (platform: string) => renderToStaticMarkup(createElement(CallRows, { hideWhileSharing: true, autoPrepare: true, trayMeetingName: true, autoPrepareLead: 10, disabled: false, patch: vi.fn(), platform }))
+    expect(rows('darwin')).toContain('Show the meeting name in the menu bar')
+    expect(rows('darwin')).toContain('macOS')
+    for (const platform of ['win32', 'linux']) {
+      expect(rows(platform)).not.toMatch(/\bMac\b|macOS|menu bar|Finder|System Settings/)
+      expect(rows(platform)).toContain('tooltip')
+    }
+  })
 })

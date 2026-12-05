@@ -124,3 +124,18 @@ it('removeSecret drops one key and works without the keychain', () => {
   expect('oleSecrets' in loadSettings(file)).toBe(false)
   expect(() => removeSecret(file, 'mcp:Bad' as never)).toThrow('Invalid secret')
 })
+
+it('test mode (#180) keeps keys without the keychain, and a test value never opens outside test mode', () => {
+  const was = process.env.YOGURT_FAKE
+  try {
+    process.env.YOGURT_FAKE = '1'
+    keychain.available = false
+    const sealed = sealSecret('sk-test-123456')
+    expect(sealed).toMatch(/^t:/)
+    expect(openSecret(sealed)).toBe('sk-test-123456')
+    expect(openSecret('k:' + Buffer.from('x').toString('base64'))).toBeNull()
+    delete process.env.YOGURT_FAKE
+    keychain.available = true
+    expect(openSecret(sealed)).toBeNull()
+  } finally { if (was === undefined) delete process.env.YOGURT_FAKE; else process.env.YOGURT_FAKE = was }
+})

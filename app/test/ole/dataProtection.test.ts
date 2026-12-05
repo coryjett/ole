@@ -9,7 +9,7 @@ import { openStore, type Store } from '../../src/main/store'
 import { fileKind, openDb, plainSnapshot, LockedDatabaseError } from '../../src/main/sqlite'
 import { createContextDb } from '../../src/main/ole/core/contextDb'
 import { createAccountStore } from '../../src/main/ole/core/accountStore'
-import { backupOf, clearEncrypting, dataEncrypted, encryptDatabase, KEY_FILE, openSiblingDatabase, openDataStore, verifyCopy, type Keystore, type OpenOptions } from '../../src/main/ole/yogurt/dataProtection'
+import { backupOf, clearEncrypting, dataEncrypted, encryptDatabase, filesKey, KEY_FILE, openSiblingDatabase, openDataStore, verifyCopy, type Keystore, type OpenOptions } from '../../src/main/ole/yogurt/dataProtection'
 
 const LINE = 'Quarterly zanzibar forecast is confidential'
 const NOTE = 'Remember the xylophone budget review'
@@ -328,6 +328,17 @@ describe('test mode and backups', () => {
     const { r } = open({ fake: true })
     expect(r.ok && r.encrypted).toBe(false)
     expect(existsSync(join(dir, KEY_FILE))).toBe(false)
+    expect(filesKey()).toBe(null)
+  })
+
+  it('fake mode with fakeSealed seals meeting files with a key for that run, the database still plain (#180)', () => {
+    const { r } = open({ fake: true, fakeSealed: true })
+    expect(r.ok && r.encrypted).toBe(false)
+    expect(existsSync(join(dir, KEY_FILE))).toBe(false)
+    expect(filesKey()?.length).toBe(32)
+    if (r.ok) r.store.close()
+    open({ fake: true })
+    expect(filesKey()).toBe(null)
   })
 
   it('a backup\'s snapshot of an encrypted database is plain, so it opens on another computer', () => {

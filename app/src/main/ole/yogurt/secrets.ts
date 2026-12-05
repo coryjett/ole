@@ -2,6 +2,7 @@
 // renderer only ever sees masked status. Names, masking and status are the core's (core/secrets.ts).
 import { ipcMain, safeStorage } from 'electron'
 import { loadSettings, updateSettings, type Settings } from '../../settings'
+import { isFake } from '../../paths'
 import { defaultSecretNames as defaults, isSecretName, maskSecret, secretStatus as status, SERVER_ID, type SecretStatus } from '../core/secrets'
 import { secretHandlers } from '../core/settingsHandlers'
 import { fileSettings } from './settingsFile'
@@ -14,7 +15,14 @@ type OleSettings = Settings & { oleSecrets?: Partial<Record<SecretName, string>>
 /** the names Settings asks about by default: the OpenAI key and one per configured server */
 export const defaultSecretNames = (file: string): SecretName[] => defaults(loadSettings(file))
 
+/**
+ * Test mode (YOGURT_FAKE, #180) never touches the keychain: a key is kept as `t:` and base64, so the end-to-end specs can
+ * set keys and a Google token on any computer. Outside test mode a `t:` value is never opened.
+ */
+const TEST_PREFIX = 't:'
+
 export function sealSecret(plain: string): string {
+  if (isFake()) return TEST_PREFIX + Buffer.from(plain, 'utf8').toString('base64')
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error('Secure storage is not available on this computer')
   }
@@ -22,6 +30,7 @@ export function sealSecret(plain: string): string {
 }
 
 export function openSecret(sealed: string): string | null {
+  if (isFake()) return sealed.startsWith(TEST_PREFIX) ? Buffer.from(sealed.slice(TEST_PREFIX.length), 'base64').toString('utf8') : null
   if (!sealed.startsWith('k:') || !safeStorage.isEncryptionAvailable()) {
     return null
   }

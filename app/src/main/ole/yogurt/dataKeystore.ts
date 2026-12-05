@@ -31,11 +31,12 @@ const LOCKED: Record<'no-key' | 'keystore' | 'wrong-key', string> = {
 
 /**
  * Opens the store for index.ts. null: Ole can't or mustn't run (the database is locked, or the person chose not to run
- * unencrypted); the caller quits. Fake mode (YOGURT_FAKE) stays plain and asks nothing.
+ * unencrypted); the caller quits. Fake mode (YOGURT_FAKE) stays plain and asks nothing; with YOGURT_FAKE_SEALED=1 its
+ * meeting files are sealed with a key for that run only (#180).
  */
 export function openOleDataStore(o: { file: string; fake: boolean }): Store | null {
   const r = openDataStore({
-    file: o.file, keystore: systemKeystore, fake: o.fake,
+    file: o.file, keystore: systemKeystore, fake: o.fake, fakeSealed: o.fake && process.env.YOGURT_FAKE_SEALED === '1',
     log: (message, error) => console.warn('DATA', message, typeof error === 'string' ? error : error instanceof Error ? error.message : ''),
     askPlain: (why) => {
       // Retry is the default; Escape quits; running unencrypted is never the default
