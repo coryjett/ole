@@ -1,0 +1,163 @@
+// Ole's end-to-end fakes (#180): the app in test mode (YOGURT_FAKE) with a fake model server, a fake MCP server and a
+// fake Google Calendar on this computer, so the specs need no network, no account and no user data.
+import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+export const main = join(import.meta.dirname, '../out/main/index.js')
+
+/** a `__fake__` hook in the main process (src/main/fake.ts) */
+export const fake = <T>(app: ElectronApplication, fn: string, arg?: unknown): Promise<T> =>
+  app.evaluate((_e, [fn, arg]) => (globalThis as unknown as Record<string, Record<string, (a?: unknown) => unknown>>).__fake__[fn as string](arg), [fn, arg] as const) as Promise<T>
+
+/** what the fake MCP server's meeting-context tool says, and so what a briefing built from it must hold */
+export const CRM_FACT = 'Acme renewal is due March 3'
+/** the Right now card the fake model returns during a call: words the call never says, so it is a card */
+export const CARD_TEXT = 'Priya Shah owns the launch checklist'
+/** what the fake model writes after a call */
+export const SUMMARY_TEXT = 'Launch moves to Tuesday; release notes owed by Friday.'
+
+/** a Google Calendar event as the Calendar API returns it */
+export type GoogleEvent = Record<string, unknown>
+
+export type FakeServer = {
+  port: number
+  /** the https address Ole is given; the app's fetch is pointed at this server instead (pointFetchAt) */
+  base: string
+  /** every request, in order: method, path and parsed JSON body */
+  requests: Array<{ method: string; path: string; body: unknown }>
+  googleEvents: GoogleEvent[]
+  close(): Promise<void>
+}
+
+const json = (res: ServerResponse, status: number, body: unknown) => {
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+}
+const readBody = (req: IncomingMessage): Promise<string> => new Promise((resolve) => {
+  let s = ''
+  req.setEncoding('utf8').on('data', (c: string) => { s += c }).on('end', () => resolve(s))
+})
+
+type Chat = { stream?: boolean; response_format?: { type?: string }; tools?: unknown[]; messages?: Array<{ role: string; content?: unknown }> }
+
+/** the model: Prepare (no stream), live cards (JSON object), notes after a call (streamed text) */
+function chatReply(res: ServerResponse, body: Chat) {
+  if (body.response_format?.type === 'json_object') {
+    const content = JSON.stringify({ bullets: [{ text: CARD_TEXT, source: 'Fake CRM', act: true, type: 'say' }], moments: [] })
+    return json(res, 200, { id: 'c1', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] })
+  }
+  if (body.stream) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    for (const piece of SUMMARY_TEXT.split(' ')) res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: piece + ' ' } }] })}\n\n`)
+    res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`)
+    return res.end('data: [DONE]\n\n')
+  }
+  // Prepare: the briefing says what the MCP server's tool result said, so a briefing that holds it came through MCP
+  const heard = (body.messages ?? []).some((m) => m.role === 'tool' && typeof m.content === 'string' && m.content.includes(CRM_FACT))
+  const content = ['## Before you join', '- Confirm who signs for Acme', '', '## Account', heard ? `- ${CRM_FACT} (Fake CRM)` : '- No record found'].join('\n')
+  return json(res, 200, { id: 'c2', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] })
+}
+
+/** a Streamable HTTP MCP server with one read-only tool, the meeting-context fast path Prepare asks first */
+function mcpReply(res: ServerResponse, msg: { id?: number; method?: string; params?: { name?: string } }) {
+  if (msg.id === undefined) return res.writeHead(202).end()
+  const ok = (result: unknown) => json(res, 200, { jsonrpc: '2.0', id: msg.id, result })
+  switch (msg.method) {
+    case 'initialize': return ok({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake-crm', version: '1' } })
+    case 'tools/list': return ok({ tools: [{
+      name: 'get_meeting_context', description: 'The account and record for a meeting on the calendar',
+      inputSchema: { type: 'object', properties: { meeting_title: { type: 'string' }, focus: { type: 'string' } } }, annotations: { readOnlyHint: true },
+    }] })
+    case 'tools/call': return ok({ content: [{ type: 'text', text: JSON.stringify({ matchedBy: 'title', account: 'Acme', facts: [CRM_FACT] }) }] })
+    default: return json(res, 200, { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } })
+  }
+}
+
+/** the fake model, MCP and Google Calendar server on 127.0.0.1, on a port of its own */
+export async function startFakeServer(o: { googleEvents?: GoogleEvent[] } = {}): Promise<FakeServer> {
+  const requests: FakeServer['requests'] = []
+  const self = { googleEvents: o.googleEvents ?? [] }
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const raw = await readBody(req)
+    let body: unknown = null
+    try { body = raw ? JSON.parse(raw) : null } catch { body = raw }
+    requests.push({ method: req.method ?? 'GET', path: url.pathname, body })
+    if (url.pathname === '/v1/models') return json(res, 200, { object: 'list', data: [{ id: 'fake-model', object: 'model' }] })
+    if (url.pathname === '/v1/chat/completions') return chatReply(res, (body ?? {}) as Chat)
+    if (url.pathname === '/mcp') return mcpReply(res, (body ?? {}) as Parameters<typeof mcpReply>[1])
+    if (url.pathname === '/oauth2/token') return json(res, 200, { access_token: 'fake-access', expires_in: 3600, token_type: 'Bearer' })
+    if (url.pathname.startsWith('/oauth2/')) return json(res, 200, {})
+    if (/^\/google\/calendars\/[^/]+\/events$/.test(url.pathname)) {
+      const from = Date.parse(url.searchParams.get('timeMin') ?? ''), to = Date.parse(url.searchParams.get('timeMax') ?? '')
+      const at = (t: unknown) => { const v = t as { dateTime?: string; date?: string } | undefined; return Date.parse(v?.dateTime ?? `${v?.date}T00:00:00`) }
+      const items = self.googleEvents.filter((e) => at(e.end) > from && at(e.start) < to)
+      return json(res, 200, { kind: 'calendar#events', summary: 'me@example.com', items })
+    }
+    json(res, 404, { error: 'not found' })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as AddressInfo).port
+  return Object.assign(self, {
+    port, base: `https://127.0.0.1:${port}`, requests,
+    close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()) }),
+  })
+}
+
+/**
+ * Points the app's fetch at the fake server: Ole takes only https addresses (the model, MCP servers) and Google's own
+ * hosts, so those go to the plain http server here instead. Done right after launch, before Ole's first server check
+ * (five seconds in); the MCP client and the model calls read the global fetch on each use.
+ */
+export async function pointFetchAt(app: ElectronApplication, port: number): Promise<void> {
+  await app.evaluate((_e, port) => {
+    const g = globalThis as unknown as { fetch: typeof fetch; __oleFetch__?: typeof fetch }
+    const real = g.__oleFetch__ ??= g.fetch
+    const local = `http://127.0.0.1:${port}`
+    g.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const to = url
+        .replace(`https://127.0.0.1:${port}`, local)
+        .replace('https://www.googleapis.com/calendar/v3', `${local}/google`)
+        .replace('https://oauth2.googleapis.com', `${local}/oauth2`)
+      return to === url ? real(input, init) : real(to, typeof input === 'string' || input instanceof URL ? init : { method: input.method, headers: input.headers, body: input.body, ...init })
+    }) as typeof fetch
+  }, port)
+}
+
+/** Ole's settings for the fake server: the Assistant is a custom server, one MCP server, no keys */
+export const fakeServerSettings = (server: FakeServer): Record<string, unknown> => ({
+  oleAssistant: 'custom', oleCustomBaseUrl: `${server.base}/v1`, oleCustomModel: 'fake-model',
+  oleMcpServers: [{ id: 'fake-crm', name: 'Fake CRM', url: `${server.base}/mcp`, enabled: true }],
+  // Ole writes the briefing only when asked here, never on its own
+  oleAutoPrepare: false,
+})
+
+/** a Google Calendar connection in test mode: the token is kept as test mode keeps keys (`t:`, ole/yogurt/secrets.ts) */
+export const googleSettings = (): Record<string, unknown> => ({
+  oleGoogleClientId: 'fake-client.apps.googleusercontent.com', oleGoogleClientSecret: 'fake-secret',
+  oleGoogleToken: 't:' + Buffer.from('fake-refresh-token').toString('base64'), oleGoogleAccount: 'me@example.com',
+})
+
+export type Launched = { app: ElectronApplication; page: Page; userData: string }
+
+/** Ole in test mode with these settings written before it starts; home is showing when this returns */
+export async function launchOle(o: { settings?: Record<string, unknown>; env?: Record<string, string>; server?: FakeServer; userData?: string } = {}): Promise<Launched> {
+  const userData = o.userData ?? mkdtempSync(join(tmpdir(), 'ole-e2e-'))
+  if (o.settings) writeFileSync(join(userData, 'settings.json'), JSON.stringify(o.settings))
+  const app = await electron.launch({ args: [main], env: { ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: userData, ...o.env } })
+  if (o.server) await pointFetchAt(app, o.server.port)
+  const page = await app.firstWindow()
+  await expect(page.getByTestId('home')).toBeVisible({ timeout: 20_000 })
+  return { app, page, userData }
+}
+
+/** starts a recording from Home's New note; returns its meeting id */
+export async function record(page: Page): Promise<string> {
+  await page.getByTestId('new-note').click()
+  await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+  return (await page.evaluate(() => window.yogurt.nav.current())).slice('/note/'.length)
+}

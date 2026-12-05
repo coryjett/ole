@@ -254,19 +254,23 @@ function SwitchRow({ id, label, description, on, disabled, onChange }: { id: str
 }
 
 /** during and before calls: hide while sharing (#51), prepare before calendar meetings (#52), the meeting's name in the menu bar */
-export function CallRows({ hideWhileSharing, autoPrepare, autoPrepareLead, trayMeetingName = true, disabled, patch }: {
-  hideWhileSharing: boolean; autoPrepare: boolean; autoPrepareLead: number; trayMeetingName?: boolean; disabled: boolean; patch: (p: Partial<OleProviders>) => void
+export function CallRows({ hideWhileSharing, autoPrepare, autoPrepareLead, trayMeetingName = true, disabled, patch, platform = 'darwin' }: {
+  hideWhileSharing: boolean; autoPrepare: boolean; autoPrepareLead: number; trayMeetingName?: boolean; disabled: boolean; patch: (p: Partial<OleProviders>) => void; platform?: string
 }) {
   return <>
     <SwitchRow id="ole-hide-sharing" label="Hide Ole while sharing your screen" on={hideWhileSharing} disabled={disabled} onChange={(v) => patch({ hideWhileSharing: v })}
-      description="While a call records, Ole's windows stay out of screen sharing so the people on the call never see your briefing. macOS can't tell sharing from a screenshot, so Ole can't be screenshotted during calls either. Most call apps honour this; a few may still show it." />
+      description={`While a call records, Ole's windows stay out of screen sharing so the people on the call never see your briefing. ${forOs({ mac: 'macOS', other: 'Your computer' }, platform)} can't tell sharing from a screenshot, so Ole can't be screenshotted during calls either. Most call apps honour this; a few may still show it.`} />
     <SwitchRow id="ole-auto-prepare" label="Prepare before calendar meetings" on={autoPrepare} disabled={disabled} onChange={(v) => patch({ autoPrepare: v })}
       description="Ole writes the briefing shortly before a meeting on your calendar and tells you when it's ready." />
     {autoPrepare && <ChoiceRow id="ole-auto-prepare-lead" label="When" description="How long before the meeting starts."
       choices={[['5', '5 minutes before'], ['10', '10 minutes before'], ['15', '15 minutes before']]} value={String(autoPrepareLead)} disabled={disabled}
       onChange={(v) => patch({ autoPrepareLead: Number(v) })} />}
-    <SwitchRow id="ole-tray-meeting-name" label="Show the meeting name in the menu bar" on={trayMeetingName} disabled={disabled} onChange={(v) => patch({ trayMeetingName: v })}
-      description="The meeting on now, or the next one within the hour, shows beside Ole's icon with the time left (in the icon's tooltip on Windows and Linux). Screen sharing shows the menu bar too: turn this off to show only the time." />
+    {/* this computer's own words (#183): the menu bar on a Mac, the icon's tooltip elsewhere */}
+    <SwitchRow id="ole-tray-meeting-name" label={forOs({ mac: 'Show the meeting name in the menu bar', other: "Show the meeting name in the icon's tooltip" }, platform)} on={trayMeetingName} disabled={disabled} onChange={(v) => patch({ trayMeetingName: v })}
+      description={forOs({
+        mac: "The meeting on now, or the next one within the hour, shows beside Ole's icon with the time left. Screen sharing shows the menu bar too: turn this off to show only the time.",
+        other: "The meeting on now, or the next one within the hour, shows in the tooltip of Ole's icon with the time left. Turn this off to show only the time.",
+      }, platform)} />
   </>
 }
 
@@ -530,7 +534,8 @@ export function OleServers({ api, initialServers, initialStatus, note }: {
 }
 
 export function OleSettings({ api, initialProviders, initialStatus, initialServers }: { api: OleSettingsApi; initialProviders?: OleProviders; initialStatus?: SecretStatus; initialServers?: McpServerConfig[] }) {
-  const platform = (typeof window !== 'undefined' && window.yogurt?.platform) || 'darwin'
+  // this computer's own words (#183): `os` is the platform the app runs as (test mode can pretend), `platform` the real one
+  const platform = (typeof window !== 'undefined' && (window.yogurt?.os ?? window.yogurt?.platform)) || 'darwin'
   const [providers, setProviders] = useState<OleProviders | undefined>(initialProviders)
   const [status, setStatus] = useState<SecretStatus | undefined>(initialStatus)
   const [error, setError] = useState('')
@@ -581,7 +586,7 @@ export function OleSettings({ api, initialProviders, initialStatus, initialServe
       </div>
       <h3 className="settings-section-heading">Calls</h3>
       <div data-testid="ole-call-settings" className="settings-group">
-        <CallRows hideWhileSharing={providers?.hideWhileSharing ?? false} autoPrepare={providers?.autoPrepare ?? true} autoPrepareLead={providers?.autoPrepareLead ?? 10} trayMeetingName={providers?.trayMeetingName ?? true} disabled={off} patch={patch} />
+        <CallRows hideWhileSharing={providers?.hideWhileSharing ?? false} autoPrepare={providers?.autoPrepare ?? true} autoPrepareLead={providers?.autoPrepareLead ?? 10} trayMeetingName={providers?.trayMeetingName ?? true} disabled={off} patch={patch} platform={platform} />
       </div>
       <h3 className="settings-section-heading">Google Calendar</h3>
       <OleGoogleCalendar api={api} />

@@ -39,8 +39,10 @@ export const dataEncrypted = (): boolean => encryptedNow
  * run isn't encrypted: then those files are written plain, as before.
  */
 export function filesKey(): Buffer | null {
-  return activeKey ? Buffer.from(hkdfSync('sha256', activeKey, Buffer.alloc(0), 'ole meeting files v1', 32)) : null
+  return activeKey ? Buffer.from(hkdfSync('sha256', activeKey, Buffer.alloc(0), 'ole meeting files v1', 32)) : fakeFilesKey
 }
+/** test mode with fakeSealed (#180): a key made for this run only, so the end-to-end specs see meeting files sealed while the database stays plain */
+let fakeFilesKey: Buffer | null = null
 
 /** where openSiblingDatabase reports: openDataStore's warn and log, kept for the run */
 let siblingReport: Pick<OpenOptions, 'warn' | 'log'> | null = null
@@ -280,6 +282,11 @@ export type OpenOptions = {
   /** test mode (YOGURT_FAKE): plain, never asks, never touches the key file; an encrypted database still refuses to open */
   fake?: boolean
   /**
+   * test mode only (YOGURT_FAKE_SEALED=1, #180): the database stays plain, but meeting files (call audio, Ole's files)
+   * are sealed with a key made for this run and never saved, the way an encrypted run seals them. Ignored without fake.
+   */
+  fakeSealed?: boolean
+  /**
    * May Ole run unencrypted? Asked when there is no keystore (the answer plain is saved, so it is asked once) and when
    * encrypting the existing database failed (never saved: asked again at the next start). Anything but plain is no.
    */
@@ -330,7 +337,11 @@ export function openDataStore(o: OpenOptions): DataStore {
       // never a new database over it, never the plain path
       return locked(saved === 'unreadable' ? 'keystore' : 'no-key')
     }
-    if (o.fake) return tryOpen()
+    if (o.fake) {
+      const r = tryOpen()
+      fakeFilesKey = r.ok && o.fakeSealed ? randomBytes(32) : null
+      return r
+    }
 
     if (o.keystore.available()) {
       let key = Buffer.isBuffer(saved) ? saved : null

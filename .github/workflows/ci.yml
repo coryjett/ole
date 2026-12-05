@@ -1,5 +1,5 @@
 # Every push and pull request: typecheck, unit tests, then the end-to-end tests with stand-ins (YOGURT_FAKE), hidden.
-# The Mac job runs everything; Windows and Linux typecheck, unit-test, build their helpers and run the e2e specs that work there.
+# The Mac job runs the end-to-end specs (Ole's flows, the recorder, backups; app/playwright.config.ts lists the Yogurt ones left out); Windows and Linux typecheck, unit-test, build their helpers and run the e2e specs that work there.
 name: CI
 
 # Docs, the website and licence text don't run it (site.yml checks the website). A newer push to the same branch
@@ -45,12 +45,14 @@ jobs:
 
   e2e-mac:
     # Informational until the end-to-end specs are brought up to date for Ole (#180): a failure here does not fail the run.
+    # The default run is Ole's own flows, the recorder, backups and the @everywhere specs; the Yogurt specs left out, and
+    # why, are listed in app/playwright.config.ts (OLE_E2E_ALL=1 runs them too).
     continue-on-error: true
     needs: unit
     # Xcode 26: the helpers use macOS 26's speech APIs
     runs-on: macos-26
-    # a hung run held the concurrency group for most of an hour on 2026-12-04; a full run takes 60 to 90 minutes
-    timeout-minutes: 120
+    # usually 6 to 10 minutes (a cold helper cache builds whisper-server, about two more); a hung run fails well before an hour
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Xcode
@@ -60,33 +62,31 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - name: Mac helpers cache
+        # Ole (#180): the Swift helpers, whisper-server and the VAD model take about two and a half minutes to build;
+        # the key is everything scripts/native.sh builds them from
+        id: helpers
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/resources/bin
+            app/resources/vad
+          key: helpers-mac-xcode-26.4.1-${{ hashFiles('app/native/yogurt-*/main.swift', 'app/native/yogurt-*/Info.plist', 'app/scripts/native.sh', 'app/native/whisper-server.patch') }}
+      - name: Electron cache
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/electron
+          key: electron-mac-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile
-      - name: Prepare CI motion capture
-        run: pnpm -C app exec playwright install ffmpeg
+      - name: Use the cached helpers
+        if: steps.helpers.outputs.cache-hit == 'true'
+        # the checkout is newer than the restored files, and native.sh rebuilds a helper older than its source
+        run: touch app/resources/bin/* app/resources/vad/*
       - name: End-to-end tests
         # windows are shown on CI (nobody is watching)
         env:
           YOGURT_BACKGROUND: '0'
         run: pnpm -C app e2e
-      - name: Keep agenda motion review
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: agenda-motion
-          path: app/test-results/**/agenda-motion/*.webm
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Keep UI review captures
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ui-review
-          path: |
-            app/test-results/**/*.png
-            app/test-results/**/scrub-motion/**/*.webm
-            app/test-results/**/glass-native-*.txt
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Keep the test report
         if: failure()
         uses: actions/upload-artifact@v4
@@ -157,7 +157,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: End-to-end tests
         shell: bash
-        # the specs tagged @everywhere (launch, and the Mac-only features hidden); windows are shown, hidden ones pause animation frames here
+        # the specs tagged @everywhere (launch, Ole's flows with the fake servers, and the Mac-only features hidden); windows are shown, hidden ones pause animation frames here
         env:
           YOGURT_BACKGROUND: '0'
         run: |
