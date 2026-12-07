@@ -783,5 +783,8 @@
   "{hours}h": "{hours} ש׳",
   "{hours}h {minutes}m": "{hours} ש׳ {minutes} ד׳",
   "{minutes}m": "{minutes} ד׳",
-  "{minutes}m left": "נותרו {minutes} ד׳"
+  "{minutes}m left": "נותרו {minutes} ד׳",
+  "Helpful": "מועיל",
+  "Not helpful": "לא מועיל",
+  "Add note": "הוספת הערה"
 }

@@ -761,5 +761,8 @@
   "{hours}h": "{hours} sa",
   "{hours}h {minutes}m": "{hours} sa {minutes} dk",
   "{minutes}m": "{minutes} dk",
-  "{minutes}m left": "{minutes} dk kaldı"
+  "{minutes}m left": "{minutes} dk kaldı",
+  "Helpful": "Faydalı",
+  "Not helpful": "Faydalı değil",
+  "Add note": "Not ekle"
 }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { DEEPER_QUESTION_MAX, deeperQuestion } from '../../src/renderer/src/ole/oleTabs'
-import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
+import { OleActionsOpen, OleBullets } from '../../src/renderer/src/ole/OleBullets'
 import { goDeeper } from '../../src/renderer/src/ole/OleNoteTabs'
 import { registerOleAskDock } from '../../src/renderer/src/ole/oleAskDock'
 
@@ -27,8 +27,10 @@ describe('Go deeper on a bullet (#177)', () => {
 
   it('a live bullet shows Go deeper; a saved one (no handler) does not', () => {
     const props = { bullets: [bullet], prepared: null, onPin: () => {}, onRate: () => {} }
-    expect(renderToStaticMarkup(createElement(OleBullets, { ...props, onDeeper: () => {} }))).toContain('data-testid="ole-bullet-deeper"')
-    expect(renderToStaticMarkup(createElement(OleBullets, props))).not.toContain('ole-bullet-deeper')
+    // the actions held open: at rest they are hidden (#198)
+    const open = (p: Parameters<typeof OleBullets>[0]) => renderToStaticMarkup(createElement(OleActionsOpen.Provider, { value: true }, createElement(OleBullets, p)))
+    expect(open({ ...props, onDeeper: () => {} })).toContain('data-testid="ole-bullet-deeper"')
+    expect(open(props)).not.toContain('ole-bullet-deeper')
   })
 
   it('sends the question for this call and opens the call\'s Ask', async () => {

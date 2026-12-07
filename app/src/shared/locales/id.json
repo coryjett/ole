@@ -731,5 +731,8 @@
   "{hours}h": "{hours} j",
   "{hours}h {minutes}m": "{hours} j {minutes} mnt",
   "{minutes}m": "{minutes} mnt",
-  "{minutes}m left": "{minutes} mnt lagi"
+  "{minutes}m left": "{minutes} mnt lagi",
+  "Helpful": "Membantu",
+  "Not helpful": "Tidak membantu",
+  "Add note": "Tambahkan catatan"
 }

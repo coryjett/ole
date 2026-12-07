@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { BULLETS_SYSTEM, CARD_KINDS, parseBulletItem, parseBullets, restatesCall } from '../../src/main/ole/core/bullets'
 import { CARDS_MAX, cardKind, loudBullets, rightNow } from '../../src/main/ole/core/spotlight'
 import type { OleBullet, OleCardType } from '../../src/main/ole/core/types'
-import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
+import { OleActionsOpen, OleBullets } from '../../src/renderer/src/ole/OleBullets'
 import { CARD_LABEL, OleRightNow } from '../../src/renderer/src/ole/OleRightNow'
 
 const b = (id: string, at: number, act = false, kind?: OleCardType): OleBullet => ({ id, text: `Fact ${id}`, source: 'issue #1', at, ...(act ? { act: true as const } : {}), ...(kind ? { type: kind } : {}) })
@@ -65,7 +65,7 @@ describe('Right now cards (#198)', () => {
   it('only act bullets are loud (the floating window and the Live badge)', () => {
     expect(loudBullets([b('a', 1, true), b('bg', 2)]).map(x => x.id)).toEqual(['a'])
   })
-  it('each card shows its type, its one line, its source and the four controls; background bullets never show', () => {
+  it('each card shows its type, its one line and its source, its actions only when open; background bullets never show', () => {
     const bullets = [b('q', 4, true, 'asked'), b('s', 3, true, 'say'), b('w', 2, true, 'watch'), b('n', 1, true, 'next'), b('bg', 5)]
     const html = renderToStaticMarkup(createElement(OleRightNow, { bullets, meetingId: 'm1' }))
     expect(count(html, 'data-testid="ole-card"')).toBe(4)
@@ -74,7 +74,10 @@ describe('Right now cards (#198)', () => {
     for (const l of Object.values(CARD_LABEL)) expect(html).toContain(`>${l}<`)
     expect(html.indexOf('Fact q')).toBeLessThan(html.indexOf('Fact n'))
     expect(html).not.toContain('Fact bg')
-    for (const c of ['ole-bullet-pin', 'ole-bullet-up', 'ole-bullet-down', 'ole-bullet-note', 'ole-bullet-deeper']) expect(count(html, `data-testid="${c}"`)).toBe(4)
+    // at rest no actions (#198); held open, each card has Pin, Go deeper and More, and More's menu the other three
+    for (const c of ['ole-bullet-pin', 'ole-bullet-up', 'ole-bullet-down', 'ole-bullet-note', 'ole-bullet-deeper', 'ole-bullet-more']) expect(html).not.toContain(`data-testid="${c}"`)
+    const open = renderToStaticMarkup(createElement(OleActionsOpen.Provider, { value: true }, createElement(OleRightNow, { bullets, meetingId: 'm1' })))
+    for (const c of ['ole-bullet-pin', 'ole-bullet-up', 'ole-bullet-down', 'ole-bullet-note', 'ole-bullet-deeper', 'ole-bullet-more']) expect(count(open, `data-testid="${c}"`)).toBe(4)
     expect(count(html, 'data-testid="ole-bullet-source"')).toBe(4)
     // one line plus a source: what was heard and the source's words go in the tooltip, not on the card
     expect(html).not.toContain('Heard:')

@@ -786,5 +786,8 @@
   "{hours}h": "{hours} h",
   "{hours}h {minutes}m": "{hours} h {minutes} min",
   "{minutes}m": "{minutes} min",
-  "{minutes}m left": "quedan {minutes} min"
+  "{minutes}m left": "quedan {minutes} min",
+  "Helpful": "Útil",
+  "Not helpful": "No es útil",
+  "Add note": "Añadir nota"
 }

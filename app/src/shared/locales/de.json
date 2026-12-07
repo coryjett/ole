@@ -773,5 +773,8 @@
   "{hours}h": "{hours} Std.",
   "{hours}h {minutes}m": "{hours} Std. {minutes} Min.",
   "{minutes}m": "{minutes} Min.",
-  "{minutes}m left": "noch {minutes} Min."
+  "{minutes}m left": "noch {minutes} Min.",
+  "Helpful": "Hilfreich",
+  "Not helpful": "Nicht hilfreich",
+  "Add note": "Notiz hinzufügen"
 }

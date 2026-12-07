@@ -804,5 +804,8 @@
   "{hours}h": "{hours} h",
   "{hours}h {minutes}m": "{hours} h {minutes} min",
   "{minutes}m": "{minutes} min",
-  "{minutes}m left": "zbývá {minutes} min"
+  "{minutes}m left": "zbývá {minutes} min",
+  "Helpful": "Užitečné",
+  "Not helpful": "Neužitečné",
+  "Add note": "Přidat poznámku"
 }

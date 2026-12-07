@@ -773,5 +773,8 @@
   "{hours}h": "{hours} u",
   "{hours}h {minutes}m": "{hours} u {minutes} min",
   "{minutes}m": "{minutes} min",
-  "{minutes}m left": "nog {minutes} min"
+  "{minutes}m left": "nog {minutes} min",
+  "Helpful": "Nuttig",
+  "Not helpful": "Niet nuttig",
+  "Add note": "Notitie toevoegen"
 }

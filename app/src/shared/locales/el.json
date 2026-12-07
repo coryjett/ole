@@ -776,5 +776,8 @@
   "{hours}h": "{hours} ώ.",
   "{hours}h {minutes}m": "{hours} ώ. {minutes} λ.",
   "{minutes}m": "{minutes} λ.",
-  "{minutes}m left": "απομένουν {minutes} λ."
+  "{minutes}m left": "απομένουν {minutes} λ.",
+  "Helpful": "Χρήσιμο",
+  "Not helpful": "Μη χρήσιμο",
+  "Add note": "Προσθήκη σημείωσης"
 }

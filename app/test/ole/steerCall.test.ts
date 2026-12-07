@@ -47,7 +47,7 @@ import { buildBulletsPrompt } from '../../src/main/ole/core/bullets'
 import { EMPTY_MEMORY, fromOleNotes, savedCallMemory } from '../../src/main/ole/core/callSummary'
 import { loudBullets, rightNow } from '../../src/main/ole/core/spotlight'
 import { DIRECTIONS_MAX, DIRECTION_MAX, steerLine } from '../../src/main/ole/core/steer'
-import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
+import { OleActionsOpen, OleBullets } from '../../src/renderer/src/ole/OleBullets'
 
 const live = () => handlers.get('ole:state')!() as { bullets: Array<{ id: string; note?: string; rating?: string }>; directions: string[] }
 
@@ -111,8 +111,9 @@ describe('steering a call (#174, #175, #176)', () => {
 
 
   it('a live bullet offers a note; there is no separate Not this, thumbs down is it', () => {
-    const html = renderToStaticMarkup(createElement(OleBullets, { bullets: [{ id: 'a', text: 'A', source: 's', at: 1, note: 'they have this' }], prepared: null,
-      onPin: () => {}, onRate: () => {}, onNote: () => {} }))
+    // the actions held open (#198: at rest they are hidden)
+    const html = renderToStaticMarkup(createElement(OleActionsOpen.Provider, { value: true }, createElement(OleBullets, { bullets: [{ id: 'a', text: 'A', source: 's', at: 1, note: 'they have this' }], prepared: null,
+      onPin: () => {}, onRate: () => {}, onNote: () => {} })))
     expect(html).toContain('data-testid="ole-bullet-note"')
     expect(html).not.toContain('ole-bullet-mute')
     expect(html).toContain('nothing more on this topic this call')

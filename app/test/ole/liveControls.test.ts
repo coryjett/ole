@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
+import { OleActionsOpen, OleBullets } from '../../src/renderer/src/ole/OleBullets'
 import { OleAnswers } from '../../src/renderer/src/ole/OleAsk'
 import { CallRows } from '../../src/renderer/src/ole/OleSettings'
 
@@ -9,11 +9,16 @@ const b = { id: 'b1', text: 'Renewal is in March', source: 'opportunity: Renewal
 
 describe('bullet controls (#54, #55)', () => {
   it('a live bullet offers pin and thumbs; pressed state shows', () => {
-    const html = renderToStaticMarkup(createElement(OleBullets, { bullets: [{ ...b, pinned: true, rating: 'down' as const }], prepared: null, onPin: vi.fn(), onRate: vi.fn() }))
+    // held open (#198: at rest a live bullet shows only its pin mark); the thumbs are More's Helpful and Not helpful
+    const html = renderToStaticMarkup(createElement(OleActionsOpen.Provider, { value: true }, createElement(OleBullets, { bullets: [{ ...b, pinned: true, rating: 'down' as const }], prepared: null, onPin: vi.fn(), onRate: vi.fn() })))
     expect(html).toContain('data-testid="ole-bullet-pin"')
     expect(html).toMatch(/data-testid="ole-bullet-pin"[^>]*aria-pressed="true"/)
-    expect(html).toMatch(/data-testid="ole-bullet-down"[^>]*aria-pressed="true"/)
-    expect(html).toMatch(/data-testid="ole-bullet-up"[^>]*aria-pressed="false"/)
+    expect(html).toMatch(/data-testid="ole-bullet-down"[^>]*aria-checked="true"/)
+    expect(html).toMatch(/data-testid="ole-bullet-up"[^>]*aria-checked="false"/)
+    const rest = renderToStaticMarkup(createElement(OleBullets, { bullets: [{ ...b, pinned: true, rating: 'down' as const }], prepared: null, onPin: vi.fn(), onRate: vi.fn() }))
+    expect(rest).not.toContain('ole-bullet-pin"')
+    expect(rest).not.toContain('ole-bullet-down"')
+    expect(rest).toContain('data-testid="ole-bullet-pinned"')
   })
   it('a saved meeting shows the pin mark but no buttons', () => {
     const html = renderToStaticMarkup(createElement(OleBullets, { bullets: [{ ...b, pinned: true }], prepared: null }))

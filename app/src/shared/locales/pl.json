@@ -809,5 +809,8 @@
   "{hours}h": "{hours} godz.",
   "{hours}h {minutes}m": "{hours} godz. {minutes} min",
   "{minutes}m": "{minutes} min",
-  "{minutes}m left": "zostało {minutes} min"
+  "{minutes}m left": "zostało {minutes} min",
+  "Helpful": "Pomocne",
+  "Not helpful": "Niepomocne",
+  "Add note": "Dodaj notatkę"
 }

@@ -801,5 +801,8 @@
   "{hours}h": "{hours} ч",
   "{hours}h {minutes}m": "{hours} ч {minutes} мин",
   "{minutes}m": "{minutes} мин",
-  "{minutes}m left": "осталось {minutes} мин"
+  "{minutes}m left": "осталось {minutes} мин",
+  "Helpful": "Полезно",
+  "Not helpful": "Бесполезно",
+  "Add note": "Добавить заметку"
 }
