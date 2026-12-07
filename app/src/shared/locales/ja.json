@@ -731,5 +731,8 @@
   "{hours}h": "{hours}時間",
   "{hours}h {minutes}m": "{hours}時間{minutes}分",
   "{minutes}m": "{minutes}分",
-  "{minutes}m left": "残り{minutes}分"
+  "{minutes}m left": "残り{minutes}分",
+  "Helpful": "役に立った",
+  "Not helpful": "役に立たなかった",
+  "Add note": "メモを追加"
 }

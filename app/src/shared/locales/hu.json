@@ -761,5 +761,8 @@
   "{hours}h": "{hours} ó",
   "{hours}h {minutes}m": "{hours} ó {minutes} p",
   "{minutes}m": "{minutes} p",
-  "{minutes}m left": "még {minutes} p"
+  "{minutes}m left": "még {minutes} p",
+  "Helpful": "Hasznos",
+  "Not helpful": "Nem hasznos",
+  "Add note": "Jegyzet hozzáadása"
 }

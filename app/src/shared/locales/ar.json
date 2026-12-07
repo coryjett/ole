@@ -829,5 +829,8 @@
   "{hours}h": "{hours} س",
   "{hours}h {minutes}m": "{hours} س {minutes} د",
   "{minutes}m": "{minutes} د",
-  "{minutes}m left": "متبقٍ {minutes} د"
+  "{minutes}m left": "متبقٍ {minutes} د",
+  "Helpful": "مفيد",
+  "Not helpful": "غير مفيد",
+  "Add note": "إضافة ملاحظة"
 }

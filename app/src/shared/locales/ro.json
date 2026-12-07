@@ -790,5 +790,8 @@
   "{hours}h": "{hours} h",
   "{hours}h {minutes}m": "{hours} h {minutes} min",
   "{minutes}m": "{minutes} min",
-  "{minutes}m left": "mai sunt {minutes} min"
+  "{minutes}m left": "mai sunt {minutes} min",
+  "Helpful": "Util",
+  "Not helpful": "Inutil",
+  "Add note": "Adaugă o notă"
 }

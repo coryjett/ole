@@ -761,5 +761,8 @@
   "{hours}h": "{hours} घं.",
   "{hours}h {minutes}m": "{hours} घं. {minutes} मि.",
   "{minutes}m": "{minutes} मि.",
-  "{minutes}m left": "{minutes} मि. बाकी"
+  "{minutes}m left": "{minutes} मि. बाकी",
+  "Helpful": "मददगार",
+  "Not helpful": "मददगार नहीं",
+  "Add note": "नोट जोड़ें"
 }

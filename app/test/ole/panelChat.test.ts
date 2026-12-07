@@ -8,7 +8,7 @@ import type { OleBullet } from '../../src/main/ole/core/types'
 import type { OleLiveState } from '../../src/shared/types'
 import { OleCallInsights } from '../../src/renderer/src/ole/OleCallPanel'
 import { OleAskColumn, OleAskPanel } from '../../src/renderer/src/ole/OleAsk'
-import { BulletControls } from '../../src/renderer/src/ole/OleBullets'
+import { BulletControls, OleActionsOpen } from '../../src/renderer/src/ole/OleBullets'
 import { OleRightNow } from '../../src/renderer/src/ole/OleRightNow'
 import { registerOleAskDock } from '../../src/renderer/src/ole/oleAskDock'
 
@@ -51,8 +51,8 @@ describe('the side panel and the one chat box (#184, #185)', () => {
       expect(focus).toHaveBeenCalledWith({ id: 'n1', text: 'Renewal is in March' })
       expect(noteBullet).not.toHaveBeenCalled()
     } finally { off() }
-    // the panel's card shows the 📝 button but no note field of its own
-    const html = renderToStaticMarkup(createElement(OleCallInsights, { state: live(), meetingId: MID }))
+    // the panel's card offers Add note (in More, held open here; #198) but no note field of its own
+    const html = renderToStaticMarkup(createElement(OleActionsOpen.Provider, { value: true }, createElement(OleCallInsights, { state: live(), meetingId: MID })))
     expect(html).toContain('data-testid="ole-bullet-note"')
     expect(html).not.toContain('ole-bullet-note-input')
   })

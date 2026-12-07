@@ -1,10 +1,11 @@
 // Ole: Right now cards at the top of the call's chat panel (#198 part 3). Each is one line plus its source, typed as
 // They just asked, Worth saying, Watch or Ask next, and shown only when the model marked it actionable (a card that
-// only restates the call is never one, bullets.ts). Pin, thumbs, note and Go deeper stay on each card. Newest first;
+// only restates the call is never one, bullets.ts). At rest a card is its line and source; hover or focus shows Pin, Go
+// deeper and More (Helpful, Not helpful, Add note), and a pinned card keeps a small pin. Newest first;
 // older cards scroll away, and anything pinned or noted is kept in the note.
 import type { OleBullet, OleCardType } from '../../../main/ole/core/types'
 import { cardKind, rightNow } from '../../../main/ole/core/spotlight'
-import { BulletControls, NEW_MS, SourceName } from './OleBullets'
+import { ActionHost, BulletControls, NEW_MS, PinnedMark, SourceName } from './OleBullets'
 import { newAskRequestId, oleAskTakesOver, oleChatAbout } from './oleAskDock'
 import { deeperQuestion } from './oleTabs'
 
@@ -26,10 +27,10 @@ const traceOf = (b: OleBullet) => [b.heard && `Heard: “${b.heard}”`, b.quote
 function Card({ b, meetingId, now }: { b: OleBullet; meetingId: string; now: number }) {
   const kind = cardKind(b)
   const fresh = now - b.at < NEW_MS
-  return <li data-testid="ole-card" data-kind={kind} data-new={fresh || undefined} className="ole-now-card" dir="auto" title={traceOf(b)}
+  return <ActionHost data-testid="ole-card" data-kind={kind} data-new={fresh || undefined} className="ole-now-card" dir="auto" title={traceOf(b)}
     style={{ fontSize: 14, lineHeight: '20px', borderLeftColor: KIND_COLOR[kind], ...(b.rating === 'down' ? { opacity: 0.55 } : {}) }}>
     <span data-testid="ole-card-kind" className="mr-1.5 text-[10px] font-semibold uppercase tracking-wide" style={{ color: KIND_COLOR[kind] }}>{CARD_LABEL[kind]}</span>
-    <span>{b.text}</span>
+    <span>{b.text}</span>{b.pinned && <PinnedMark />}
     <BulletControls b={b} onPin={(id, on) => void window.yogurt.ole.pinBullet(id, on)} onRate={(id, r) => void window.yogurt.ole.rateBullet(id, r)}
       onNote={() => oleChatAbout(meetingId, { id: b.id, text: b.text })} onDeeper={() => goDeeper(b, meetingId)} />
     {b.note && <span data-testid="ole-bullet-your-note" className="block text-[12px] leading-[17px] font-normal">📝 {b.note}</span>}
@@ -37,7 +38,7 @@ function Card({ b, meetingId, now }: { b: OleBullet; meetingId: string; now: num
     {b.detail ? <span data-testid="ole-bullet-detail" className="block text-[12px] leading-[17px] font-normal">{b.detail}</span>
       : b.slow && <span data-testid="ole-bullet-slow" className="block text-[11px] leading-[16px] font-normal text-[#B8B8C0]">Source was slow: detail follows when it answers</span>}
     <span data-testid="ole-bullet-source" className="block text-[11px] leading-[16px] font-normal text-[#B8B8C0]"><SourceName b={b} /></span>
-  </li>
+  </ActionHost>
 }
 
 /** the Right now cards for this note's call (#198); "Nothing that needs you yet." while there are none */

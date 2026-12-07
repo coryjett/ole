@@ -731,5 +731,8 @@
   "{hours}h": "{hours} giờ",
   "{hours}h {minutes}m": "{hours} giờ {minutes} phút",
   "{minutes}m": "{minutes} phút",
-  "{minutes}m left": "còn {minutes} phút"
+  "{minutes}m left": "còn {minutes} phút",
+  "Helpful": "Hữu ích",
+  "Not helpful": "Không hữu ích",
+  "Add note": "Thêm ghi chú"
 }

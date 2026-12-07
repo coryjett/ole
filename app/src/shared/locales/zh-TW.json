@@ -731,5 +731,8 @@
   "{hours}h": "{hours}小時",
   "{hours}h {minutes}m": "{hours}小時{minutes}分鐘",
   "{minutes}m": "{minutes}分鐘",
-  "{minutes}m left": "剩餘{minutes}分鐘"
+  "{minutes}m left": "剩餘{minutes}分鐘",
+  "Helpful": "有幫助",
+  "Not helpful": "沒有幫助",
+  "Add note": "新增備註"
 }

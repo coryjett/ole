@@ -731,5 +731,8 @@
   "{hours}h": "{hours}시간",
   "{hours}h {minutes}m": "{hours}시간 {minutes}분",
   "{minutes}m": "{minutes}분",
-  "{minutes}m left": "{minutes}분 남음"
+  "{minutes}m left": "{minutes}분 남음",
+  "Helpful": "도움됨",
+  "Not helpful": "도움 안 됨",
+  "Add note": "메모 추가"
 }

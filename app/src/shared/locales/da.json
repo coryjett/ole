@@ -773,5 +773,8 @@
   "{hours}h": "{hours} t",
   "{hours}h {minutes}m": "{hours} t {minutes} min",
   "{minutes}m": "{minutes} min",
-  "{minutes}m left": "{minutes} min tilbage"
+  "{minutes}m left": "{minutes} min tilbage",
+  "Helpful": "Nyttig",
+  "Not helpful": "Ikke nyttig",
+  "Add note": "Tilføj note"
 }

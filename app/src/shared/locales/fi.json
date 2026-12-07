@@ -779,5 +779,8 @@
   "{hours}h": "{hours} h",
   "{hours}h {minutes}m": "{hours} h {minutes} min",
   "{minutes}m": "{minutes} min",
-  "{minutes}m left": "{minutes} min jäljellä"
+  "{minutes}m left": "{minutes} min jäljellä",
+  "Helpful": "Hyödyllinen",
+  "Not helpful": "Ei hyödyllinen",
+  "Add note": "Lisää muistiinpano"
 }

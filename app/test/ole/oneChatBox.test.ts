@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { OleAskPanel, storeNotes, useAskBox, type ChatNotes } from '../../src/renderer/src/ole/OleAsk'
-import { OleBullets } from '../../src/renderer/src/ole/OleBullets'
+import { OleActionsOpen, OleBullets } from '../../src/renderer/src/ole/OleBullets'
 import { oleChatAbout, registerOleAskDock } from '../../src/renderer/src/ole/oleAskDock'
 import type { OleAnswer, OleChatResult } from '../../src/main/ole/core/types'
 import type { OleLiveState } from '../../src/shared/types'
@@ -104,7 +104,8 @@ describe('📝 on a bullet focuses the chat with it prefilled (#185)', () => {
     })(tree)!
     controls.props.onNote()
     expect(onNote).toHaveBeenCalledWith(b)
-    const html = renderToStaticMarkup(createElement(OleBullets, { bullets: [b], prepared: null, onPin: () => {}, onRate: () => {}, onNote }))
+    // the actions held open: at rest they are hidden (#198)
+    const html = renderToStaticMarkup(createElement(OleActionsOpen.Provider, { value: true }, createElement(OleBullets, { bullets: [b], prepared: null, onPin: () => {}, onRate: () => {}, onNote })))
     expect(html).toContain('data-testid="ole-bullet-note"')
     expect(html).not.toContain('ole-bullet-note-input')
   })

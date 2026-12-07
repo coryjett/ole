@@ -773,5 +773,8 @@
   "{hours}h": "{hours}h",
   "{hours}h {minutes}m": "{hours}h {minutes}m",
   "{minutes}m": "{minutes}m",
-  "{minutes}m left": "{minutes}m na lang"
+  "{minutes}m left": "{minutes}m na lang",
+  "Helpful": "Nakatulong",
+  "Not helpful": "Hindi nakatulong",
+  "Add note": "Magdagdag ng tala"
 }

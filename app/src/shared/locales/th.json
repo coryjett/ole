@@ -731,5 +731,8 @@
   "{hours}h": "{hours} ชม.",
   "{hours}h {minutes}m": "{hours} ชม. {minutes} นาที",
   "{minutes}m": "{minutes} นาที",
-  "{minutes}m left": "เหลือ {minutes} นาที"
+  "{minutes}m left": "เหลือ {minutes} นาที",
+  "Helpful": "มีประโยชน์",
+  "Not helpful": "ไม่มีประโยชน์",
+  "Add note": "เพิ่มโน้ต"
 }

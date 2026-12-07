@@ -761,5 +761,8 @@
   "{hours}h": "{hours} ঘ.",
   "{hours}h {minutes}m": "{hours} ঘ. {minutes} মি.",
   "{minutes}m": "{minutes} মি.",
-  "{minutes}m left": "{minutes} মি. বাকি"
+  "{minutes}m left": "{minutes} মি. বাকি",
+  "Helpful": "সহায়ক",
+  "Not helpful": "সহায়ক নয়",
+  "Add note": "নোট যোগ করুন"
 }
