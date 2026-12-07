@@ -1,7 +1,7 @@
 // The live call's side panel (#184, #198 part 3): Right now cards only, typed and actionable, no topics, open
 // questions or transcript (they are on the Live tab, so nothing shows twice); nothing for another meeting's call.
-// The Live tab (#198 part 2) is the call in a nutshell: topics with their times, decisions, open questions unanswered
-// first, the commitments count and key statements by who said them, on one screen with no bullet feed.
+// The Live tab (#198 part 2) is the call in a nutshell: topics with their times, decisions, open questions (answered
+// ones folded), the commitments count and key statements by who said them, on one screen with no bullet feed.
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -10,7 +10,7 @@ import type { OleLiveState } from '../../src/shared/types'
 import { OleCallInsights, OleMainTopics } from '../../src/renderer/src/ole/OleCallPanel'
 import { OleCallSources, OleLiveTab, OleTabLabel } from '../../src/renderer/src/ole/OleNoteTabs'
 import { OleCommitmentsView, openCommitments } from '../../src/renderer/src/ole/OleCallLists'
-import { COMMITMENTS_TAB_ID, commitmentsLine, questionsInOrder } from '../../src/renderer/src/ole/OleNutshell'
+import { COMMITMENTS_TAB_ID, commitmentsLine } from '../../src/renderer/src/ole/OleNutshell'
 import { oleTabName, oleTabs } from '../../src/renderer/src/ole/oleTabs'
 
 const MID = 'm-184'
@@ -92,18 +92,16 @@ describe('the Live tab: the call in a nutshell (#198)', () => {
     // the commitments themselves are on their own tab
     expect(html).not.toContain('Commitment 1')
   })
-  it('open questions, unanswered first, then the answered ones marked', () => {
-    expect(html.indexOf('Who owns the pilot?')).toBeLessThan(html.indexOf('Which regions?'))
+  it('open questions: the unanswered ones, the answered ones folded into one line', () => {
     expect(count(html, 'data-testid="ole-nutshell-question"')).toBe(1)
-    expect(count(html, 'data-testid="ole-nutshell-answered"')).toBe(1)
-    expect(html).toContain('Answered: </span>')
-    expect(questionsInOrder(['b'], ['a'])).toEqual([{ text: 'b', answered: false }, { text: 'a', answered: true }])
+    expect(html).toContain('Who owns the pilot?')
+    expect(html).not.toContain('Which regions?')
+    expect(html).toContain('1 answered')
   })
-  it('no per-moment bullet feed, no Earlier, no expanding sections, no answers', () => {
+  it('no per-moment bullet feed, no Earlier, no details sections, no answers', () => {
     expect(html).not.toContain('data-testid="ole-bullet"')
     expect(html).not.toContain('Earlier')
     expect(html).not.toContain('Act bullet')
-    expect(html).not.toContain('aria-expanded')
     expect(html).not.toContain('<details')
     expect(html).not.toContain('data-testid="ole-answers"')
   })

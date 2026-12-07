@@ -232,7 +232,7 @@ export function savedCallMemory(v: unknown): OleCallMemory | null {
   }
 }
 
-/** a call's saved topics (#184) read back: each with a title, a time and its bullet ids, at most TOPICS_MAX */
+/** a call's saved topics (#184) read back: each with a title, a time and its bullet ids, at most TOPICS_MAX (the newest) */
 function savedTopics(v: unknown[]): OleTopic[] {
   const out: OleTopic[] = []
   for (const item of v) {
@@ -242,9 +242,8 @@ function savedTopics(v: unknown[]): OleTopic[] {
     const at = typeof t!.at === 'number' && Number.isFinite(t!.at) && t!.at >= 0 ? t!.at : 0
     const bulletIds = Array.isArray(t!.bulletIds) ? t!.bulletIds.filter((b): b is string => typeof b === 'string') : []
     out.push({ id: topicId(title), title, at, bulletIds })
-    if (out.length === TOPICS_MAX) break
   }
-  return out
+  return out.slice(-TOPICS_MAX)
 }
 
 export const isEmptyMemory = (m: OleCallMemory) => !m.summary.trim() && !m.openQuestions.length && !m.commitments.length && !m.decisions?.length && !m.keyStatements?.length && !m.directions?.length && !m.corrections?.length && !m.topics?.length

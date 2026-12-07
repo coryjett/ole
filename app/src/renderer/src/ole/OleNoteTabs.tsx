@@ -11,7 +11,7 @@ import type { OleAnswer, OleBullet, OleCallMemory } from '../../../main/ole/core
 import type { OleLiveState } from '../../../shared/types'
 import { BeforeYouJoinStrip, OleBriefing } from './OleBriefing'
 import { OleCommitmentsView, openCommitments } from './OleCallLists'
-import { OleNutshell } from './OleNutshell'
+import { callUnderway, OleNutshell } from './OleNutshell'
 import { OlePanelHeader } from './OlePanel'
 import { OleMainTopics } from './OleCallPanel'
 import { OleCallSourcesView, OleExportReplay, OleSavedBulletsView } from './OleSavedBullets'
@@ -87,14 +87,15 @@ export function OleTabLabel({ tab, unseen = 0, count }: { tab: OleTab; unseen?: 
 }
 
 /**
- * Live (#198 part 2): Prepare and its warnings, the strip, what the person told Ole, and the call in a nutshell so far,
- * on one screen and updated in place. No per-moment bullets and no answers: those are the chat panel's (part 3).
+ * Live (#198 part 2): Prepare and its warnings, the strip (foldable, #198), what the person told Ole, and the call in a
+ * nutshell so far, on one screen and updated in place. No per-moment bullets and no answers: those are the chat panel's (part 3).
  */
 export function OleLiveTab({ state }: { state: OleLiveState }) {
   const text = state.prepared?.text ?? ''
   return <div data-testid="ole-live-tab" className="flex flex-col gap-2">
     <OlePanelHeader state={state} />
-    {text && <BeforeYouJoinStrip text={text} />}
+    {/* folds to one line once the call is underway, or as the person chose for this call (#198) */}
+    {text && <BeforeYouJoinStrip text={text} fold={state.meetingId ? { meetingId: state.meetingId, underway: callUnderway(state) } : undefined} />}
     {/* what the person told Ole this call (#176), so it's clear what Ole is following */}
     {(state.directions?.length ?? 0) > 0 && <div data-testid="ole-directions" className="text-[12px] leading-[17px]" style={{ color: 'var(--muted)' }}>
       <span className="font-semibold">You told Ole:</span> {state.directions!.join(' · ')}</div>}

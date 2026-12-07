@@ -1,15 +1,19 @@
-// Ole: the main topics of a live call (#184): a short list, 3 to 6 lines, of the themes covered so far, newest last,
-// each with the call time it first came up and the bullets that belong to it. Updated in place (#198): a refresh sends
-// the topics so far, the lines since the last refresh and only the bullets new since then, never the whole call, and
-// the reply's bullets join the ones each topic already had. At most every 30 s of call time and only when there are
-// new bullets. A failed refresh keeps the list and never shows an error.
+// Ole: the main topics of a live call (#184): a short list, up to TOPICS_MAX lines, of the themes covered so far,
+// newest last, each with the call time it first came up and the bullets that belong to it. Updated in place (#198):
+// a refresh sends the topics so far, the lines since the last refresh and only the bullets new since then, never the
+// whole call, and the reply's bullets join the ones each topic already had. At most every 30 s of call time and only
+// when there are new bullets. A failed refresh keeps the list and never shows an error.
 import type { ChatFn, TranscriptLine } from './bullets'
 import type { OleBullet, OleTopic } from './types'
 
 /** at most one refresh this often (call time): 30 s, #198's target, since a refresh only sends what is new */
 export const TOPICS_EVERY_MS = 30_000
-/** topics kept */
-export const TOPICS_MAX = 6
+/**
+ * topics kept. Was 6 with the oldest kept at the cap, so an hour-long call froze on its first six topics (#198): the
+ * model kept the earlier titles as told and a seventh, newest last, was cut. Now room for a long call, and at the cap
+ * the newest are kept (parseTopics)
+ */
+export const TOPICS_MAX = 12
 /** a topic's title is cut to this */
 export const TOPIC_TITLE_MAX = 60
 /** bullets offered to the model, newest kept */
@@ -21,7 +25,8 @@ export const TOPICS_SYSTEM = [
   'You keep the list of the main topics of a live call for the user, who is on it.',
   'Given the topics so far, the call summary, the newest part of the conversation and the context bullets shown since the last update (each with an id), reply with JSON only:',
   '{"topics":[{"title":"...","since":"m:ss","bullets":["b1","b4"]}]}',
-  `"topics": 3 to ${TOPICS_MAX} themes the call has covered so far, oldest first and newest last. A title is a short phrase of at most 6 words, like "Registry before governance" or "NDA before pricing". Keep an earlier title in the same words while it still fits.`,
+  `"topics": up to ${TOPICS_MAX} themes the call has covered so far, oldest first and newest last. A title is a short phrase of at most 6 words, like "Registry before governance" or "NDA before pricing". Keep an earlier title in the same words while it still fits.`,
+  `When the newest part of the call moves to a theme not in the list, add it at the end, however long the call has run. When the list already has ${TOPICS_MAX}, fold the oldest related topics into one (keeping the earlier time) to make room; never drop the newest theme.`,
   '"since": when the topic first came up, from the transcript times ([m:ss]). Keep the earlier time for a topic already listed.',
   '"bullets": the ids of the new bullets that belong to the topic; the bullets a topic already has stay with it. A bullet goes under one topic at most; leave out bullets that fit none.',
   'Never invent anything.',
@@ -44,8 +49,8 @@ export function parseSince(v: unknown): number | null {
 
 /**
  * The model's reply as the topic list, defensively: unknown bullet ids are dropped, a bullet goes under its first
- * topic only, titles are cleaned and capped, at most TOPICS_MAX. A topic without a usable "since" keeps the time an
- * earlier topic of the same title had, else the earliest of its bullets, else `fallbackAt`. null: not a usable reply
+ * topic only, titles are cleaned and capped, at most TOPICS_MAX (the newest when the reply has more). A topic without
+ * a usable "since" keeps the time an earlier topic of the same title had, else the earliest of its bullets, else `fallbackAt`. null: not a usable reply
  * (not JSON, no topics array, or no topic at all), so the previous list stays.
  */
 export function parseTopics(content: string | null, o: { bullets: readonly OleBullet[]; previous: readonly OleTopic[]; startedAt: number; fallbackAt: number }): OleTopic[] | null {
@@ -56,14 +61,20 @@ export function parseTopics(content: string | null, o: { bullets: readonly OleBu
   const list = (parsed as Record<string, unknown>).topics
   if (!Array.isArray(list)) return null
   const known = new Map(o.bullets.map(b => [b.id, b]))
-  const used = new Set<string>(), ids = new Set<string>()
-  const out: OleTopic[] = []
+  // usable topics first, one per title; at the cap the newest (last) are kept, never the oldest only (#198)
+  const ids = new Set<string>()
+  const found: Array<{ id: string; title: string; t: Record<string, unknown> | null }> = []
   for (const item of list) {
     const t = item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : null
     const title = clip(line(t ? t.title : item), TOPIC_TITLE_MAX)
     if (!title) continue
     const id = topicId(title)
     if (ids.has(id)) continue
+    ids.add(id); found.push({ id, title, t })
+  }
+  const used = new Set<string>()
+  const out: OleTopic[] = []
+  for (const { id, title, t } of found.slice(-TOPICS_MAX)) {
     const bulletIds: string[] = []
     for (const b of Array.isArray(t?.bullets) ? t!.bullets as unknown[] : []) {
       if (typeof b !== 'string' || !known.has(b) || used.has(b)) continue
@@ -72,9 +83,7 @@ export function parseTopics(content: string | null, o: { bullets: readonly OleBu
     const earlier = o.previous.find(p => p.id === id)
     const firstBullet = bulletIds.map(b => known.get(b)!.at - o.startedAt).filter(ms => ms >= 0).sort((a, b) => a - b)[0]
     const at = parseSince(t?.since) ?? earlier?.at ?? firstBullet ?? o.fallbackAt
-    ids.add(id)
     out.push({ id, title, at, bulletIds })
-    if (out.length === TOPICS_MAX) break
   }
   return out.length ? out : null
 }

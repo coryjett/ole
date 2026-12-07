@@ -10,16 +10,31 @@ const b = (id: string, at = 0): OleBullet => ({ id, text: `Bullet ${id}`, source
 const reply = (topics: unknown[]) => ({ content: JSON.stringify({ topics }) })
 
 describe('reading the model reply (#184)', () => {
-  it('keeps known bullet ids, one topic per bullet, at most 6 topics, the time it first came up', () => {
+  it('keeps known bullet ids, one topic per bullet, the time it first came up', () => {
     const bullets = [b('b1', 1_000), b('b2', 2_000), b('b3', 3_000)]
     const got = parseTopics(JSON.stringify({ topics: [
       { title: 'Registry before governance', since: '1:05', bullets: ['b1', 'nope', 'b2'] },
       { title: 'MCP guardrails not in play yet', since: '10:42', bullets: ['b2', 'b3'] },
-      ...Array.from({ length: 6 }, (_, i) => ({ title: `Extra ${i}`, since: '20:00', bullets: [] })),
     ] }), { bullets, previous: [], startedAt: 0, fallbackAt: 0 })!
-    expect(got).toHaveLength(TOPICS_MAX)
     expect(got[0]).toEqual({ id: 't-registry-before-governance', title: 'Registry before governance', at: 65_000, bulletIds: ['b1', 'b2'] })
     expect(got[1]).toMatchObject({ title: 'MCP guardrails not in play yet', at: 642_000, bulletIds: ['b3'] })
+  })
+  it('at the cap the newest topics are kept, so a long call never freezes on its first ones (#198)', () => {
+    const topics = Array.from({ length: TOPICS_MAX + 3 }, (_, i) => ({ title: `Topic ${i}`, since: `${i * 5}:00`, bullets: [] }))
+    const got = parseTopics(JSON.stringify({ topics }), { bullets: [], previous: [], startedAt: 0, fallbackAt: 0 })!
+    expect(got).toHaveLength(TOPICS_MAX)
+    expect(got[0].title).toBe('Topic 3')
+    expect(got[got.length - 1]).toMatchObject({ title: `Topic ${TOPICS_MAX + 2}`, at: (TOPICS_MAX + 2) * 5 * 60_000 })
+    // more than the six the first version kept, and the prompt asks for new themes to be added however long the call
+    expect(TOPICS_MAX).toBeGreaterThan(6)
+    expect(TOPICS_SYSTEM).toContain('add it at the end, however long the call has run')
+    expect(TOPICS_SYSTEM).not.toContain('3 to')
+  })
+  it('a saved list longer than the cap reads back with its newest topics', () => {
+    const topics = Array.from({ length: TOPICS_MAX + 2 }, (_, i) => ({ title: `Topic ${i}`, at: i * 1000, bulletIds: [] }))
+    const got = savedCallMemory({ summary: '', openQuestions: [], commitments: [], topics })!.topics!
+    expect(got).toHaveLength(TOPICS_MAX)
+    expect(got[0].title).toBe('Topic 2')
   })
   it('without a time: an earlier topic of the same title keeps its time, else its first bullet', () => {
     const previous = [{ id: 't-nda-before-pricing', title: 'NDA before pricing', at: 30_000, bulletIds: [] }]
