@@ -56,11 +56,49 @@ export function beforeYouJoin(text: string, max = 3): string[] {
   return out
 }
 
-/** the pinned strip: the few things that matter most, always in view during the call */
-export function BeforeYouJoinStrip({ text }: { text: string }) {
+/** where each call's choice to fold the strip is kept on this Mac (#198), the latest STRIP_CHOICES_MAX calls */
+export const STRIP_KEY = 'ole:before-strip-collapsed'
+const STRIP_CHOICES_MAX = 50
+type Store = Pick<Storage, 'getItem' | 'setItem'>
+const store = (): Store | undefined => { try { return globalThis.localStorage ?? undefined } catch { return undefined } }
+const choices = (s: Store | undefined): Array<[string, boolean]> => {
+  try {
+    const v: unknown = JSON.parse(s?.getItem(STRIP_KEY) ?? '[]')
+    return Array.isArray(v) ? v.filter((e): e is [string, boolean] => Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'boolean') : []
+  } catch { return [] }
+}
+
+/** the person's choice for this call's strip: true folded, false open, null not chosen (#198) */
+export function readStripCollapsed(meetingId: string, s: Store | undefined = store()): boolean | null {
+  return choices(s).find(([id]) => id === meetingId)?.[1] ?? null
+}
+
+/** remembers the choice for this call; a storage that throws just doesn't remember */
+export function writeStripCollapsed(meetingId: string, collapsed: boolean, s: Store | undefined = store()): void {
+  try { s?.setItem(STRIP_KEY, JSON.stringify([...choices(s).filter(([id]) => id !== meetingId), [meetingId, collapsed]].slice(-STRIP_CHOICES_MAX))) } catch { /* not remembered */ }
+}
+
+/**
+ * the pinned strip: the few things that matter most, always in view during the call. With `fold` (the Live tab, #198)
+ * it folds to one line: by itself once the call is underway, so the call so far has the room, and as the person
+ * last chose for this call when they did
+ */
+export function BeforeYouJoinStrip({ text, fold, defaultCollapsed }: { text: string; fold?: { meetingId: string; underway: boolean }; /** tests: the first render folded */ defaultCollapsed?: boolean }) {
   const items = beforeYouJoin(text)
+  const [chosen, setChosen] = useState<{ id: string; collapsed: boolean | null }>(() => ({ id: fold?.meetingId ?? '', collapsed: defaultCollapsed ?? (fold ? readStripCollapsed(fold.meetingId) : null) }))
   if (!items.length) return null
-  return <div data-testid="ole-before-strip" className="mb-2 rounded-lg px-3 py-2 text-[12px] leading-[17px]" style={{ background: 'rgba(108, 196, 99, 0.10)', boxShadow: 'inset 3px 0 0 #6cc463' }}>
-    {items.map((it, i) => <p key={i} dir="auto">• {inline(it)}</p>)}
+  const style = { background: 'rgba(108, 196, 99, 0.10)', boxShadow: 'inset 3px 0 0 #6cc463' }
+  const list = (id?: string) => <div id={id}>{items.map((it, i) => <p key={i} dir="auto">• {inline(it)}</p>)}</div>
+  if (!fold) return <div data-testid="ole-before-strip" className="mb-2 rounded-lg px-3 py-2 text-[12px] leading-[17px]" style={style}>{list()}</div>
+  const mine = chosen.id === fold.meetingId ? chosen.collapsed : readStripCollapsed(fold.meetingId)
+  const collapsed = mine ?? fold.underway
+  const toggle = () => { writeStripCollapsed(fold.meetingId, !collapsed); setChosen({ id: fold.meetingId, collapsed: !collapsed }) }
+  const listId = `ole-before-strip-${fold.meetingId}`
+  return <div data-testid="ole-before-strip" data-collapsed={collapsed ? 'true' : 'false'} className="mb-2 rounded-lg px-3 py-1 text-[12px] leading-[17px]" style={style}>
+    <button data-testid="ole-before-strip-toggle" className="text-action text-[12px] font-semibold" aria-expanded={!collapsed} aria-controls={listId} onClick={toggle}
+      title={collapsed ? 'Show the briefing\'s Before you join items' : 'Fold to one line for the rest of this call'}>
+      <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span> Before you join{collapsed ? ` (${items.length})` : ''}
+    </button>
+    {!collapsed && <div className="pb-1">{list(listId)}</div>}
   </div>
 }
