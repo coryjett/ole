@@ -370,6 +370,16 @@ const MOMENT_KINDS: readonly LookupKind[] = ['product', 'competitor', 'ticket', 
 /** moments read from one reply at most */
 export const MOMENTS_PER_REPLY = 2
 
+/** one element of "moments", or null when malformed (#198: streamed or from the whole reply, the same checks) */
+export function parseMomentItem(item: unknown): ParsedMoment | null {
+  const o = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
+  const kind = MOMENT_KINDS.find(k => k === (typeof o.kind === 'string' ? o.kind.trim().toLowerCase() : ''))
+  const subject = typeof o.subject === 'string' ? o.subject.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+  if (!kind || !subject) return null
+  const heard = typeof o.heard === 'string' ? clip(o.heard.trim().replace(/^["“]|["”]$/g, ''), 100) : ''
+  return { kind, subject, ...(heard ? { heard } : {}) }
+}
+
 /** the reply's "moments", at most MOMENTS_PER_REPLY; anything malformed is dropped, never thrown */
 export function parseMoments(content: string | null): ParsedMoment[] {
   if (!content) return []
@@ -379,12 +389,8 @@ export function parseMoments(content: string | null): ParsedMoment[] {
   if (!Array.isArray(list)) return []
   const out: ParsedMoment[] = []
   for (const item of list) {
-    const o = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
-    const kind = MOMENT_KINDS.find(k => k === (typeof o.kind === 'string' ? o.kind.trim().toLowerCase() : ''))
-    const subject = typeof o.subject === 'string' ? o.subject.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
-    if (!kind || !subject) continue
-    const heard = typeof o.heard === 'string' ? clip(o.heard.trim().replace(/^["“]|["”]$/g, ''), 100) : ''
-    out.push({ kind, subject, ...(heard ? { heard } : {}) })
+    const mo = parseMomentItem(item)
+    if (mo) out.push(mo)
     if (out.length === MOMENTS_PER_REPLY) break
   }
   return out
@@ -875,6 +881,22 @@ export function createBulletsEngine(opts: {
       }
       /** the bullets taken from the stream this turn, as parsed (#84) */
       const streamed: string[] = []
+      /** moments handed to onMoments this turn (#198), by kind and subject: the whole-reply pass never hands one twice */
+      const momentsHanded = new Set<string>()
+      /** a moment to onMoments with the line it is about: the one its "heard" matches, else the trigger, else the newest */
+      const handMoments = (mos: ParsedMoment[]) => {
+        if (!opts.onMoments || stopped) return
+        const named = mos.flatMap(mo => {
+          const k = `${mo.kind}\0${normalise(mo.subject)}`
+          if (momentsHanded.has(k)) return []
+          const said = mo.heard ? [...earlier, ...part].reverse().find(l => overlap(mo.heard!, l.text) >= EXCERPT_MATCH) : undefined
+          const about = said ?? trigger ?? part.at(-1)
+          if (!about || isOwnLine(about.speaker)) return []
+          momentsHanded.add(k)
+          return [{ kind: mo.kind, subject: mo.subject, line: about }]
+        })
+        if (named.length) try { opts.onMoments(named) } catch { /* a listener never breaks a turn */ }
+      }
       /** each bullet gets exactly the same checks, streamed or not */
       const consider = (b: ParsedBullet) => {
         // a briefing heading isn't a source you can check (#37)
@@ -914,7 +936,7 @@ export function createBulletsEngine(opts: {
       }
       /** a model request whose answer streams (#84): each complete bullet is checked and shown as it arrives */
       const ask = (req: Parameters<ChatFn>[0]) => {
-        let taken = 0
+        let taken = 0, momentsTaken = 0
         const reader = createBulletStream(item => {
           if (stopped || taken >= BULLETS_PER_REPLY) return
           const b = parseBulletItem(item)
@@ -923,7 +945,14 @@ export function createBulletsEngine(opts: {
           streamed.push(JSON.stringify(b))
           consider(b)
           if (fresh.length > shownCount) show()
-        })
+        }, opts.onMoments ? item => {
+          // a moment goes to its lookup as soon as it is complete (#198), not when the whole reply is in
+          if (stopped || momentsTaken >= MOMENTS_PER_REPLY) return
+          const mo = parseMomentItem(item)
+          if (!mo) return
+          momentsTaken++
+          handMoments([mo])
+        } : undefined)
         return opts.chat({ ...req, fast: true, onDelta: text => reader.push(text) })
       }
       let reply = await ask({ messages, ...tools, response_format: { type: 'json_object' } })
@@ -955,15 +984,9 @@ export function createBulletsEngine(opts: {
       log(`ole bullets: ${back.length + left.length} back, ${fresh.length} shown, ${dropped} without a source, ${repeated} repeated, ${lookupsMade} lookups${fast ? ', fast' : ''}`)
       if (fresh.length > shownCount) show()
       ok = true
-      // the moments the reply named that the string rules may have missed (#198 part 4): looked up by proactive.ts
-      if (opts.onMoments) {
-        const named = parseMoments(reply.content).flatMap(mo => {
-          const said = mo.heard ? [...earlier, ...part].reverse().find(l => overlap(mo.heard!, l.text) >= EXCERPT_MATCH) : undefined
-          const about = said ?? trigger ?? part.at(-1)
-          return about && !isOwnLine(about.speaker) ? [{ kind: mo.kind, subject: mo.subject, line: about }] : []
-        })
-        if (named.length) try { opts.onMoments(named) } catch { /* a listener never breaks a turn */ }
-      }
+      // the moments the reply named that the string rules may have missed (#198 part 4): looked up by proactive.ts. The
+      // whole reply is the authority; one the stream already handed over is not handed again
+      handMoments(parseMoments(reply.content))
       if (lates.length) {
         const ids = fresh.map(b => b.id)
         void Promise.allSettled(lates).then(rs => fillLate(ids, part, rs.flatMap(r => r.status === 'fulfilled' ? [r.value] : [])))

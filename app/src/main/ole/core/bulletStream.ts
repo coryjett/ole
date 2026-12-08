@@ -1,7 +1,8 @@
 // Ole: reads a bullets reply while it streams (#84). A small tolerant JSON scanner: it finds the top-level "bullets"
-// array and hands over each element object as soon as its closing brace arrives, parsed with JSON.parse. Anything
-// before the first "{" (a code fence, a stray word) is skipped. It never throws; what it can't read it leaves to the
-// whole-reply parse (parseBullets), which stays the authority once the reply is complete.
+// array (and "moments", #198, when asked) and hands over each element object as soon as its closing brace arrives,
+// parsed with JSON.parse. Anything before the first "{" (a code fence, a stray word) is skipped. It never throws; what
+// it can't read it leaves to the whole-reply parse (parseBullets, parseMoments), which stays the authority once the
+// reply is complete.
 
 export type BulletStream = {
   /** the next piece of the reply */
@@ -10,7 +11,8 @@ export type BulletStream = {
   count(): number
 }
 
-export function createBulletStream(onItem: (item: unknown) => void): BulletStream {
+/** onMoment: each element of the top-level "moments" array (#198), the same way */
+export function createBulletStream(onItem: (item: unknown) => void, onMoment?: (item: unknown) => void): BulletStream {
   /** the open containers, outermost first */
   const stack: Array<'{' | '['> = []
   let inString = false, escaped = false
@@ -18,8 +20,8 @@ export function createBulletStream(onItem: (item: unknown) => void): BulletStrea
   let str: string | null = null
   /** the last complete string at the top level, and the key it became */
   let lastString: string | null = null, key: string | null = null
-  /** the top-level "bullets" array is open */
-  let inBullets = false
+  /** the top-level array being read: "bullets", or "moments" when onMoment is given */
+  let inList: 'bullets' | 'moments' | null = null
   /** the element object being read, from its opening brace */
   let item: string | null = null
   let handed = 0
@@ -53,21 +55,22 @@ export function createBulletStream(onItem: (item: unknown) => void): BulletStrea
       if (ch === ':' && stack.length === 1) { key = lastString; continue }
       if (ch === ',' && stack.length === 1) { key = null; lastString = null; continue }
       if (ch === '{' || ch === '[') {
-        if (ch === '[' && stack.length === 1 && key === 'bullets') inBullets = true
-        if (ch === '{' && inBullets && stack.length === 2) item = '{'
+        if (ch === '[' && stack.length === 1 && (key === 'bullets' || (key === 'moments' && onMoment))) inList = key
+        if (ch === '{' && inList && stack.length === 2) item = '{'
         stack.push(ch)
         continue
       }
       if (ch === '}' || ch === ']') {
         stack.pop()
-        if (ch === '}' && inBullets && stack.length === 2 && item !== null) {
+        if (ch === '}' && inList && stack.length === 2 && item !== null) {
           const raw = item
           item = null
           let parsed: unknown
           try { parsed = JSON.parse(raw) } catch { parsed = undefined }
-          if (parsed !== undefined) { handed++; onItem(parsed) }
+          if (parsed !== undefined && inList === 'bullets') { handed++; onItem(parsed) }
+          else if (parsed !== undefined) onMoment?.(parsed)
         }
-        if (ch === ']' && inBullets && stack.length === 1) inBullets = false
+        if (ch === ']' && inList && stack.length === 1) inList = null
         if (!stack.length) closed = true
       }
     }
