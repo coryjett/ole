@@ -75,7 +75,7 @@
 **Where:** **Settings › Ole › MCP servers › Add server**: name, URL, **Add**, then paste the key, **Save**, and **Test**. First run offers the same list (**Add your MCP server**).
 
 - **Green test** reads **Connected: N read-only tools**. **Show tools** lists them.
-- **Order matters:** use the arrows to put the server that knows your accounts first.
+- **Order matters:** use the arrows to put the server that knows your customers first.
 - **Switch** a server off without removing it.
 - **Any MCP server** you already use works, on any topic; none is required.
 - **Read-only:** Ole only calls tools the server marks read-only, or that are named like a read (`get_`, `list_`, `search_`) and not marked destructive. During a call it uses only lookup tools (search, get, find, list and similar).
@@ -86,6 +86,16 @@
 - **Never your calendar:** meetings come only from Google Calendar or the Mac Calendar, never from an MCP server.
 - **Read-only tools only.**
 - **Needs OpenAI or a Custom server** as the Assistant. With Local, Ole doesn't call these servers.
+
+**Keeping calls fast with several servers:**
+
+- **Every server costs time.** During a call each card update sends the model the lookup tools of every server that is on, so more tools make every update bigger and slower.
+- **Add a server for topics your calls actually cover.** One you rarely need still costs time on every update.
+- **Prefer a few broad search tools** over dozens of narrow ones. **Connected: N read-only tools** with a large N is a warning sign.
+- **Put the server that knows your customers first.** Ole tries servers in list order.
+- **Switch off** servers you only need now and then; a switched-off server costs nothing.
+- **A slow server shows** as "Source was slow" on cards. Live lookups wait about 2.5 seconds; briefings wait up to 15 seconds for the slowest server.
+- **Find the slow one:** the end-of-call line in `~/Library/Application Support/Ole/logs/main.log` starting `ole timing:` names it (`mcp ... worst p95 Xs (tool)`, `timeouts`). A tool regularly over 2.5 seconds is slowing your cards.
 
 **Privacy rule for names:**
 
