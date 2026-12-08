@@ -1,7 +1,8 @@
 // Ole: a saved meeting as a replay fixture (#70), in the format of the dev replay harness (#66, replayFormat.ts).
 // Pure: the session reads the meeting, the briefing and the recorded turns, this builds the file's content.
-import type { ReplayFixture, ReplayReply, ReplayToolCall } from './replayFormat'
-import type { RecordedTurn } from './turnRecorder'
+import type { ReplayEarlyLine, ReplayFixture, ReplayLine, ReplayReply, ReplayToolCall } from './replayFormat'
+import type { RecordedLine, RecordedTurn } from './turnRecorder'
+import { STALE_LINE_MS } from './bullets'
 import { englishGenericTitle, type GenericTitle } from './titles'
 
 /** a transcript line as Yogurt's store keeps it */
@@ -19,6 +20,10 @@ export type ExportInput = {
   tools: string[]
   /** the recorded bullets turns; none for a call recorded before they were kept (the fixture is then for --live) */
   turns?: RecordedTurn[]
+  /** the early and final lines as they reached Ole (#198); none for a call recorded before they were kept */
+  lines?: RecordedLine[]
+  /** when the call stopped, ms from its start (#198) */
+  endMs?: number
   anonymize?: boolean
   /** the host's default-title check (OleHost.genericTitle); English by default */
   genericTitle?: GenericTitle
@@ -114,10 +119,30 @@ const mapStrings = (v: unknown, f: (s: string) => string): unknown =>
  */
 export function buildReplayFixture(i: ExportInput): ReplayFixture {
   const lines = i.segments.filter(s => s.text.trim()).sort((a, b) => a.startMs - b.startMs)
-  const speakers = [...new Set(lines.map(lineSpeaker))]
+  const recorded = i.lines ?? []
+  const earlyRecorded = recorded.filter(l => l.early && l.text?.trim())
+  const speakers = [...new Set([...lines.map(lineSpeaker), ...earlyRecorded.map(l => l.speaker?.trim() || 'Them')])]
   const anon = i.anonymize ? anonymizer({ meetingTitle: i.meetingTitle, briefingTitle: i.briefing.meetingTitle, speakers, attendees: (i.attendees ?? []).map(a => a.name), genericTitle: i.genericTitle }) : null
   const text = anon ? anon.text : (s: string) => s
-  const ends = lines.map(s => s.endMs ?? s.startMs)
+  // arrival times (#198): each saved line gets its final's, matched by track and start; the early lines in arrival order
+  const early: ReplayEarlyLine[] = []
+  const earlyIndex = new Map<number, number>()
+  recorded.forEach((l, n) => {
+    if (!l.early || !l.text?.trim()) return
+    earlyIndex.set(n, early.length)
+    const speaker = l.speaker?.trim() || 'Them'
+    early.push({ speaker: anon ? anon.speaker(speaker) : speaker, text: text(l.text), startMs: l.startMs, arrivalMs: l.atMs })
+  })
+  const finals = new Map<string, RecordedLine[]>()
+  for (const l of recorded) if (!l.early) { const k = `${l.track}\0${l.startMs}`; finals.set(k, [...(finals.get(k) ?? []), l]) }
+  const arrivalOf = (s: ExportSegment): Pick<ReplayLine, 'arrivalMs' | 'replaces'> => {
+    const f = finals.get(`${s.track}\0${s.startMs}`)?.shift()
+    if (!f) return {}
+    const replaces = (f.replaces ?? []).flatMap(n => earlyIndex.has(n) ? [earlyIndex.get(n)!] : [])
+    return { arrivalMs: f.atMs, ...(replaces.length ? { replaces } : {}) }
+  }
+  const timed = recorded.length > 0
+  const ends = [...lines.map(s => s.endMs ?? s.startMs), ...recorded.map(l => l.atMs), ...(timed && i.endMs !== undefined ? [i.endMs] : [])]
   const endMs = ends.length ? Math.max(...ends) : undefined
   const briefingTitle = i.briefing.meetingTitle ?? null
   return {
@@ -128,9 +153,12 @@ export function buildReplayFixture(i: ExportInput): ReplayFixture {
       text: text(i.briefing.text),
     },
     tools: [...i.tools],
-    transcript: lines.map(s => ({ speaker: anon ? anon.speaker(lineSpeaker(s)) : lineSpeaker(s), text: text(s.text), startMs: s.startMs })),
+    transcript: lines.map(s => ({ speaker: anon ? anon.speaker(lineSpeaker(s)) : lineSpeaker(s), text: text(s.text), startMs: s.startMs, ...(timed ? arrivalOf(s) : {}) })),
+    ...(early.length ? { early } : {}),
     turns: (i.turns ?? []).map(t => ({ replies: t.replies.map(r => toReply(r, text)) })),
     ...(endMs !== undefined && endMs > 0 ? { endMs } : {}),
+    // a call with its lines kept ran with the waiting trigger (#241): the replay runs with it too
+    ...(timed ? { settings: { staleMs: STALE_LINE_MS } } : {}),
   }
 }
 

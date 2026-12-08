@@ -1,18 +1,20 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { liveToolsFor, parseTurnLog, classifyFailure, liveChat, replayCall, scrub, replaySettings, summarise, virtualClock, type ReplayFixture } from '../../src/main/ole/core/replay'
+import { liveToolsFor, parseTurnLog, classifyFailure, liveChat, replayCall, scrub, replaySettings, summarise, virtualClock, type ReplayFixture, type ReplayReport } from '../../src/main/ole/core/replay'
 import { FAST_MIN_MS, type ChatFn } from '../../src/main/ole/core/bullets'
 
 const dir = join(__dirname, 'fixtures', 'replay')
 const fixture = (name: string): ReplayFixture => JSON.parse(readFileSync(join(dir, `${name}.json`), 'utf8'))
 /** the fixture on the usual 45 s rhythm only, fast turns (#79) off: the replies were recorded that way */
 const rhythm = (name: string): ReplayFixture => { const f = fixture(name); return { ...f, settings: { ...f.settings, fastMinMs: 0 } } }
+/** the summary without its timing line (#198), which the card timing tests check */
+const counts = (r: ReplayReport) => summarise(r).split('\n').filter(l => !l.startsWith('  timing:')).join('\n')
 
 describe('replaying saved calls (#66)', () => {
   it('a steady call: drops, repeats, unverified excerpts, an invented link and a wordy headline are all counted', async () => {
     const r = await replayCall(rhythm('steady-call'))
-    expect(summarise(r)).toBe([
+    expect(counts(r)).toBe([
       'steady-call: 6:05 call, 25 lines',
       '  turns 9 (0 failed, 0 unrecorded, 0 fast); lookups 0 asked, 0 made, 0 refused',
       '  bullets 6 back, 4 shown, 1 without a source, 1 repeated',
@@ -33,7 +35,7 @@ describe('replaying saved calls (#66)', () => {
 
   it('a call with lookups: latency, a failed turn, a refused repeat lookup and a tool name as source', async () => {
     const r = await replayCall(rhythm('lookup-call'))
-    expect(summarise(r)).toBe([
+    expect(counts(r)).toBe([
       'lookup-call: 5:05 call, 16 lines',
       '  turns 7 (1 failed, 0 unrecorded, 0 fast); lookups 3 asked, 2 made, 1 refused',
       '  bullets 3 back, 2 shown, 1 without a source, 0 repeated',
@@ -42,6 +44,8 @@ describe('replaying saved calls (#66)', () => {
       '  quiet: longest 2:42 with nothing new (2:23 to 5:05); first bullet at 0:53',
     ].join('\n'))
     expect(r.timeline[2]).toEqual({ atMs: 90_000, back: 0, shown: 0, withoutSource: 0, repeated: 0, lookups: 0, failed: 'http 429' })
+    // and the live timing line's turn numbers (#198): two 4 s replies, so 8 s to the first bullet
+    expect(summarise(r)).toMatch(/\n  timing: turns 7 \(0 fast, 1 failed\) p50 4\.0s p95 8\.0s, first bullet p50 8\.0s, waited p50 30\.0s, prompt p50 [\d.]+k chars$/)
     // two model replies of 4 s each: the bullet lands 8 s after its turn started
     expect(r.shown.map(s => s.atMs)).toEqual([53_000, 143_000])
     expect(r.lookups).toEqual({ asked: 3, made: 2, refused: 1, unrecorded: 0 })
@@ -49,7 +53,7 @@ describe('replaying saved calls (#66)', () => {
 
   it('a quiet call with no account: more turns than recorded answer empty and the long silence shows', async () => {
     const r = await replayCall(rhythm('quiet-call'))
-    expect(summarise(r)).toBe([
+    expect(counts(r)).toBe([
       'quiet-call: 10:05 call, 21 lines',
       '  turns 14 (0 failed, 10 unrecorded, 0 fast); lookups 0 asked, 0 made, 0 refused',
       '  bullets 1 back, 1 shown, 0 without a source, 0 repeated',

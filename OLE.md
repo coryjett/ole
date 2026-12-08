@@ -80,13 +80,13 @@ node scripts/ole-replay.mjs --json test/ole/fixtures/replay/steady-call.json   #
 OLE_REPLAY_API_KEY=... node scripts/ole-replay.mjs --live my-call.json  # a real model instead of the recorded replies
 ```
 
-A fixture holds the transcript lines (`speaker`, `text`, `startMs`), the briefing, the tools offered, and per turn the model's recorded replies (`bullets` or raw `content`, `toolCalls` with their `result`, `error`, `latencyMs`). The engine runs on a virtual clock at the call's own pace, so a replay is instant and deterministic and needs no network or keys. `--live` sends the fixture's transcript and briefing to the model (it says where on stderr) and reads only `OLE_REPLAY_API_KEY` (required), `OLE_REPLAY_BASE_URL` (https only) and `OLE_REPLAY_MODEL`; lookups still answer from the fixture. As in the app, only lookup-style tools are offered, and none that fetch a single record on a call with no matching record (#57). A fixture's `settings` may set only `minIntervalMs`, `fastMinMs` (0 turns fast turns off), `windowMs` and `maxLookupsPerMinute` (clamped), a failed turn is reported only as its kind (`http 429`, `timeout`, `network`, `parse` or `error`), never its text, and the live key is scrubbed from anything printed.
+A fixture holds the transcript lines (`speaker`, `text`, `startMs`), the briefing, the tools offered, and per turn the model's recorded replies (`bullets` or raw `content`, `toolCalls` with their `result`, `error`, `latencyMs`). The engine runs on a virtual clock at the call's own pace, so a replay is instant and deterministic and needs no network or keys. `--live` sends the fixture's transcript and briefing to the model (it says where on stderr) and reads only `OLE_REPLAY_API_KEY` (required), `OLE_REPLAY_BASE_URL` (https only) and `OLE_REPLAY_MODEL`; lookups still answer from the fixture. As in the app, only lookup-style tools are offered, and none that fetch a single record on a call with no matching record (#57). A fixture's `settings` may set only `minIntervalMs`, `fastMinMs` (0 turns fast turns off), `fastEarlyMinMs`, `staleMs` (the waiting trigger, #241; off unless set, so older fixtures replay as before), `windowMs` and `maxLookupsPerMinute` (clamped), a failed turn is reported only as its kind (`http 429`, `timeout`, `network`, `parse` or `error`), never its text, and the live key is scrubbed from anything printed.
 
 The report counts turns (failed, unrecorded ones that answered empty, and fast ones: a question or a new term from the other side brought them forward to 3 s after the last turn's start, as in the app, #79 and #198), bullets back, shown, without a source and repeated, excerpts given against verified (heard, quote) and links kept, headline word and length stats, the longest stretch with nothing new shown, and lookups asked, made and refused, plus a per-turn timeline and every bullet shown. Recorded replies are matched to turns by order, so a change to the throttle shifts them: compare such a change with `--live`. Bullets stream in the app (#84); a recorded reply is a whole message, so it is handed to the engine as one streamed piece, and a streamed reply gives the same report as a whole one (a test pins that). `--live` streams too. Fixtures are synthetic: no real call content, no real company names, `example.com` links only.
 
 ### Replaying a real call
 
-During a call Ole keeps each bullets turn with the meeting, on this Mac only: `meetings/<id>/ole-turns.json` beside the bullets and the briefing (the model's replies, the lookups it asked for and their results, how long each reply took; at most 300 turns, results cut like a live lookup). It is never logged and never sent anywhere (#70).
+During a call Ole keeps each bullets turn with the meeting, on this Mac only: `meetings/<id>/ole-turns.json` beside the bullets and the briefing (the model's replies, the lookups it asked for and their results, how long each reply took; at most 300 turns, results cut like a live lookup). It is never logged and never sent anywhere (#70). Since #198's card timing harness it also keeps `lines`: every early line (its speaker and words, cut to 500 characters, its start and end) and every final (its track, start and end only, since the saved transcript has its words, and which early lines it stood in for), each with when it reached Ole from the call's start, at most 6000 a call, and `endMs`, when the call stopped.
 
 To replay one: open the saved meeting, and in its Ole section click **Export for replay**. Ole writes a fixture in the format above (transcript, briefing, tools offered, recorded turns) to a file you pick, `ole-replay-<date>.json` by default. Then:
 
@@ -103,6 +103,27 @@ node scripts/ole-replay.mjs ~/Documents/ole-replay-2026-11-20.json
 - The same replacements run over the transcript, the briefing, the model's replies and the lookups' arguments and results, so the replay still verifies the same excerpts and links.
 
 Anonymizing is a best effort from the names Ole has: read the file before you share it. A call recorded before turns were kept exports the transcript and briefing with no turns (and the tools the servers offer now), so replay it with `--live`. The transcript is the saved one, which can differ from what the engine heard live if the call was transcribed again.
+
+### Card timing (#198)
+
+The replay also measures time to card the way a live call does (`latency.ts`, the same `onCard` attribution as `session.ts`), so its numbers read against the end-of-call `ole timing:` line: the summary ends with a `timing:` line (cards p50/p95 from said and from arrival, by fast and usual turns, heard by partial and final, turns and how long their oldest line waited), and `--json` has it as `timing`.
+
+A call exported since then replays at its own pace: each early line is pushed as early at the moment it reached Ole, each final arrives when it did and stands in for the early lines it replaced (`engine.replace`), as `session.ts` does. The export sets `staleMs` to the app's (4 s). An older fixture has no arrival times: its lines arrive at their start, as before.
+
+To try an engine change against a real call without a model:
+
+```bash
+cd app
+node scripts/ole-replay.mjs --stub --stale 0,2000,4000 ~/Documents/ole-replay-2026-12-08.json
+node scripts/ole-replay.mjs --stub --stub-latency 3000 --fast-early-min 1000 ~/Documents/ole-replay-2026-12-08.json
+node scripts/ole-replay.mjs --stub --stale 0,2000,4000 test/ole/fixtures/replay/early-lines-call.json   # the synthetic one
+```
+
+- `--stub`: no network, no key. Every turn answers after a fixed latency (1.5 s, `--stub-latency <ms>` to change it) with one actionable card whose `heard` is the newest line from the other side the turn sent, so each turn that has one makes a card. Use it for timing; it says nothing about what the cards say. Recorded replies are matched to turns by order, so once a setting moves the turns they stop lining up (`unrecorded` turns answer empty): use `--stub` or `--live` for timing.
+- `--stale 0,2000,4000`: one run per value, printed side by side (cards, p50, p95, within 5 s, from arrival p50 and p95, fast and usual turns' p50, turns, fast turns, waited p50).
+- `--min-interval`, `--fast-min`, `--fast-early-min <ms>`: override the fixture's settings for every run.
+
+What the replay leaves out: the proactive lookups and their cards (the `proactive` path), the summary and topics, the enricher, `urgentKey` triggers (tickets, competitors, numbers), slow lookups filling a card in later, and the cut of live words into early lines (it replays the early lines that were cut, not the words). The stub's latency is fixed, where a real model's varies with the prompt and its lookups.
 
 Exported files hold real call content: keep them out of the repo. `ole-replay-*.json` is in `.gitignore`; never add one under `test/ole/fixtures/`.
 

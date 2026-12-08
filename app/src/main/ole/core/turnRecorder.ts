@@ -1,7 +1,7 @@
 // Ole: keeps each live bullets turn of a call (#70), so a saved meeting can be exported as a replay fixture (#66).
 // Wraps the engine's chat and lookup functions; the engine itself is unchanged. Kept in memory during the call and
 // saved with the meeting on this Mac (meetings/<id>/ole-turns.json). Never logged, never sent anywhere.
-import { callKey, type CallToolFn, type ChatFn } from './bullets'
+import { callKey, type CallToolFn, type ChatFn, type TranscriptLine } from './bullets'
 import { classifyFailure, type FailureKind } from './replayFormat'
 import { RESULT_CAP } from './tools'
 
@@ -11,6 +11,12 @@ export type RecordedToolCall = { name: string; arguments?: Record<string, unknow
 export type RecordedReply = { content?: string | null; toolCalls?: RecordedToolCall[]; error?: FailureKind; latencyMs: number }
 /** one bullets turn: when it started (ms from the start of the call) and the model's replies in order */
 export type RecordedTurn = { atMs: number; replies: RecordedReply[] }
+/**
+ * a line as it reached Ole (#198), so a replay takes it at the call's own pace: atMs from the call's start. An early
+ * line keeps its speaker and words (cut from the live words, never saved otherwise); a final only its times, as the
+ * saved transcript has its words; replaces: the early lines (their index in `lines`) the final stood in for
+ */
+export type RecordedLine = { atMs: number; track: 'me' | 'them'; startMs: number; endMs?: number; early?: true; speaker?: string; text?: string; replaces?: number[] }
 /** what is saved as ole-turns.json */
 export type RecordedCall = {
   version: 1
@@ -19,10 +25,20 @@ export type RecordedCall = {
   /** every tool name offered to the model during the call */
   tools: string[]
   turns: RecordedTurn[]
+  /** every early and final line as it reached Ole (#198); absent on calls saved before, or with none */
+  lines?: RecordedLine[]
+  /** when the call stopped, ms from its start (#198) */
+  endMs?: number
 }
 
 /** turns kept per call: about 3.75 hours at one turn every 45 s */
 export const TURNS_MAX = 300
+/** lines kept per call (#198): about 2 hours of early lines and finals; past it no more are kept */
+export const LINES_MAX = 6_000
+/** an early line's words are cut to this */
+export const EARLY_TEXT_MAX = 500
+/** cut to max at a word boundary: a word cut in half could be part of a name the export's anonymizer, which matches whole words, then misses */
+const cutWords = (s: string, max: number) => s.length <= max ? s : s.slice(0, max + 1).replace(/\s*\S*$/, '')
 /** a reply's content is cut to this */
 export const CONTENT_CAP = 20_000
 /** a lookup result is cut to the runner's own cap plus its "[truncated]" marker, so what the engine saw is kept whole */
@@ -39,6 +55,8 @@ const parseArgs = (json: string): Record<string, unknown> | undefined => {
 export function createTurnRecorder(o: { chat: ChatFn; callTool: CallToolFn; now?: () => number; startedAt?: number; max?: number }): {
   chat: ChatFn
   callTool: CallToolFn
+  /** a line reached Ole (#198): atMs from the call's start; replaces: the early lines a final stood in for */
+  line(l: { line: TranscriptLine; track: 'me' | 'them'; endMs?: number; atMs: number; early?: boolean; replaces?: readonly TranscriptLine[] }): void
   /** a copy of what was recorded so far */
   recorded(): Omit<RecordedCall, 'version' | 'briefing'>
 } {
@@ -88,7 +106,20 @@ export function createTurnRecorder(o: { chat: ChatFn; callTool: CallToolFn; now?
     try { const result = await (opts ? o.callTool(name, argsJson, opts) : o.callTool(name, argsJson)); keep(result); return result } catch (e) { keep('lookup failed'); throw e }
   }
 
-  return { chat, callTool, recorded: () => ({ tools: [...tools], turns: structuredClone(turns) }) }
+  const lines: RecordedLine[] = []
+  /** each early line's index in `lines`, for the final that replaces it */
+  const earlyAt = new WeakMap<TranscriptLine, number>()
+  const ms = (n: number | undefined) => typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.round(n)) : undefined
+  const line = (l: Parameters<ReturnType<typeof createTurnRecorder>['line']>[0]) => {
+    if (lines.length >= LINES_MAX) return
+    const replaces = (l.replaces ?? []).map(e => earlyAt.get(e)).filter((i): i is number => i !== undefined)
+    const endMs = ms(l.endMs)
+    if (l.early) earlyAt.set(l.line, lines.length)
+    lines.push({ atMs: ms(l.atMs) ?? 0, track: l.track, startMs: ms(l.line.startMs) ?? 0, ...(endMs !== undefined ? { endMs } : {}),
+      ...(l.early ? { early: true as const, speaker: l.line.speaker.slice(0, 200), text: cutWords(l.line.text, EARLY_TEXT_MAX) } : {}), ...(replaces.length ? { replaces } : {}) })
+  }
+
+  return { chat, callTool, line, recorded: () => ({ tools: [...tools], turns: structuredClone(turns), ...(lines.length ? { lines: structuredClone(lines) } : {}) }) }
 }
 
 /** a saved ole-turns.json read back, keeping only well-formed parts; null for anything that is not one */
@@ -118,10 +149,36 @@ export function parseRecordedCall(v: unknown): RecordedCall | null {
     }
   })
   const b = o.briefing && typeof o.briefing === 'object' ? o.briefing as Record<string, unknown> : null
+  const lines = parseRecordedLines(o.lines)
+  const endMs = typeof o.endMs === 'number' && Number.isFinite(o.endMs) && o.endMs >= 0 ? o.endMs : undefined
   return {
     version: 1,
     ...(b ? { briefing: { meetingTitle: str(b.meetingTitle, 300) ?? null, focus: str(b.focus, 200) ?? null } } : {}),
     tools: Array.isArray(o.tools) ? o.tools.filter((n): n is string => typeof n === 'string').slice(0, 200).map(n => n.slice(0, 200)) : [],
     turns,
+    ...(lines.length ? { lines } : {}),
+    ...(endMs !== undefined ? { endMs } : {}),
   }
+}
+
+/** saved lines (#198) read back: well-formed ones only, an early line with its words, a replaced index only of an earlier early line */
+function parseRecordedLines(v: unknown): RecordedLine[] {
+  if (!Array.isArray(v)) return []
+  const ms = (x: unknown) => typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : undefined
+  const out: RecordedLine[] = []
+  /** what each kept line's saved index became, for replaces */
+  const at = new Map<number, number>()
+  v.slice(0, LINES_MAX).forEach((x, i) => {
+    const o = x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : null
+    const atMs = ms(o?.atMs), startMs = ms(o?.startMs), endMs = ms(o?.endMs)
+    if (!o || atMs === undefined || startMs === undefined || (o.track !== 'me' && o.track !== 'them')) return
+    const early = o.early === true
+    if (early && (typeof o.text !== 'string' || !o.text.trim() || typeof o.speaker !== 'string')) return
+    const replaces = !early && Array.isArray(o.replaces)
+      ? o.replaces.flatMap(r => typeof r === 'number' && at.has(r) && out[at.get(r)!].early ? [at.get(r)!] : []) : []
+    at.set(i, out.length)
+    out.push({ atMs, track: o.track, startMs, ...(endMs !== undefined ? { endMs } : {}),
+      ...(early ? { early: true as const, speaker: (o.speaker as string).slice(0, 200), text: cutWords(o.text as string, EARLY_TEXT_MAX) } : {}), ...(replaces.length ? { replaces } : {}) })
+  })
+  return out
 }

@@ -70,13 +70,43 @@ describe('a call keeps its bullets turns and exports as a replay fixture (#70)',
     expect(written[0].name).toBe('ole-replay-2026-11-19.json')
     const f = JSON.parse(written[0].content) as ReplayFixture
     expect(f.name).toBe('ole-replay-2026-11-19')
-    expect(f.transcript).toEqual([{ speaker: 'Speaker 1', text: 'When is the renewal for Account?', startMs: 0 }])
+    // when the line reached Ole (#198), ms from the call's start
+    expect(f.transcript).toEqual([{ speaker: 'Speaker 1', text: 'When is the renewal for Account?', startMs: 0, arrivalMs: expect.any(Number) }])
     expect(f.turns).toHaveLength(call.turns.length)
     expect(written[0].content).not.toMatch(/Dana|Reyes|Copperline/)
 
     // Anonymize off: as said
     await exportReplay(ID, { anonymize: false })
     expect((JSON.parse(written[1].content) as ReplayFixture).transcript[0].speaker).toBe('Dana Reyes')
+  })
+
+  it('keeps each early and final line as it reached Ole, and the export replays them at that pace (#198)', async () => {
+    const { ole, saveTurns, written } = await setup()
+    ole.meetingStarted({ id: ID, title: 'Copperline Parcel: renewal' })
+    const words = 'When is the renewal for Copperline Parcel?'.split(' ').map((text, i) => ({ text, startMs: i * 400, endMs: i * 400 + 300 }))
+    ole.reading({ meetingId: ID, track: 'them', chunkStartMs: 0, endMs: 3_000, words, speaker: 'Dana Reyes', point: 'pause' })
+    ole.segment({ meetingId: ID, track: 'them', speaker: 'Dana Reyes', text: 'When is the renewal for Copperline Parcel?', startMs: 0, endMs: 3_000 })
+    await vi.waitFor(() => expect(ole.bulletsOf(ID)).toHaveLength(1), { timeout: 3000 })
+    ole.meetingStopped(ID)
+    const call = saveTurns.mock.calls[0][1]
+    // the early line with its words, the final with its times only (the saved transcript has its words) and what it replaced
+    expect(call.lines).toEqual([
+      { atMs: expect.any(Number), track: 'them', startMs: 0, endMs: 3_000, early: true, speaker: 'Dana Reyes', text: 'When is the renewal for Copperline Parcel?' },
+      { atMs: expect.any(Number), track: 'them', startMs: 0, endMs: 3_000, replaces: [0] },
+    ])
+    expect(call.endMs).toBeGreaterThanOrEqual(call.lines![1].atMs)
+
+    await exportReplay(ID)
+    const f = JSON.parse(written[0].content) as ReplayFixture
+    expect(f.early).toEqual([{ speaker: 'Speaker 1', text: 'When is the renewal for Account?', startMs: 0, arrivalMs: call.lines![0].atMs }])
+    expect(f.transcript).toEqual([{ speaker: 'Speaker 1', text: 'When is the renewal for Account?', startMs: 0, arrivalMs: call.lines![1].atMs, replaces: [0] }])
+    // the call ran with the waiting trigger (#241), so its replay does too
+    expect(f.settings).toEqual({ staleMs: 4_000 })
+    expect(written[0].content).not.toMatch(/Dana|Reyes|Copperline/)
+    const { replayCall } = await import('../../src/main/ole/core/replay')
+    const r = await replayCall(f, { stub: {} })
+    expect(r.timing?.heardBy?.partial?.count).toBe(1)
+    expect(r.timing?.cards?.count).toBe(1)
   })
 
   it('a call from before turns were kept exports the transcript and briefing only', async () => {
