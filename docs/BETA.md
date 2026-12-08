@@ -1,4 +1,4 @@
-# Ole internal beta: setup for Solo.io SEs
+# Ole beta: setup
 
 **Setup takes about 10 minutes: install, paste an OpenAI key, connect your calendar, add your MCP servers.**
 
@@ -6,6 +6,7 @@
 
 - **Records your calls.** Your voice and the call audio, transcribed as people talk, with a summary afterwards.
 - **Briefs you and helps live.** A briefing before each calendar meeting, and Right now cards during the call.
+- **Uses your MCP servers for context.** It looks up the accounts, tickets and past calls your MCP endpoints know about, read-only, for briefings, cards and chat answers.
 - **Keeps everything encrypted on your Mac.** Database, recordings and saved keys are encrypted at rest.
 
 ## 2. Install
@@ -76,7 +77,7 @@
 - **Green test** reads **Connected: N read-only tools**. **Show tools** lists them.
 - **Order matters:** use the arrows to put the server that knows your accounts first.
 - **Switch** a server off without removing it.
-- **Example:** many Solo SEs connect Siesta. Any MCP server you already use works; none is required.
+- **Any MCP server** you already use works; none is required.
 
 **What Ole uses them for:**
 
