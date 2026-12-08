@@ -1,0 +1,134 @@
+# Ole internal beta: setup for Solo.io SEs
+
+**Setup takes about 10 minutes: install, paste an OpenAI key, connect your calendar, add your MCP servers.**
+
+## 1. What Ole is
+
+- **Records your calls.** Your voice and the call audio, transcribed as people talk, with a summary afterwards.
+- **Briefs you and helps live.** A briefing before each calendar meeting, and Right now cards during the call.
+- **Keeps everything encrypted on your Mac.** Database, recordings and saved keys are encrypted at rest.
+
+## 2. Install
+
+**Needs:** a Mac with Apple silicon and macOS 14.4 or later.
+
+1. **Download** `Ole-mac-arm64.dmg` from the newest release at https://github.com/coryjett/ole/releases (beta builds are marked Pre-release).
+2. **Install:** open the DMG and drag Ole to Applications.
+3. **First launch is blocked** because the app is not notarized. Open Ole once, then go to **System Settings › Privacy & Security** and click **Open Anyway**.
+   - **Older macOS:** Control-click Ole in Applications, choose **Open**, then **Open** again.
+4. **Keychain prompt:** if macOS asks about **"Ole Safe Storage"**, choose **Always Allow**. That keychain entry holds the key to your encrypted data.
+5. **Updates install themselves** after that. Each release is signed with the same certificate, so new versions download in the background and install when you quit.
+   - **Restart sooner:** Settings › Updates › **Restart ¡ole!**, or **Check for updates** in the menu bar menu.
+
+**macOS permissions it asks for** (Settings › What ¡ole! can use shows each one and its status):
+
+- **Microphone:** your side of the call.
+- **Call audio:** the other side. System Settings › Privacy & Security › Screen & System Audio Recording, under **System Audio Recording Only**. Audio only, no screen capture.
+- **Calendar:** meeting titles and attendees from the Mac Calendar app.
+- **Notifications:** a prompt to record when a call starts.
+- **Accessibility** (shown as **Names from your calls**): speaker names from supported call apps.
+- **Automation:** macOS may ask once per app. Ole reads your browser's tab name to spot a browser call, and pauses Music or Spotify while it records.
+
+## 3. Models and cost
+
+**Paste your OpenAI key** during first run (**Connect OpenAI**), or later in **Settings › Ole › OpenAI key**, then click **Test**.
+
+- **First run** has **Also use OpenAI for transcription and summaries** ticked: that switches Transcription and Assistant to OpenAI.
+- **From Settings:** a key that tests green switches them to OpenAI too, with an **Undo**.
+- **Out of the box,** before any key, both are **Local**.
+
+**What uses the key** (the defaults in Settings › Ole):
+
+- **Live transcription:** `gpt-live-transcribe`, streamed while people talk (**Live streaming**, on by default). About $0.017 per minute of speech.
+- **Transcription model:** `gpt-transcribe`, used when Live streaming is off or can't connect. About $0.0045 per minute.
+- **Live bullets and summaries model:** `gpt-5.6-luna`, for Right now cards, the Live tab, notes and chat.
+- **Prepare model:** `gpt-5.6-terra`, for the briefing before a call.
+- **Rough total:** about $1 to $2 per hour of calls.
+
+**Local option (free, on-device, slower):**
+
+- **Where:** Settings › Ole › **Transcription** and **Assistant**, choose **Local**.
+- **Live words** come from Apple's on-device speech (macOS 26 or later); the saved transcript uses Whisper on your Mac.
+- **Notes** are written by a local notes model, downloaded once.
+- **Trade-off:** with Assistant on Local, Prepare and live context are off and your MCP servers are not used.
+- **Middle ground:** **Prepare runs on › This Mac** writes briefings with the local model and keeps live context on the Assistant.
+
+## 4. Calendar
+
+**Google Calendar, one click:**
+
+1. Open **Settings › Ole › Google Calendar** and click **Connect Google Calendar**.
+2. Your browser opens Google's sign-in. If it shows **"Google hasn't verified this app"**, click **Advanced**, then **Go to Ole**.
+3. Allow read access and close the tab. The row says **Connected as** your address.
+
+- **Read-only:** Ole asks only for read access to events (`calendar.events.readonly`).
+- **More calendars:** add their IDs under **Other calendars**, separated by commas. Your primary calendar is always read.
+- **Workspace admin blocked it?** Add the Google account to macOS Calendar (System Settings › Internet Accounts) instead.
+
+**Mac Calendar also works:** allow the Calendar permission and Ole reads the calendars in the Calendar app. Turn individual calendars on or off under **Settings › Calendars**.
+
+**What the calendar drives:** the menu bar schedule, **Take notes** on the Agenda, and automatic briefings (**Settings › Ole › Calls › Prepare before calendar meetings**, 10 minutes before by default).
+
+## 5. MCP servers for briefings and lookups
+
+**Where:** **Settings › Ole › MCP servers › Add server**: name, URL, **Add**, then paste the key, **Save**, and **Test**. First run offers the same list (**Add your MCP server**).
+
+- **Green test** reads **Connected: N read-only tools**. **Show tools** lists them.
+- **Order matters:** use the arrows to put the server that knows your accounts first.
+- **Switch** a server off without removing it.
+- **Example:** many Solo SEs connect Siesta. Any MCP server you already use works; none is required.
+
+**What Ole uses them for:**
+
+- **Context only:** matching a meeting to its account, the briefing, Right now cards, **Go deeper** and chat answers.
+- **Never your calendar:** meetings come only from Google Calendar or the Mac Calendar, never from an MCP server.
+- **Read-only tools only.**
+- **Needs OpenAI or a Custom server** as the Assistant. With Local, Ole doesn't call these servers.
+
+**Privacy rule for names:**
+
+- **Names and email domains** (a person or company said on the call, attendees' domains, invite hints) go only to tools allowed to receive them.
+- **Allowed:** a tool its server marks closed-world (`openWorldHint: false`), or one named like a record lookup.
+- **Never allowed:** tools marked open-world, or anything that looks like a web or docs search.
+- **No toggle:** this is decided per tool from what the server declares.
+
+## 6. During a call
+
+- **Menu bar:** shows the meeting on now ("Standup • 7m left") or the next one within the hour. Click it for today's and tomorrow's schedule, **Join and record**, and **Open note**.
+  - **Hide the name:** Settings › Ole › Calls › **Show the meeting name in the menu bar**. Screen sharing shows the menu bar.
+- **Start:** **Take notes** on the meeting in the Agenda, or **Join and record** from the menu bar. Tell people you're recording.
+- **Live tab:** the call in a nutshell: topics, decisions, open questions, key statements, and the commitments count.
+- **Briefing tab:** the full pre-call briefing. **Commitments** lists who promised what.
+- **Right now cards:** short, actionable context in the side panel. Hover a card for its actions:
+  - **📌 Pin:** keeps it in the notes and summary.
+  - **🔎 Go deeper:** asks Ole for the detail behind it; the answer lands in the chat.
+  - **More (…):** Helpful, Not helpful, Add note.
+- **Ask:** **⌘J** asks Ole about the call.
+- **Hide Ole while sharing your screen:** Settings › Ole › Calls. Off by default. Applies only while a call records; Ole also can't be screenshotted then.
+
+## 7. Privacy and data
+
+- **Encrypted at rest:** the database (meetings, transcripts, notes, chats, people), call audio, briefings and Ole's per-meeting files.
+- **The data key** lives in your macOS keychain (**Ole Safe Storage**); so do your OpenAI and MCP keys.
+- **Where it lives:** your Mac only, in `~/Library/Application Support/Ole`.
+- **What leaves your Mac:**
+  - **OpenAI:** call audio for transcription, and transcript text, briefing and lookups for cards, notes and Prepare (only when set to OpenAI).
+  - **Your MCP servers:** the lookups for briefings and cards, under the names rule above.
+  - **Google:** only the read-only calendar request.
+- **Backups:** **Settings › Backup › Export backup**, sealed with a passphrase (8 characters or more). Ole can't recover a lost passphrase. **Import notes** restores one.
+- **Retention:** **Settings › Ole › Local data › Keep account data for**, 90 days by default (1 to 365). Covers records fetched from your MCP servers, not your notes or transcripts.
+- **Recordings:** **Settings › General › Keep audio recordings after meetings** decides whether call audio is kept.
+
+## 8. Getting help and giving feedback
+
+- **Where:** post in `#<channel>`.
+- **Include your Ole version:** Settings › Updates shows **Version …**; the menu bar menu shows it too.
+- **Helpful extras:** what you clicked, what you expected, and the time of the call.
+- **Never paste** customer transcripts or briefings into the channel.
+
+## 9. Known limits
+
+- **Mac only** for the beta. Windows and Linux builds exist but encrypted recording is untested with a real mic.
+- **Not notarized:** the Open Anyway step is needed once per install.
+- **Google sign-in is unverified:** the warning screen stays, and the app is capped at 100 Google users until Google verifies it.
+- **Live cards are being tuned:** expect some misses and some noise. Helpful and Not helpful feedback on cards helps.
