@@ -1,7 +1,7 @@
 // #79: a question or a new term from the other side brings the next bullets turn forward. #198: to 3 s after the last
 // turn started (was 10 s), at most FAST_PER_MINUTE fast turns a minute.
 import { describe, expect, it, vi } from 'vitest'
-import { candidateTerms, createBulletsEngine, EARLY_FLOW_MS, FAST_EARLY_MIN_MS, FAST_EARLY_PER_MINUTE, FAST_MIN_MS, FAST_PER_MINUTE, fastTrigger, isQuestion, knownWords, type ChatFn } from '../../src/main/ole/core/bullets'
+import { candidateTerms, createBulletsEngine, EARLY_FLOW_MS, FAST_EARLY_MIN_MS, FAST_EARLY_PER_MINUTE, FAST_MIN_MS, FAST_PER_MINUTE, STALE_LINE_MS, fastTrigger, isQuestion, knownWords, type ChatFn } from '../../src/main/ole/core/bullets'
 import { virtualClock } from '../../src/main/ole/core/replay'
 import type { PreparedContext } from '../../src/main/ole/core/types'
 
@@ -35,7 +35,7 @@ describe('the trigger is pure string work (#79)', () => {
 const ctx: PreparedContext = { meetingTitle: 'Sync', focus: null, text: '## Before you join\n- They run OpenShift (CRM)', preparedAt: 1 }
 
 /** an engine on a virtual clock, answering every turn with no bullets (or the given ones), recording when turns started */
-function harness(o: { fastMinMs?: number; bullets?: (turn: number) => string[] } = {}) {
+function harness(o: { fastMinMs?: number; staleMs?: number; bullets?: (turn: number) => string[] } = {}) {
   const clock = virtualClock()
   const starts: number[] = []
   const logs: string[] = []
@@ -46,7 +46,7 @@ function harness(o: { fastMinMs?: number; bullets?: (turn: number) => string[] }
   })
   const engine = createBulletsEngine({
     chat, tools: () => [], callTool: async () => '', context: () => ctx, onBullets: () => {}, log: l => logs.push(l),
-    now: clock.now, timers: clock.timers, ...(o.fastMinMs !== undefined ? { fastMinMs: o.fastMinMs } : {}),
+    now: clock.now, timers: clock.timers, ...(o.fastMinMs !== undefined ? { fastMinMs: o.fastMinMs } : {}), ...(o.staleMs !== undefined ? { staleMs: o.staleMs } : {}),
   })
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise<void>(r => setImmediate(r)) }
   const at = async (ms: number, speaker: string, text: string) => { await clock.advanceTo(ms, settle); engine.push({ speaker, text, startMs: ms }); await settle() }
@@ -270,5 +270,40 @@ describe('fast turns while early lines flow (#198)', () => {
     await settle()
     engine.stop()
     expect(quick).toEqual([undefined, true])
+  })
+})
+
+describe('a statement that waits brings a turn forward (#198)', () => {
+  it('a plain statement from the other side gets a turn STALE_LINE_MS after it arrived, not at 45 s', async () => {
+    const h = harness({ staleMs: STALE_LINE_MS })
+    await h.at(0, 'Them', 'hello there')
+    await h.until(1_000)
+    expect(h.starts).toEqual([0])
+    await h.at(10_000, 'Them', 'we use it for data privacy')
+    await h.until(20_000)
+    expect(h.starts).toEqual([0, 10_000 + STALE_LINE_MS])
+  })
+  it('the user\'s own lines never do', async () => {
+    const h = harness({ staleMs: STALE_LINE_MS })
+    await h.at(0, 'Them', 'hello there')
+    await h.at(10_000, 'Me', 'we use it for data privacy')
+    await h.until(30_000)
+    expect(h.starts).toEqual([0])
+  })
+  it('a burst of statements is one turn, and the per-minute cap still holds', async () => {
+    const h = harness({ staleMs: STALE_LINE_MS })
+    await h.at(0, 'Them', 'hello there')
+    for (let t = 10_000; t < 70_000; t += 1_000) await h.at(t, 'Them', `statement number ${t}`)
+    await h.until(70_000)
+    const inMinute = h.starts.filter(x => x >= 10_000 && x < 70_000)
+    expect(inMinute.length).toBeLessThanOrEqual(FAST_PER_MINUTE)
+    expect(inMinute[0]).toBe(10_000 + STALE_LINE_MS)
+  })
+  it('off by default: without staleMs the rhythm stays 45 s', async () => {
+    const h = harness()
+    await h.at(0, 'Them', 'hello there')
+    await h.at(10_000, 'Them', 'we use it for data privacy')
+    await h.until(30_000)
+    expect(h.starts).toEqual([0])
   })
 })
