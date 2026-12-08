@@ -4,6 +4,8 @@
 import type { SecretStore, SettingsStore } from './host'
 import { adoptOpenAI, providersOf, revertOpenAI, setProviders } from './providers'
 import { serversOf, setServers, type ServerTest } from './servers'
+import { speedsOf } from './serverSpeed'
+import { liveTimeoutOf } from './liveLookup'
 import { defaultSecretNames, isSecretName, secretNamesFrom, secretStatus, SERVER_ID } from './secrets'
 import { listOpenAIModels, testOpenAI } from './openaiTest'
 import type { OleProviders, SecretName } from './types'
@@ -34,21 +36,27 @@ export function providerHandlers(d: { settings: SettingsStore; secrets: SecretSt
   }
 }
 
-export function serverHandlers(d: { settings: SettingsStore; secrets: SecretStore; test: ServerTest }) {
+export function serverHandlers(d: { settings: SettingsStore; secrets: SecretStore; test: ServerTest; now?: () => number }) {
+  const now = d.now ?? Date.now
   return {
     get: () => serversOf(d.settings.get()),
+    // each server's live lookup speed on its last calls, and the live timeout it is measured against (serverSpeed.ts)
+    speed: () => { const s = d.settings.get(); return { speeds: speedsOf(s, now()), liveTimeoutMs: liveTimeoutOf(s) } },
     set: (list: unknown) => setServers(d.settings, d.secrets.remove, list),
     test: async (id: unknown) => {
       if (typeof id !== 'string' || !SERVER_ID.test(id)) throw new Error('Invalid server')
       const server = serversOf(d.settings.get()).find((s) => s.id === id)
       if (!server) return { ok: false, tools: 0, error: 'No such server' }
       try {
+        const started = now()
         const r = await d.test(server, d.secrets.read(`mcp:${id}` as SecretName))
+        // how long listing the tools took: a slow list is a slow server
+        const listMs = Math.max(0, Math.round(now() - started))
         // the list crosses IPC: capped, and every string bounded
         const toolList = Array.isArray(r.toolList)
           ? r.toolList.slice(0, 200).map(t => ({ name: String(t.name).slice(0, 100), description: String(t.description ?? '').slice(0, 300) }))
           : undefined
-        return { ok: !!r.ok, tools: Number.isFinite(r.tools) ? r.tools : 0, ...(r.error ? { error: String(r.error).slice(0, 300) } : {}), ...(toolList ? { toolList } : {}) }
+        return { ok: !!r.ok, tools: Number.isFinite(r.tools) ? r.tools : 0, ...(r.ok ? { listMs } : {}), ...(r.error ? { error: String(r.error).slice(0, 300) } : {}), ...(toolList ? { toolList } : {}) }
       } catch (err) {
         return { ok: false, tools: 0, error: err instanceof Error ? err.message.slice(0, 300) : 'Test failed' }
       }

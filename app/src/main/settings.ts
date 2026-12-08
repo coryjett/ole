@@ -74,6 +74,8 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   oleWarmupInstructions?: string
   /** Ole: the MCP servers the person added (ole/core/servers.ts); each key is the secret `mcp:<id>` */
   oleMcpServers?: import('./ole/core/types').McpServerConfig[]
+  /** Ole: each MCP server's live lookup times on its last calls (ole/core/serverSpeed.ts); numbers only */
+  oleMcpSpeed?: Record<string, import('./ole/core/serverSpeed').SpeedCall[]>
   /** Ole: windows hidden from capture during calls (#51, #61); unset is off */
   oleHideWhileSharing?: boolean
   /** Ole: prepare before calendar meetings (#52); unset is on, and the lead time in minutes */

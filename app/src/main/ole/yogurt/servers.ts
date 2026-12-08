@@ -15,4 +15,5 @@ export function hookOleServers(d: { file: string; test: ServerTest }): void {
   ipcMain.handle('ole:servers:get', () => h.get())
   ipcMain.handle('ole:servers:set', (_e, list: unknown) => h.set(list))
   ipcMain.handle('ole:servers:test', (_e, id: unknown) => h.test(id))
+  ipcMain.handle('ole:servers:speed', () => h.speed())
 }

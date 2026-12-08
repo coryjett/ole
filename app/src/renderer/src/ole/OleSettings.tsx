@@ -7,11 +7,15 @@ import { forOs } from '../../../shared/platform'
 import { t } from '../../../shared/i18n'
 import { inRange, RETENTION_DAYS, RETENTION_DAYS_RANGE } from '../../../main/ole/core/limits'
 import { termProblem, TERM_MAX_CHARS, TERMS_MAX, tidyTerm, type TermKind } from '../../../main/ole/core/terms'
+import { speedText, type ServerSpeed } from '../../../main/ole/core/serverSpeed'
 import type { AssistantChoice, GoogleCalendarStatus, McpServerConfig, OleProviders, ProviderChoice, SecretName } from '../../../main/ole/core/types'
 import { OleGoogleCalendar } from './OleGoogleCalendar'
 
 export type SecretStatus = Partial<Record<SecretName, { set: boolean; masked: string }>>
-export type ServerTestResult = { ok: boolean; tools: number; error?: string; toolList?: Array<{ name: string; description: string }> }
+/** listMs: how long listing the tools took, on a working server */
+export type ServerTestResult = { ok: boolean; tools: number; listMs?: number; error?: string; toolList?: Array<{ name: string; description: string }> }
+/** each server's live lookup speed on its last calls, by id, and the live timeout it is measured against */
+export type ServerSpeeds = { speeds: Record<string, ServerSpeed>; liveTimeoutMs: number }
 export type OleSettingsApi = {
   getProviders(): Promise<OleProviders>
   setProviders(p: Partial<OleProviders>): Promise<OleProviders>
@@ -21,6 +25,7 @@ export type OleSettingsApi = {
   getServers(): Promise<McpServerConfig[]>
   setServers(list: Array<Partial<McpServerConfig> & { name: string; url: string }>): Promise<McpServerConfig[]>
   testServer(id: string): Promise<ServerTestResult>
+  serverSpeed?(): Promise<ServerSpeeds>
   /** the saved OpenAI key against OpenAI's model list (#2) */
   testOpenAI(): Promise<import('../../../main/ole/core/openaiTest').OpenAITestResult>
   /** the models the saved key can use (#8) */
@@ -151,8 +156,17 @@ export function moveServer<T extends { id: string }>(list: T[], id: string, by: 
   return next
 }
 
-function ServerRow({ server, status, saveKey, onToggle, onRemove, test, onUp, onDown }: {
+/** Test's badge: the read-only tools and how long listing them took */
+export function testBadgeText(r: ServerTestResult): string {
+  if (!r.ok) return r.error || 'Test failed'
+  const listed = typeof r.listMs === 'number' ? ` · listed in ${(r.listMs / 1000).toFixed(1)} s` : ''
+  return `Connected: ${r.tools} read-only ${r.tools === 1 ? 'tool' : 'tools'}${listed}`
+}
+
+function ServerRow({ server, status, speed, saveKey, onToggle, onRemove, test, onUp, onDown }: {
   server: McpServerConfig; status?: { set: boolean; masked: string }
+  /** how fast it answered live lookups on its last calls; absent before its first call */
+  speed?: { text: string; slow: boolean }
   saveKey: (name: SecretName, value: string) => Promise<boolean>
   onToggle: () => void; onRemove: () => void; test: (id: string) => Promise<ServerTestResult>
   /** move the server a place up or down the order; absent at that end of the list (#98) */
@@ -174,9 +188,10 @@ function ServerRow({ server, status, saveKey, onToggle, onRemove, test, onUp, on
         <p className="settings-label">{server.name}</p>
         <p data-testid={`${id}-url`} className="settings-description">{server.url}</p>
         <p data-testid={`ole-key-${slug(name)}-status`} className="settings-description">Key: {keyStatusText(status)}</p>
+        {speed && <p data-testid={`${id}-speed`} className="settings-description" {...(speed.slow ? { 'data-slow': 'true', title: 'Slower than the live lookup timeout: its answers often come too late for a card', style: { color: '#d29922' } } : {})}>{speed.text}</p>}
         {result && (
           <TestBadge testId={`${id}-result`} ok={result.ok}
-            text={result.ok ? `Connected: ${result.tools} read-only ${result.tools === 1 ? 'tool' : 'tools'}` : (result.error || 'Test failed')} />
+            text={testBadgeText(result)} />
         )}
         {result?.ok && !!result.toolList?.length && <>
           <button data-testid={`${id}-show-tools`} className="text-action text-[12px]" style={{ display: 'block', marginTop: 4 }} onClick={() => setShowTools(v => !v)}>
@@ -487,17 +502,21 @@ function WarmupInstructions({ value, disabled, onSave }: { value: string; disabl
  * The MCP servers list with Add server, and per server its key, Test (badge and Show tools), switch and Remove. One
  * component for Settings and first-run setup, so both offer exactly the same checks (#29).
  */
-export function OleServers({ api, initialServers, initialStatus, note }: {
-  api: Pick<OleSettingsApi, 'getServers' | 'setServers' | 'testServer' | 'setSecret' | 'secretStatus'>
-  initialServers?: McpServerConfig[]; initialStatus?: SecretStatus; note?: ReactNode
+export function OleServers({ api, initialServers, initialStatus, initialSpeed, note }: {
+  api: Pick<OleSettingsApi, 'getServers' | 'setServers' | 'testServer' | 'setSecret' | 'secretStatus' | 'serverSpeed'>
+  initialServers?: McpServerConfig[]; initialStatus?: SecretStatus; initialSpeed?: ServerSpeeds; note?: ReactNode
 }) {
   const [servers, setServerList] = useState<McpServerConfig[] | undefined>(initialServers)
   const [status, setStatus] = useState<SecretStatus | undefined>(initialStatus)
+  const [speed, setSpeed] = useState<ServerSpeeds | undefined>(initialSpeed)
   const [error, setError] = useState('')
   useEffect(() => {
     if (!initialServers) void api.getServers().then(setServerList).catch(() => setError('Could not load the servers'))
     if (!initialStatus) void api.secretStatus().then(setStatus).catch(() => {})
+    // the speed line is a nicety: without it the rows read as before
+    if (!initialSpeed) void api.serverSpeed?.().then(setSpeed).catch(() => {})
   }, [api])
+  const speedOf = (id: string) => { const sp = speed?.speeds[id]; return sp ? speedText(sp, speed!.liveTimeoutMs) : undefined }
   const saveKey = async (name: SecretName, value: string) => {
     setError('')
     try { const next = await api.setSecret(name, value); setStatus((s) => ({ ...s, ...next })); return true } catch { setError('Could not save the key'); return false }
@@ -523,7 +542,7 @@ export function OleServers({ api, initialServers, initialStatus, note }: {
       {servers?.length === 0 && <div className="settings-row"><p className="settings-description">No MCP servers yet. Add one below; the assistant finds its tools by itself.</p></div>}
       {(servers?.length ?? 0) > 1 && <div className="settings-row"><p data-testid="ole-servers-order" className="settings-description">Order matters: the first server that knows a meeting supplies its context and the meeting list.</p></div>}
       {servers?.map((s, i) => (
-        <ServerRow key={s.id} server={s} status={status?.[`mcp:${s.id}`]} saveKey={saveKey} test={(id) => api.testServer(id)}
+        <ServerRow key={s.id} server={s} status={status?.[`mcp:${s.id}`]} speed={speedOf(s.id)} saveKey={saveKey} test={(id) => api.testServer(id)}
           onToggle={() => toggleServer(s.id)} onRemove={() => removeServer(s.id)}
           onUp={i > 0 ? () => move(s.id, -1) : undefined} onDown={i < servers.length - 1 ? () => move(s.id, 1) : undefined} />
       ))}
@@ -533,7 +552,7 @@ export function OleServers({ api, initialServers, initialStatus, note }: {
   )
 }
 
-export function OleSettings({ api, initialProviders, initialStatus, initialServers }: { api: OleSettingsApi; initialProviders?: OleProviders; initialStatus?: SecretStatus; initialServers?: McpServerConfig[] }) {
+export function OleSettings({ api, initialProviders, initialStatus, initialServers, initialSpeed }: { api: OleSettingsApi; initialProviders?: OleProviders; initialStatus?: SecretStatus; initialServers?: McpServerConfig[]; initialSpeed?: ServerSpeeds }) {
   // this computer's own words (#183): `os` is the platform the app runs as (test mode can pretend), `platform` the real one
   const platform = (typeof window !== 'undefined' && (window.yogurt?.os ?? window.yogurt?.platform)) || 'darwin'
   const [providers, setProviders] = useState<OleProviders | undefined>(initialProviders)
@@ -591,7 +610,7 @@ export function OleSettings({ api, initialProviders, initialStatus, initialServe
       <h3 className="settings-section-heading">Google Calendar</h3>
       <OleGoogleCalendar api={api} />
       <h3 className="settings-section-heading">MCP servers</h3>
-      <OleServers api={api} initialServers={initialServers} initialStatus={initialStatus}
+      <OleServers api={api} initialServers={initialServers} initialStatus={initialStatus} initialSpeed={initialSpeed}
         note={providers?.assistant === 'local' ? <p data-testid="ole-servers-local" role="status" className="settings-description">Used only when Assistant is OpenAI or a Custom server. With Local, Ole doesn't call these servers.</p> : undefined} />
       <h3 className="settings-section-heading">{t('Terms')}</h3>
       <div data-testid="ole-terms" className="settings-group">

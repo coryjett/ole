@@ -246,6 +246,7 @@ const api: YogurtApi = {
     getServers: () => ipcRenderer.invoke('ole:servers:get'),
     setServers: (list) => ipcRenderer.invoke('ole:servers:set', list),
     testServer: (id) => ipcRenderer.invoke('ole:servers:test', id),
+    serverSpeed: () => ipcRenderer.invoke('ole:servers:speed'),
     testOpenAI: () => ipcRenderer.invoke('ole:openai:test'),
     openaiModels: () => ipcRenderer.invoke('ole:openai:models'),
     customModels: () => ipcRenderer.invoke('ole:custom:models'),

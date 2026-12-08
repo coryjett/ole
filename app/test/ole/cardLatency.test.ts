@@ -78,7 +78,7 @@ describe('each bullets turn is timed (#198)', () => {
     expect(h.turns[1]).toMatchObject({ waitedMs: 35_000, fast: false })
     // every bullets request is a short live one
     expect(h.requests.every(r => r.fast === true)).toBe(true)
-    expect(turnLine(h.turns[0])).toBe('ole turn: took 5.5s, first bullet 4.3s, lookups 1.5s, prompt ' + `${(h.turns[0].promptChars / 1000).toFixed(1)}k chars, oldest line waited 0.0s`)
+    expect(turnLine(h.turns[0])).toBe('ole turn: took 5.5s, first bullet 4.3s, lookups 1.5s, prompt ' + `${(h.turns[0].promptChars / 1000).toFixed(1)}k chars, tools 1 (${((h.turns[0].toolChars ?? 0) / 1000).toFixed(1)}k chars), oldest line waited 0.0s`)
     expect(turnLine({ ms: 900, firstMs: null, lookupMs: 0, promptChars: 2_000, waitedMs: null, fast: true, ok: false })).toBe('ole turn: failed, took 0.9s, first bullet none, lookups 0.0s, prompt 2.0k chars, fast')
   })
 

@@ -8,7 +8,7 @@
 import type { LocalStore, OleTool } from './types'
 import type { CallToolFn } from './bullets'
 import type { SourceCall } from './meetingSource'
-import type { LatencyRecorder } from './latency'
+import type { LatencyRecorder, McpEvent } from './latency'
 import { exactKey } from './callKey'
 import { fromStore, usable } from './prefetch'
 
@@ -66,6 +66,8 @@ export function createLiveLookup(o: {
   after?: (ms: number, fn: () => void) => void
   timeoutMs?: () => number
   recorder?: () => LatencyRecorder | null
+  /** each lookup's outcome by tool name, as measured, with a finished request's ms (toolBench.ts, serverSpeed.ts) */
+  onEvent?: (name: string, event: McpEvent, ms?: number) => void
   callTtlMs?: number
   accountTtlMs?: number
 }): LiveLookup {
@@ -103,7 +105,7 @@ export function createLiveLookup(o: {
     return { server: t?.serverName ?? name.split('__')[0] ?? '', tool: t?.tool ?? name }
   }
   const record = (name: string, event: Parameters<LatencyRecorder['mcp']>[2], ms?: number) => {
-    try { const { server, tool } = describe(name); o.recorder?.()?.mcp(server, tool, event, ms) } catch { /* measuring never breaks a lookup */ }
+    try { const { server, tool } = describe(name); o.recorder?.()?.mcp(server, tool, event, ms); o.onEvent?.(name, event, ms) } catch { /* measuring never breaks a lookup */ }
   }
 
   /** one server request, shared by every caller of the same lookup; never cancelled by one of them (Stop races it instead) */
