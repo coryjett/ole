@@ -32,6 +32,6 @@ export function OleMainTopics({ topics }: { topics?: OleTopic[] }) {
 export function OleCallInsights({ state, meetingId, compact = false }: { state: OleLiveState; meetingId: string; compact?: boolean }) {
   if (state.meetingId !== meetingId) return null
   return <div data-testid={compact ? 'ole-dock-insights' : 'ole-call-insights'} className="flex flex-col gap-3">
-    <OleRightNow bullets={state.bullets} meetingId={meetingId} />
+    <OleRightNow bullets={state.bullets} meetingId={meetingId} callStartedAt={state.callStartedAt} />
   </div>
 }

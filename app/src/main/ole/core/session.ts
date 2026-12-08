@@ -315,6 +315,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     subjectCandidates: meetingId && resolver && (!hasMatchedRecord(prepared) || subject) ? resolver.candidates() : [],
     subject: meetingId ? subject : null,
     nextMeeting: nextState(),
+    callStartedAt: meetingId ? callStartedAt : null,
     }
   }
   /**

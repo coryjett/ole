@@ -246,6 +246,8 @@ export type OleLiveState = {
    * Prepare only (nextStatus.ts); preparesAt: when auto-prepare will prepare it (status scheduled), else null
    */
   nextMeeting?: { title: string; start: number; status: import('./nextStatus').NextStatus; preparesAt: number | null } | null
+  /** when the call on now started (epoch ms), so a card can say how far into the call it came up; null between calls */
+  callStartedAt?: number | null
 }
 
 /** how an Export for replay went; turns: the recorded bullets turns in the file (0 for a call from before they were kept) */
