@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createBulletStream } from '../../src/main/ole/core/bulletStream'
 import { createBulletsEngine, type CallToolFn, type ChatFn, type TranscriptLine } from '../../src/main/ole/core/bullets'
+import type { OleTool } from '../../src/main/ole/core/types'
 
 const theirs: TranscriptLine = { speaker: 'Them', text: 'We need the thing that syncs our users into every app.', startMs: 1_000 }
 const reply = JSON.stringify({ bullets: [], moments: [
@@ -111,6 +112,50 @@ describe('a moment goes to its lookup as soon as the stream has it (#198)', () =
     h.release()
     await vi.waitFor(() => expect(engine.busy()).toBe(false))
     expect(calls).toEqual([[{ kind: 'ticket', subject: 'login loop', line: theirs }]])
+    engine.stop()
+  })
+
+  it('a turn hands over MOMENTS_PER_REPLY at most: the end pass adds none past those the stream gave', async () => {
+    const streamed = JSON.stringify({ bullets: [], moments: [{ kind: 'product', subject: 'user provisioning' }, { kind: 'ticket', subject: 'login loop' }] })
+    const other = JSON.stringify({ bullets: [], moments: [{ kind: 'competitor', subject: 'another vendor' }, { kind: 'question', subject: 'app coverage' }] })
+    const h = held([streamed], other)
+    const { engine, calls } = engineWith(h.chat)
+    engine.push(theirs)
+    await vi.waitFor(() => expect(calls).toHaveLength(2))
+    h.release()
+    await vi.waitFor(() => expect(engine.busy()).toBe(false))
+    expect(calls.flat().map(m => m.subject)).toEqual(['user provisioning', 'login loop'])
+    engine.stop()
+  })
+})
+
+describe('moments from a reply that may be a lookup round wait for the end (#198)', () => {
+  const tool: OleTool = { name: 'docs__search', serverId: 'docs', serverName: 'docs', tool: 'search', description: '[docs] search', parameters: { type: 'object', properties: { query: { type: 'string' } } } }
+  const roundMoments = JSON.stringify({ bullets: [], moments: [{ kind: 'product', subject: 'user provisioning' }, { kind: 'ticket', subject: 'login loop' }] })
+  const finalMoments = JSON.stringify({ bullets: [], moments: [{ kind: 'competitor', subject: 'another vendor' }, { kind: 'question', subject: 'app coverage' }] })
+
+  it('a tool round and a final reply, each streaming 2 moments: none early, 2 for the whole turn, from the final reply', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    let n = 0
+    const chat: ChatFn = async req => {
+      if (n++ === 0) {
+        req.onDelta?.(roundMoments)
+        await gate
+        return { content: roundMoments, tool_calls: [{ id: 'c1', type: 'function', function: { name: tool.name, arguments: '{"query":"provisioning"}' } }] }
+      }
+      req.onDelta?.(finalMoments)
+      return { content: finalMoments }
+    }
+    const calls: Array<Array<{ subject: string }>> = []
+    const engine = createBulletsEngine({ chat, tools: () => [tool], callTool: async () => 'a result', context: () => null, onBullets: () => {}, log: () => {}, minIntervalMs: 0, onMoments: m => calls.push(m) })
+    engine.push(theirs)
+    await new Promise(r => setTimeout(r, 20))
+    // the first reply streamed its moments, but it may be (and is) a lookup round: nothing handed over yet
+    expect(calls).toHaveLength(0)
+    release()
+    await vi.waitFor(() => expect(engine.busy()).toBe(false))
+    expect(calls.flat().map(m => m.subject)).toEqual(['another vendor', 'app coverage'])
     engine.stop()
   })
 })

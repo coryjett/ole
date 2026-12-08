@@ -881,14 +881,14 @@ export function createBulletsEngine(opts: {
       }
       /** the bullets taken from the stream this turn, as parsed (#84) */
       const streamed: string[] = []
-      /** moments handed to onMoments this turn (#198), by kind and subject: the whole-reply pass never hands one twice */
+      /** moments handed to onMoments this turn (#198), by kind and subject: the whole-reply pass never hands one twice, and a turn hands MOMENTS_PER_REPLY at most */
       const momentsHanded = new Set<string>()
       /** a moment to onMoments with the line it is about: the one its "heard" matches, else the trigger, else the newest */
       const handMoments = (mos: ParsedMoment[]) => {
         if (!opts.onMoments || stopped) return
         const named = mos.flatMap(mo => {
           const k = `${mo.kind}\0${normalise(mo.subject)}`
-          if (momentsHanded.has(k)) return []
+          if (momentsHanded.has(k) || momentsHanded.size >= MOMENTS_PER_REPLY) return []
           const said = mo.heard ? [...earlier, ...part].reverse().find(l => overlap(mo.heard!, l.text) >= EXCERPT_MATCH) : undefined
           const about = said ?? trigger ?? part.at(-1)
           if (!about || isOwnLine(about.speaker)) return []
@@ -936,7 +936,7 @@ export function createBulletsEngine(opts: {
       }
       /** a model request whose answer streams (#84): each complete bullet is checked and shown as it arrives */
       const ask = (req: Parameters<ChatFn>[0]) => {
-        let taken = 0, momentsTaken = 0
+        let taken = 0
         const reader = createBulletStream(item => {
           if (stopped || taken >= BULLETS_PER_REPLY) return
           const b = parseBulletItem(item)
@@ -945,13 +945,12 @@ export function createBulletsEngine(opts: {
           streamed.push(JSON.stringify(b))
           consider(b)
           if (fresh.length > shownCount) show()
-        }, opts.onMoments ? item => {
-          // a moment goes to its lookup as soon as it is complete (#198), not when the whole reply is in
-          if (stopped || momentsTaken >= MOMENTS_PER_REPLY) return
+        }, opts.onMoments && !req.tools?.length ? item => {
+          // a moment goes to its lookup as soon as it is complete (#198), not when the whole reply is in; only from a
+          // reply that must be the last (no tools offered), never from one that may turn out to be a lookup round
+          if (stopped) return
           const mo = parseMomentItem(item)
-          if (!mo) return
-          momentsTaken++
-          handMoments([mo])
+          if (mo) handMoments([mo])
         } : undefined)
         return opts.chat({ ...req, fast: true, onDelta: text => reader.push(text) })
       }
