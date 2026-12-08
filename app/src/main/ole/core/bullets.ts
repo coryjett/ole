@@ -976,6 +976,8 @@ export function createBulletsEngine(opts: {
         if (timer !== null) { timers.clear(timer); timer = null }
       }
     }
+    // a statement that may go stale (#198): a timer already set for the usual rhythm would hide it, so schedule() looks again
+    if (!urgent && staleMs > 0 && fastMinMs > 0 && !isOwnLine(line.speaker) && timer !== null) { timers.clear(timer); timer = null }
     schedule()
   }
 

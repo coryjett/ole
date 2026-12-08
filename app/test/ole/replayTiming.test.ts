@@ -28,23 +28,22 @@ describe('card timing in the replay (#198)', () => {
     const r = await replayCall(call({ staleMs: 4_000 }), { stub: {} })
     expect(r.model).toBe('stub')
     // 1000: my greeting (first turn, at once); 16000: the statement's early line has waited 4 s since 12000;
-    // 31000: the question's early line, at once (1.5 s floor while early lines flow); 76000: the usual rhythm, 45 s after
-    // 31000. The last statement (53000) is not brought forward at 57000: my reply at 41000 already set the rhythm's
-    // timer, and the engine's schedule() leaves a pending timer alone, so the waiting trigger is never checked
-    expect(r.timeline.map(t => [t.atMs, !!t.fast])).toEqual([[1_000, false], [16_000, true], [31_000, true], [76_000, false]])
+    // 31000: the question's early line, at once (1.5 s floor while early lines flow); 57000: the last statement (final at
+    // 53000) has waited 4 s, though my reply at 41000 had already set the rhythm's timer (a pending timer no longer hides it)
+    expect(r.timeline.map(t => [t.atMs, !!t.fast])).toEqual([[1_000, false], [16_000, true], [31_000, true], [57_000, true]])
     // each card lands 1.5 s after its turn started; the finals the early lines stood in for bring no turn of their own
-    expect(r.shown.map(s => [s.atMs, s.text, s.heard])).toEqual([[17_500, 'Stub card 1', true], [32_500, 'Stub card 2', true], [77_500, 'Stub card 3', true]])
+    expect(r.shown.map(s => [s.atMs, s.text, s.heard])).toEqual([[17_500, 'Stub card 1', true], [32_500, 'Stub card 2', true], [58_500, 'Stub card 3', true]])
     const c = r.timing!.cards!
-    // from said: 17500-10000, 32500-30000, 77500-50000; from arrival: 17500-12000 (arrival + 4 s + 1.5 s), 32500-31000, 77500-53000
-    expect(c).toEqual({ count: 3, p50Ms: 7_500, p95Ms: 27_500, maxMs: 27_500, within: 1,
-      fromArrival: { count: 3, p50Ms: 5_500, p95Ms: 24_500, maxMs: 24_500 },
-      byPath: { fast: { count: 2, p50Ms: 2_500, p95Ms: 7_500, maxMs: 7_500 }, turn: { count: 1, p50Ms: 27_500, p95Ms: 27_500, maxMs: 27_500 } } })
+    // from said: 17500-10000, 32500-30000, 58500-50000; from arrival: 17500-12000 (arrival + 4 s + 1.5 s), 32500-31000, 58500-53000
+    expect(c).toEqual({ count: 3, p50Ms: 7_500, p95Ms: 8_500, maxMs: 8_500, within: 1,
+      fromArrival: { count: 3, p50Ms: 5_500, p95Ms: 5_500, maxMs: 5_500 },
+      byPath: { fast: { count: 3, p50Ms: 7_500, p95Ms: 8_500, maxMs: 8_500 } } })
     // heard: early lines 2000 and 1000 after they were said, finals 1000, 6000, 3000, 1000, 3000
     expect(r.timing!.heardBy).toEqual({ partial: { count: 2, p50Ms: 1_000, p95Ms: 2_000, maxMs: 2_000 }, final: { count: 5, p50Ms: 3_000, p95Ms: 6_000, maxMs: 6_000 } })
-    // the oldest line each turn took waited 0, 4000, 0 and 35000 (my reply at 41000, taken at 76000)
-    expect(r.timing!.turns).toMatchObject({ count: 4, fast: 2, failed: 0, waited: { count: 4, p50Ms: 0, p95Ms: 35_000, maxMs: 35_000 }, ms: { p50Ms: 1_500 } })
+    // the oldest line each turn took waited 0, 4000, 0 and 16000 (my reply at 41000, taken with the statement at 57000)
+    expect(r.timing!.turns).toMatchObject({ count: 4, fast: 3, failed: 0, waited: { count: 4, p50Ms: 0, p95Ms: 16_000, maxMs: 16_000 }, ms: { p50Ms: 1_500 } })
     // the same words as the live end-of-call line
-    expect(summarise(r)).toContain('\n  timing: cards p50 7.5s p95 27.5s (1/3 within 5.0s), from arrival p50 5.5s, by turn 1 p50 27.5s, fast 2 p50 2.5s; heard p50 3.0s p95 6.0s, by partial 2 p50 1.0s p95 2.0s, final 5 p50 3.0s p95 6.0s; turns 4 (2 fast) p50 1.5s')
+    expect(summarise(r)).toContain('\n  timing: cards p50 7.5s p95 8.5s (1/3 within 5.0s), from arrival p50 5.5s, by fast 3 p50 7.5s; heard p50 3.0s p95 6.0s, by partial 2 p50 1.0s p95 2.0s, final 5 p50 3.0s p95 6.0s; turns 4 (3 fast) p50 1.5s')
     expect(summarise(r)).toBe(`${summarise(r).split('\n').slice(0, -1).join('\n')}\n  ${timingLine(r.timing).replace('ole timing: ', 'timing: ')}`)
   })
 
@@ -57,7 +56,7 @@ describe('card timing in the replay (#198)', () => {
 
   it('a slower stub moves every card by the difference', async () => {
     const r = await replayCall(call({ staleMs: 4_000 }), { stub: { latencyMs: 4_000 } })
-    expect(r.shown.map(s => s.atMs)).toEqual([20_000, 35_000, 80_000])
+    expect(r.shown.map(s => s.atMs)).toEqual([20_000, 35_000, 61_000])
     expect(r.timing!.cards!.fromArrival).toMatchObject({ p50Ms: 8_000 })
   })
 
@@ -76,7 +75,7 @@ describe('card timing in the replay (#198)', () => {
     const r = await replayCall(call({ staleMs: 0 }), { stub: {}, settings: { staleMs: 2_000 } })
     expect(r.settings.staleMs).toBe(2_000)
     // the statement's early line waits 2 s from 12000
-    expect(r.shown.map(s => s.atMs)).toEqual([15_500, 32_500, 77_500])
+    expect(r.shown.map(s => s.atMs)).toEqual([15_500, 32_500, 56_500])
   })
 
   it('one call with several staleMs, side by side', async () => {
@@ -85,8 +84,8 @@ describe('card timing in the replay (#198)', () => {
       'early-lines-call: card timing, stub model',
       '              cards  p50   p95    within 5s  arrival p50  arrival p95  fast p50  turn p50  turns  fast  waited p50',
       '  stale 0     2      2.5s  27.5s  1/2        1.5s         24.5s        1: 2.5s   1: 27.5s  3      1     15.0s',
-      '  stale 2000  3      5.5s  27.5s  1/3        3.5s         24.5s        2: 2.5s   1: 27.5s  4      2     0.0s',
-      '  stale 4000  3      7.5s  27.5s  1/3        5.5s         24.5s        2: 2.5s   1: 27.5s  4      2     0.0s',
+      '  stale 2000  3      5.5s  6.5s   1/3        3.5s         3.5s         3: 5.5s   -         4      3     0.0s',
+      '  stale 4000  3      7.5s  8.5s   1/3        5.5s         5.5s         3: 7.5s   -         4      3     0.0s',
     ].join('\n'))
   })
 
