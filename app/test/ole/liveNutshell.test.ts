@@ -12,6 +12,9 @@ describe('the summary prompt asks for the nutshell in the same reply', () => {
   it('names decisions, answered questions and key statements with who', () => {
     for (const k of ['"decisions"', '"answeredQuestions"', '"keyStatements"', '"who"']) expect(SUMMARY_SYSTEM).toContain(k)
   })
+  it('asks for key statements as short notes that scan, not full sentences', () => {
+    expect(SUMMARY_SYSTEM).toContain('at most 8 words')
+  })
 })
 
 describe('parsing the nutshell (#198)', () => {
