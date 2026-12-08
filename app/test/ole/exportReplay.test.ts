@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createBulletsEngine, type ChatFn, type ChatMessage } from '../../src/main/ole/core/bullets'
-import { createTurnRecorder, parseRecordedCall, TURNS_MAX, type RecordedTurn } from '../../src/main/ole/core/turnRecorder'
+import { createTurnRecorder, EARLY_TEXT_MAX, LINES_MAX, parseRecordedCall, TURNS_MAX, type RecordedLine, type RecordedTurn } from '../../src/main/ole/core/turnRecorder'
 import { accountFromTitle, anonymizer, buildReplayFixture, exportFileName, type ExportSegment } from '../../src/main/ole/core/replayExport'
 import { replayCall, virtualClock } from '../../src/main/ole/core/replay'
 import { RESULT_CAP } from '../../src/main/ole/core/tools'
@@ -74,6 +74,47 @@ describe('recording bullets turns (#70)', () => {
       turns: [{ atMs: 5, replies: [{ content: 'c', error: 'network', latencyMs: 0 }] }],
     })
   })
+
+  it('keeps each early and final line as it reached Ole (#198): times, an early line\'s words, what a final replaced', () => {
+    const rec = createTurnRecorder({ chat: async () => ({ content: '{}' }), callTool: async () => '' })
+    const a = { speaker: 'Them', text: 'first part of it', startMs: 1_000 }, b = { speaker: 'Them', text: 'x'.repeat(EARLY_TEXT_MAX + 50), startMs: 2_500 }
+    rec.line({ line: a, track: 'them', endMs: 2_400, atMs: 2_600.4, early: true })
+    rec.line({ line: b, track: 'them', endMs: 4_000, atMs: 4_200, early: true })
+    rec.line({ line: { speaker: 'Them', text: 'the final words', startMs: 1_000 }, track: 'them', endMs: 4_000, atMs: 6_000, replaces: [a, b, { speaker: 'Them', text: 'unknown', startMs: 0 }] })
+    rec.line({ line: { speaker: 'Me', text: 'mine', startMs: 5_000 }, track: 'me', atMs: 7_000 })
+    expect(rec.recorded().lines).toEqual([
+      { atMs: 2_600, track: 'them', startMs: 1_000, endMs: 2_400, early: true, speaker: 'Them', text: 'first part of it' },
+      { atMs: 4_200, track: 'them', startMs: 2_500, endMs: 4_000, early: true, speaker: 'Them', text: 'x'.repeat(EARLY_TEXT_MAX) },
+      // a final keeps no words: the saved transcript has them
+      { atMs: 6_000, track: 'them', startMs: 1_000, endMs: 4_000, replaces: [0, 1] },
+      { atMs: 7_000, track: 'me', startMs: 5_000 },
+    ])
+    // bounded: past the cap no more are kept
+    const many = createTurnRecorder({ chat: async () => ({ content: '{}' }), callTool: async () => '' })
+    for (let i = 0; i < LINES_MAX + 10; i++) many.line({ line: { speaker: 'Me', text: 'x', startMs: i }, track: 'me', atMs: i })
+    expect(many.recorded().lines).toHaveLength(LINES_MAX)
+    // a call with no lines saves none
+    expect(rec.recorded()).toHaveProperty('lines')
+    expect(createTurnRecorder({ chat: async () => ({ content: '{}' }), callTool: async () => '' }).recorded()).not.toHaveProperty('lines')
+  })
+
+  it('reads saved lines back (#198): well-formed only, a replaced index only of an earlier early line', () => {
+    const c = parseRecordedCall({ version: 1, tools: [], turns: [], endMs: 9_000, lines: [
+      { atMs: 1, track: 'them', startMs: 0, early: true, speaker: 'Them', text: 'kept' },
+      { atMs: 2, track: 'them', startMs: 0, early: true, speaker: 'Them' },
+      'junk',
+      { atMs: 3, track: 'both', startMs: 0 },
+      { atMs: 4, track: 'me', startMs: 0 },
+      { atMs: 5, track: 'them', startMs: 0, replaces: [0, 1, 4, 6, 'x'] },
+    ] })
+    expect(c?.lines).toEqual([
+      { atMs: 1, track: 'them', startMs: 0, early: true, speaker: 'Them', text: 'kept' },
+      { atMs: 4, track: 'me', startMs: 0 },
+      { atMs: 5, track: 'them', startMs: 0, replaces: [0] },
+    ])
+    expect(c?.endMs).toBe(9_000)
+    expect(parseRecordedCall({ version: 1, tools: [], turns: [] })).not.toHaveProperty('lines')
+  })
 })
 
 const segs: ExportSegment[] = [
@@ -106,6 +147,26 @@ describe('a saved call as a replay fixture (#70)', () => {
       ] }],
       endMs: 43_000,
     })
+  })
+
+  it('with the lines as they reached Ole (#198): arrival times, early lines (anonymized like the rest), the end and the waiting trigger', () => {
+    const lines: RecordedLine[] = [
+      { atMs: 1_000, track: 'me', startMs: 0, endMs: 2_000 },
+      { atMs: 22_000, track: 'them', startMs: 20_000, endMs: 22_000, early: true, speaker: 'Sam Okafor', text: 'Copperline Parcel wants daily rotation.' },
+      { atMs: 27_000, track: 'them', startMs: 20_000, endMs: 24_000, replaces: [1] },
+      { atMs: 44_000, track: 'them', startMs: 40_000, endMs: 43_000 },
+    ]
+    const f = buildReplayFixture({ name: 'x', meetingTitle: 'Copperline Parcel: security review', segments: segs, briefing: { text: '' }, tools: [], lines, endMs: 50_000, anonymize: true })
+    expect(f.transcript.map(l => [l.speaker, l.arrivalMs, l.replaces])).toEqual([['Me', 1_000, undefined], ['Speaker 1', 27_000, [0]], ['Speaker 2', 44_000, undefined]])
+    expect(f.early).toEqual([{ speaker: 'Speaker 1', text: 'Account wants daily rotation.', startMs: 20_000, arrivalMs: 22_000 }])
+    expect(f.endMs).toBe(50_000)
+    expect(f.settings).toEqual({ staleMs: 4_000 })
+    // without them: as before, no arrival times, no early lines, no settings
+    const old = buildReplayFixture({ name: 'x', meetingTitle: 'Weekly sync', segments: segs, briefing: { text: '' }, tools: [], endMs: 50_000 })
+    expect(old.transcript[0]).toEqual({ speaker: 'Me', text: 'Thanks for joining, Sam.', startMs: 0 })
+    expect(old).not.toHaveProperty('early')
+    expect(old).not.toHaveProperty('settings')
+    expect(old.endMs).toBe(43_000)
   })
 
   it('without recorded turns (a call from before they were kept) it has the transcript and briefing only, for --live', () => {

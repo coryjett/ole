@@ -993,7 +993,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         briefing: { text: briefing, meetingTitle: kept?.briefing ? kept.briefing.meetingTitle : m.title, focus: kept?.briefing?.focus ?? null },
         // a call from before turns were kept: the tools the servers offer now, as the app would offer them live
         tools: kept ? kept.tools : tools.filter(isLiveTool).map(t => t.name),
-        turns: kept?.turns,
+        turns: kept?.turns, lines: kept?.lines, endMs: kept?.endMs,
       })
       let status: OleExportResult['status']
       try { status = await host.saveExport(name, `${JSON.stringify(fixture, null, 2)}\n`) } catch (e) { host.log.warn('writing the replay file failed', e); status = 'failed' }
@@ -1236,6 +1236,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       early.final(seg.track, seg.startMs, Number.isFinite(endMs) ? endMs : seg.startMs)
       if (replaced.length) engine.replace(replaced, line)
       else engine.push(line)
+      // when it came and what it stood in for, kept with the turns for a replay at the call's pace (#198)
+      if (callStartedAt !== null) recorder?.line({ line, track: seg.track, endMs: seg.endMs, atMs: came - callStartedAt, replaces: replaced })
       summarizer?.push(line)
       topics?.push(line)
       enricher?.push(line, seg.track === 'me')
@@ -1256,6 +1258,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         if (earlyWaiting.length > EARLY_WAITING_MAX) earlyWaiting.shift()
         // the bullets' fast triggers and the proactive moments, now; the summary, topics, names and the enricher wait for the final
         engine.push(line, { early: true })
+        if (callStartedAt !== null) recorder?.line({ line, track: e.track, endMs: e.endMs, atMs: came - callStartedAt, early: true })
         proactive?.push(line, false, { early: true })
       }
     },
@@ -1298,7 +1301,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       if (answers.length) { finishedAnswers.set(id, answers); try { host.files.saveAnswers?.(id, answers) } catch (e) { host.log.warn('saving the answers failed', e) } }
       answers = []
       if (recorder) {
-        const turns: RecordedCall = { version: 1, ...(prepared ? { briefing: { meetingTitle: prepared.meetingTitle, focus: prepared.focus } } : {}), ...recorder.recorded() }
+        const turns: RecordedCall = { version: 1, ...(prepared ? { briefing: { meetingTitle: prepared.meetingTitle, focus: prepared.focus } } : {}), ...recorder.recorded(),
+          ...(callStartedAt !== null ? { endMs: Math.max(0, host.clock.now() - callStartedAt) } : {}) }
         finishedTurns.set(id, turns)
         try { host.files.saveTurns?.(id, turns) } catch (e) { host.log.warn('saving the bullets turns failed', e) }
         recorder = null
