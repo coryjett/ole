@@ -28,6 +28,7 @@ import { createTopicTracker, type TopicTracker } from './topics'
 import { buildReplayFixture, exportFileName } from './replayExport'
 import { cleanOrg, matchedOrg, titleWithOrg } from './orgTitle'
 import { createLiveLookup, liveTimeoutOf } from './liveLookup'
+import { createToolBench } from './toolBench'
 import { createEarlyLines, type LiveReading } from './earlyLines'
 import { buildLocalStore, capturing, usable } from './prefetch'
 import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
@@ -239,6 +240,10 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   let pickToken = 0
   /** live bullets and Ask get the lookup-style tools only (#15), and no single-record lookups on a call with no matching record (#57) */
   const liveTools = () => { const live = tools.filter(isLiveTool); return hasMatchedRecord(prepared) ? live : generalTools(live) }
+  /** a lookup tool that keeps timing out sits out the call's live turns for a while (toolBench.ts); Prepare never asks */
+  const bench = createToolBench({ now: () => host.clock.now() })
+  /** what a live turn, Ask and the finder may use: the live tools but the benched ones */
+  const callTools = () => bench.usable(liveTools())
   /** calendar events already auto-prepared */
   const autoDone = new Set<string>()
   let answers: OleAnswer[] = []
@@ -392,12 +397,13 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     after: (ms, fn) => host.clock.after(ms, fn),
     timeoutMs: () => liveTimeoutOf(host.settings.get()),
     recorder: () => latency,
+    onEvent: (name, event) => bench.outcome(name, event),
   })
   /** the one lookup entry point by kind (#198, finder.ts): Go deeper today, proactive lookups later */
   /** names Ole knows for this call: never in a docs search, never looked up as someone new */
   const callNames = () => [...(prepared?.records ?? []), ...speakers, ...(prepared?.focus ? [prepared.focus] : []), ...(prepared?.meetingTitle ? [prepared.meetingTitle] : [])]
   const finder = createFinder({
-    live, tools: () => liveTools(), store: () => hasMatchedRecord(prepared) ? prepared?.local : null,
+    live, tools: () => callTools(), store: () => hasMatchedRecord(prepared) ? prepared?.local : null,
     names: callNames,
     productTerms: () => productTermsOf(host.settings.get()),
     now: () => host.clock.now(), recorder: () => latency, index: () => docsIndex,
@@ -704,7 +710,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       }
       // the tools that fit the question and the talk, as a bullets turn picks them (pickLiveTools)
       const recent = engine?.recent() ?? []
-      const offered = pickLiveTools(liveTools(), { lines: [question, ...recent.map(l => l.text)].join('\n'), briefing: prepared?.text })
+      const offered = pickLiveTools(callTools(), { lines: [question, ...recent.map(l => l.text)].join('\n'), briefing: prepared?.text })
       const got = await untilStopped(answerQuestion({ chat, question, context: prepared, lines: recent, tools: offered,
         call: lookup, summary: summarizer?.summary(), notes: notesNow(forMeeting), earlier, directions, corrections, mentioned: sections.length > 0,
         ...(found ? { found } : {}), ...(signal ? { signal } : {}) }), signal)
@@ -1101,7 +1107,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       })()
       // each bullets turn is kept with the call, on this Mac, for Export for replay (#70); lookups go through the live
       // layer (#198): local first, short timeouts, measured
-      live.newCall(); finder.newCall()
+      live.newCall(); finder.newCall(); bench.newCall()
       early.reset(); earlyWaiting = []
       recorder = !liveBlocked() ? createTurnRecorder({ chat, callTool: (name, argsJson, opts) => live.call(name, argsJson, opts) }) : null
       latency = recorder ? createLatencyRecorder() : null
@@ -1115,7 +1121,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         staleMs: STALE_LINE_MS,
         // live bullets get the lookup-style tools only (#15)
         // a call with no matching record never looks up single records (#57)
-        tools: () => liveTools(),
+        tools: () => callTools(),
         callTool: recorder.callTool,
         context: () => prepared,
         onBullets: all => { bullets = all; send(); topics?.bulletsChanged() },
@@ -1286,7 +1292,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       const timing = latency?.timing()
       if (latency) console.info(timingLine(timing))
       latency = null
-      live.newCall(); finder.newCall()
+      live.newCall(); finder.newCall(); bench.newCall()
       early.reset(); earlyWaiting = []
       const memory = { ...(summarizer?.memory() ?? EMPTY_MEMORY), ...(directions.length ? { directions } : {}),
         ...(corrections.length ? { corrections } : {}), ...(finalTopics.length ? { topics: finalTopics } : {}), ...(timing ? { timing } : {}) }
