@@ -158,7 +158,7 @@ describe('a saved call as a replay fixture (#70)', () => {
     ]
     const f = buildReplayFixture({ name: 'x', meetingTitle: 'Copperline Parcel: security review', segments: segs, briefing: { text: '' }, tools: [], lines, endMs: 50_000, anonymize: true })
     expect(f.transcript.map(l => [l.speaker, l.arrivalMs, l.replaces])).toEqual([['Me', 1_000, undefined], ['Speaker 1', 27_000, [0]], ['Speaker 2', 44_000, undefined]])
-    expect(f.early).toEqual([{ speaker: 'Speaker 1', text: 'Account wants daily rotation.', startMs: 20_000, arrivalMs: 22_000 }])
+    expect(f.early).toEqual([{ speaker: 'Speaker 1', text: 'Account wants daily rotation.', startMs: 20_000, endMs: 22_000, arrivalMs: 22_000 }])
     expect(f.endMs).toBe(50_000)
     expect(f.settings).toEqual({ staleMs: 4_000 })
     // without them: as before, no arrival times, no early lines, no settings

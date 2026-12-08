@@ -1,0 +1,67 @@
+{
+  "name": "early-tail-call",
+  "briefing": {
+    "meetingTitle": null,
+    "focus": null,
+    "text": "## Notes\n- a synthetic call for timing only (product docs)"
+  },
+  "transcript": [
+    {
+      "speaker": "Me",
+      "text": "thanks for joining today",
+      "startMs": 0,
+      "arrivalMs": 1000
+    },
+    {
+      "speaker": "Them",
+      "text": "we moved the billing service onto the new cluster last week and since then the nightly reports take twice as long to finish",
+      "startMs": 10000,
+      "arrivalMs": 21000,
+      "replaces": [
+        0
+      ]
+    },
+    {
+      "speaker": "Them",
+      "text": "how do we roll back a release when that goes wrong and still keep the audit trail for the old one?",
+      "startMs": 30000,
+      "arrivalMs": 38000,
+      "replaces": [
+        1
+      ]
+    },
+    {
+      "speaker": "Me",
+      "text": "there is a one step rollback for that",
+      "startMs": 45000,
+      "arrivalMs": 46000
+    },
+    {
+      "speaker": "Them",
+      "text": "we also keep the old pipeline around for audits",
+      "startMs": 55000,
+      "arrivalMs": 58000
+    }
+  ],
+  "early": [
+    {
+      "speaker": "Them",
+      "text": "we moved the billing service onto the new cluster",
+      "startMs": 10000,
+      "endMs": 13000,
+      "arrivalMs": 13500
+    },
+    {
+      "speaker": "Them",
+      "text": "how do we roll back a release",
+      "startMs": 30000,
+      "endMs": 32000,
+      "arrivalMs": 32500
+    }
+  ],
+  "turns": [],
+  "endMs": 90000,
+  "settings": {
+    "staleMs": 4000
+  }
+}

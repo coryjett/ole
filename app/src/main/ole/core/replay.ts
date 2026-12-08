@@ -150,7 +150,7 @@ export async function replayCall(fixture: ReplayFixture, opts: { chat?: ChatFn; 
   // its arrivalMs, else its startMs as before early lines were kept
   const plain = (l: TranscriptLine): TranscriptLine => ({ speaker: l.speaker, text: l.text, startMs: l.startMs })
   const arrival = (l: { startMs: number; arrivalMs?: number }) => typeof l.arrivalMs === 'number' && Number.isFinite(l.arrivalMs) ? l.arrivalMs : null
-  const early = (fixture.early ?? []).map(l => ({ line: plain(l), at: arrival(l) }))
+  const early = (fixture.early ?? []).map(l => ({ line: plain(l), at: arrival(l), endMs: typeof l.endMs === 'number' && Number.isFinite(l.endMs) ? l.endMs : undefined }))
   const finals = fixture.transcript.map(l => ({ line: plain(l), at: arrival(l), replaces: Array.isArray(l.replaces) ? l.replaces : [] }))
   type Event = { at: number; early: boolean; i: number }
   // in arrival order; an early line before a final that came at the same moment, else in the fixture's order
@@ -267,9 +267,10 @@ export async function replayCall(fixture: ReplayFixture, opts: { chat?: ChatFn; 
     if (at !== null) latency.heard(ev.at - line.startMs, ev.early ? 'partial' : 'final')
     if (ev.early) { pushed.add(ev.i); engine.push(line, { early: true }) }
     else {
-      const replaced = finals[ev.i].replaces.filter(j => pushed.has(j)).map(j => early[j].line)
+      const kept = finals[ev.i].replaces.filter(j => pushed.has(j))
       for (const j of finals[ev.i].replaces) pushed.delete(j)
-      if (replaced.length) engine.replace(replaced, line)
+      // the tail its read early lines did not say (#198) arrives with the final
+      if (kept.length) { const tail = engine.replace(kept.map(j => early[j].line), line, kept.map(j => early[j].endMs)); if (tail) arrivals.set(tail, ev.at) }
       else engine.push(line)
     }
     await settle()

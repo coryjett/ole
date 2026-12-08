@@ -13,8 +13,8 @@ export type ReplayTurn = { replies: ReplayReply[] }
  * replaces: the `early` lines it stood in for, by index, as session.ts replaced them
  */
 export type ReplayLine = TranscriptLine & { arrivalMs?: number; replaces?: number[] }
-/** an early line (#198): cut from the other side's live words before its final, pushed at its arrivalMs */
-export type ReplayEarlyLine = TranscriptLine & { arrivalMs: number }
+/** an early line (#198): cut from the other side's live words before its final, pushed at its arrivalMs; endMs: where its words end */
+export type ReplayEarlyLine = TranscriptLine & { arrivalMs: number; endMs?: number }
 /** engine settings a replay may set (clamped, replay.ts replaySettings); staleMs 0 turns the waiting trigger off (#241) */
 export type ReplaySettings = { minIntervalMs?: number; fastMinMs?: number; fastEarlyMinMs?: number; staleMs?: number; windowMs?: number; maxLookupsPerMinute?: number }
 

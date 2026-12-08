@@ -30,10 +30,13 @@ export type BulletsEngine = {
   push(line: TranscriptLine, o?: { early?: boolean }): void; stop(): void; bullets(): OleBullet[]
   /**
    * a final line in place of the early lines cut from its live words (#198, earlyLines.ts): they leave the transcript the
-   * turns read. When a turn already read them and they said most of the final, the final counts as read too; when one
-   * of them brought a turn forward, the final does not do it again
+   * turns read. When a turn already read them and they said most of the final, the final counts as read too; when they
+   * said less, the next turn reads only the words of the final they did not say (finalTail), as a line of its own that
+   * starts where the last one read ends (ends: each early line's endMs, when known), and that line is returned; when
+   * they do not line up with the final, it reads the whole final. When one of them brought a turn forward, the final
+   * (or its tail) does not do it again
    */
-  replace(early: readonly TranscriptLine[], final: TranscriptLine): void
+  replace(early: readonly TranscriptLine[], final: TranscriptLine, ends?: ReadonlyArray<number | undefined>): TranscriptLine | null
   /** pin (#54) or rate (#55) a bullet in place; null rating or false pin clears it. null: no such bullet */
   update(id: string, patch: { pinned?: boolean; rating?: 'up' | 'down' | null; note?: string }): OleBullet | null
   /** the last part of the call, for Ask (#53) */
@@ -66,6 +69,39 @@ const MAX_LINES = 2000
 /** a final whose early lines a turn read counts as read when they said this share of its words (#198) */
 export const EARLY_READ_SHARE = 0.8
 const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length
+/** early words that must be found in their final, in order, for the two to line up (#198) */
+export const EARLY_ALIGN_SHARE = 0.8
+/** final words the early ones may pass over (a word the reading missed or heard otherwise), this many or a fifth of them */
+const ALIGN_SKIP = 3
+/** the most words a side, and word pairs, finalTail lines up; past them it reads the whole final, as before #198's tail */
+export const ALIGN_MAX_WORDS = 400
+export const ALIGN_MAX_PAIRS = 40_000
+/**
+ * the words of a final after the ones its early lines said (#198), '' when they said all of it; null when the two do
+ * not line up. They line up when the most early words found in order in the final (the shortest start of it that has
+ * them) are at least EARLY_ALIGN_SHARE of them, the last early word among them, and that start of the final has few
+ * words besides. Case, punctuation and spacing aside; the tail keeps the final's own words
+ */
+export function finalTail(said: string, final: string): string | null {
+  const norm = (t: string) => t.split(/\s+/).map((raw, i) => ({ i, w: raw.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') })).filter(x => x.w)
+  const e = norm(said), f = norm(final)
+  // the table below is e by f words: a long stretch is not lined up at all (bounded work, never a large spread)
+  if (!e.length || !f.length || e.length > ALIGN_MAX_WORDS || f.length > ALIGN_MAX_WORDS || e.length * f.length > ALIGN_MAX_PAIRS) return null
+  // words in common, in order, between the early words and each start of the final
+  let prev = new Array<number>(f.length + 1).fill(0), cur = prev
+  for (let a = 1; a <= e.length; a++) {
+    cur = new Array<number>(f.length + 1).fill(0)
+    for (let b = 1; b <= f.length; b++) cur[b] = e[a - 1].w === f[b - 1].w ? prev[b - 1] + 1 : Math.max(prev[b], cur[b - 1])
+    if (a < e.length) prev = cur
+  }
+  // the most found, at the shortest start of the final that has them
+  let found = 0, j = 0
+  for (let b = 1; b <= f.length; b++) if (cur[b] > found) { found = cur[b]; j = b }
+  // the last early word is the final's word j, found as part of those
+  const lastFound = e[e.length - 1].w === f[j - 1]?.w && prev[j - 1] + 1 === found
+  if (!found || !lastFound || found < e.length * EARLY_ALIGN_SHARE || j - found > Math.max(ALIGN_SKIP, Math.floor(j / 5))) return null
+  return j >= f.length ? '' : final.split(/\s+/).slice(f[j].i).join(' ').trim()
+}
 /** lookup results kept per call (#74); each is already capped by the tool runner */
 const MAX_KEPT_RESULTS = 60
 export const EARLIER_LOOKUP = '(looked up earlier in this call)'
@@ -948,10 +984,11 @@ export function createBulletsEngine(opts: {
   }
 
   /** a line in: kept for the next turns; trigger: whether it may bring the next turn forward (#79) */
-  const take = (line: TranscriptLine, trigger: boolean, early = false) => {
+  /** at: when it reached the engine, now unless it stands in for lines that came sooner (a final's tail, #198) */
+  const take = (line: TranscriptLine, trigger: boolean, early = false, at = now()) => {
     if (stopped || !line.text.trim()) return
     lines.push(line)
-    reached.set(line, now())
+    reached.set(line, at)
     if (early) lastEarly = now()
     if (lines.length > 1 && lines[lines.length - 2].startMs > line.startMs) lines.sort((a, b) => a.startMs - b.startMs)
     if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES)
@@ -983,17 +1020,36 @@ export function createBulletsEngine(opts: {
 
   return {
     push(line, o) { take(line, true, !!o?.early) },
-    replace(early, final) {
-      if (stopped || !final.text.trim()) return
+    replace(early, final, ends) {
+      if (stopped || !final.text.trim()) return null
       const gone = new Set(early)
       const read = early.some(l => covered.has(l))
       const fired = early.some(l => broughtForward.has(l))
       for (let i = lines.length - 1; i >= 0; i--) if (gone.has(lines[i])) lines.splice(i, 1)
+      // the early lines a turn read, in order: those before the first it did not (a read one after it: no tail)
+      const upTo = early.findIndex(l => !covered.has(l))
+      const readPart = upTo === -1 ? early : early.slice(0, upTo)
+      const tail = read && !early.slice(readPart.length).some(l => covered.has(l)) ? finalTail(readPart.map(l => l.text).join(' '), final.text) : null
+      const readSaid = readPart.reduce((n, l) => n + wordCount(l.text), 0)
+      if (tail !== null && tail && readSaid < wordCount(final.text) * EARLY_READ_SHARE) {
+        // the next turn reads only what the read early lines did not say (#198): the final stays for context and the
+        // summary, read; its tail is a line of its own from where the last read one ended (else the final's start)
+        covered.add(final); published.add(final)
+        take(final, false)
+        const end = ends?.[readPart.length - 1]
+        const rest: TranscriptLine = { speaker: final.speaker, text: tail, startMs: typeof end === 'number' && Number.isFinite(end) && end > final.startMs ? end : final.startMs }
+        if (triggerLine && gone.has(triggerLine)) triggerLine = rest
+        // its words waited since the first early line no turn read reached the engine, not since the final did
+        const waiting = early.slice(readPart.length).reduce((min, l) => Math.min(min, reached.get(l) ?? min), now())
+        take(rest, !fired, false, waiting)
+        return stopped ? null : rest
+      }
       if (triggerLine && gone.has(triggerLine)) triggerLine = final
       const said = early.reduce((n, l) => n + wordCount(l.text), 0)
-      // a turn read them, and they said most of it: the next turn need not read it again
-      if (read && said >= wordCount(final.text) * EARLY_READ_SHARE) { covered.add(final); published.add(final) }
+      // a turn read them, and they said most of it (or all, lined up): the next turn need not read it again
+      if (read && (tail === '' || said >= wordCount(final.text) * EARLY_READ_SHARE)) { covered.add(final); published.add(final) }
       take(final, !fired)
+      return null
     },
     stop() {
       stopped = true

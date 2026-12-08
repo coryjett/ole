@@ -1231,10 +1231,12 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       // the early lines of this stretch (#198): the final stands in for them
       const endMs = seg.endMs ?? Number.POSITIVE_INFINITY
       const covers = (e: { track: string; startMs: number }) => e.track === seg.track && e.startMs >= seg.startMs - EARLY_SLACK_MS && e.startMs < endMs
-      const replaced = earlyWaiting.filter(covers).map(e => e.line)
+      const replacedAt = earlyWaiting.filter(covers)
+      const replaced = replacedAt.map(e => e.line)
       earlyWaiting = earlyWaiting.filter(e => !covers(e) && e.endMs >= seg.startMs - EARLY_KEEP_MS)
       early.final(seg.track, seg.startMs, Number.isFinite(endMs) ? endMs : seg.startMs)
-      if (replaced.length) engine.replace(replaced, line)
+      // the final's tail its read early lines did not say (#198) reached Ole with the final
+      if (replaced.length) { const tail = engine.replace(replaced, line, replacedAt.map(e => e.endMs)); if (tail) arrivals.set(tail, came) }
       else engine.push(line)
       // when it came and what it stood in for, kept with the turns for a replay at the call's pace (#198)
       if (callStartedAt !== null) recorder?.line({ line, track: seg.track, endMs: seg.endMs, atMs: came - callStartedAt, replaces: replaced })

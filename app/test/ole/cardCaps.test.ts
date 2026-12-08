@@ -176,11 +176,13 @@ describe('a monologue card in about 4 to 6 s (#198, session, fake timers)', () =
     vi.resetModules()
     const { BULLETS_SYSTEM } = await import('../../src/main/ole/core/bullets')
     const turns: number[] = []
+    const users: string[] = []
     // a bullets turn answers in 1.6 s (alpha.54: first bullet p50 1.6 s); a card only once it has heard about Nomad
     const openaiChat = vi.fn((req: { messages: Array<{ role: string; content: string | null }> }) => {
       if (req.messages[0]?.content !== BULLETS_SYSTEM) return Promise.resolve({ role: 'assistant', content: '{}' })
       turns.push(Date.now())
       const user = String(req.messages.at(-1)?.content ?? '')
+      users.push(user)
       const bullets = /Nomad/.test(user) ? [{ text: 'Nomad batch jobs need the 1.6 scheduler for preemption', source: 'Release notes', heard: 'batch jobs to Nomad last spring', act: true, type: 'say' }] : []
       return new Promise(r => setTimeout(() => r({ role: 'assistant', content: JSON.stringify({ bullets }) }), 1_600))
     })
@@ -213,11 +215,15 @@ describe('a monologue card in about 4 to 6 s (#198, session, fake timers)', () =
       s.reading({ meetingId: ID, track: 'them', chunkStartMs: 20_000, endMs: end, words: words(said, 20_000).filter(w => w.startMs < end), speaker: null })
     }
     await to(30_000)
-    // its final: replaces the early lines; never a second fast turn
+    // its final: replaces the early lines; the second one no turn read yet, so one turn reads the words after the first
+    // (the final's tail), never the whole final again
     const turnsBefore = turns.length
     s.segment({ meetingId: ID, track: 'them', text: said, startMs: 20_000, endMs: 26_200 })
     await to(40_000)
-    expect(turns.length).toBe(turnsBefore)
+    expect(turns.length).toBe(turnsBefore + 1)
+    const part = users.at(-1)!.split('give bullets for this part):\n')[1]
+    expect(part).toContain('spring and the scheduling has been rough since then honestly')
+    expect(part).not.toContain('batch jobs to Nomad')
     s.meetingStopped(ID)
     const fast = saved?.timing?.cards?.byPath?.fast
     expect(fast?.count).toBe(1)

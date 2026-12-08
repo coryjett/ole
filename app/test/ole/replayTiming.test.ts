@@ -111,4 +111,20 @@ describe('card timing in the replay (#198)', () => {
     expect(parseReplayArgs(['--bogus', 'a.json'])).toEqual({ error: 'unknown flag --bogus' })
     expect(parseReplayArgs(['--stub'])).toEqual({ error: 'no fixture given' })
   })
+
+  it('a final longer than its read early line: the turn after it reads the tail, its card timed from where the early line ended', async () => {
+    // fixtures/replay/early-tail-call.json: the statement at 10000 has an early line (10000 to 13000) and a final at
+    // 21000 with as many words again; the question at 30000 has an early line (30000 to 32000) and a longer final at 38000
+    const f = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'replay', 'early-tail-call.json'), 'utf8')) as ReplayFixture
+    const runs = await Promise.all([0, 2_000, 4_000].map(async staleMs => ({ label: `stale ${staleMs}`, report: await replayCall(f, { stub: {}, settings: { staleMs } }) })))
+    // the same turns as when the whole final was read again; its cards count from 13000 and 32000, not 10000 and 30000
+    // (p95 16.5 s and 14.5 s before); finalTail.test.ts pins what the turns that read the tails get
+    expect(compareRuns(runs)).toBe([
+      'early-tail-call: card timing, stub model',
+      '              cards  p50   p95    within 5s  arrival p50  arrival p95  fast p50  turn p50  turns  fast  waited p50',
+      '  stale 0     2      4.0s  24.0s  1/2        1.5s         21.0s        1: 4.0s   1: 24.0s  3      1     11.5s',
+      '  stale 2000  5      7.0s  11.5s  1/5        3.5s         3.5s         5: 7.0s   -         6      5     2.0s',
+      '  stale 4000  5      9.0s  13.5s  1/5        5.5s         5.5s         5: 9.0s   -         6      5     4.0s',
+    ].join('\n'))
+  })
 })

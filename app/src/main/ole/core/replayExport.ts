@@ -131,7 +131,7 @@ export function buildReplayFixture(i: ExportInput): ReplayFixture {
     if (!l.early || !l.text?.trim()) return
     earlyIndex.set(n, early.length)
     const speaker = l.speaker?.trim() || 'Them'
-    early.push({ speaker: anon ? anon.speaker(speaker) : speaker, text: text(l.text), startMs: l.startMs, arrivalMs: l.atMs })
+    early.push({ speaker: anon ? anon.speaker(speaker) : speaker, text: text(l.text), startMs: l.startMs, ...(l.endMs !== undefined ? { endMs: l.endMs } : {}), arrivalMs: l.atMs })
   })
   const finals = new Map<string, RecordedLine[]>()
   for (const l of recorded) if (!l.early) { const k = `${l.track}\0${l.startMs}`; finals.set(k, [...(finals.get(k) ?? []), l]) }
