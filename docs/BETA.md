@@ -58,7 +58,7 @@
 **Google Calendar, one click:**
 
 1. Open **Settings › Ole › Google Calendar** and click **Connect Google Calendar**.
-2. Your browser opens Google's sign-in. If it shows **"Google hasn't verified this app"**, click **Advanced**, then **Go to Ole**.
+2. Your browser opens Google's sign-in. If it shows **"Google hasn't verified this app"**, click **Advanced**, then **Go to ole!**.
 3. Allow read access and close the tab. The row says **Connected as** your address.
 
 - **Read-only:** Ole asks only for read access to events (`calendar.events.readonly`).
@@ -121,10 +121,10 @@
 
 ## 8. Getting help and giving feedback
 
-- **Where:** post in `#<channel>`.
+- **Where:** a Slack DM to Cory Jett. Not GitHub issues: the repo is public.
 - **Include your Ole version:** Settings › Updates shows **Version …**; the menu bar menu shows it too.
 - **Helpful extras:** what you clicked, what you expected, and the time of the call.
-- **Never paste** customer transcripts or briefings into the channel.
+- **Never paste** customer transcripts or briefings into Slack or an issue.
 
 ## 9. Known limits
 
