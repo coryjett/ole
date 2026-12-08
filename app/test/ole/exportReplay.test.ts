@@ -77,14 +77,14 @@ describe('recording bullets turns (#70)', () => {
 
   it('keeps each early and final line as it reached Ole (#198): times, an early line\'s words, what a final replaced', () => {
     const rec = createTurnRecorder({ chat: async () => ({ content: '{}' }), callTool: async () => '' })
-    const a = { speaker: 'Them', text: 'first part of it', startMs: 1_000 }, b = { speaker: 'Them', text: 'x'.repeat(EARLY_TEXT_MAX + 50), startMs: 2_500 }
+    const a = { speaker: 'Them', text: 'first part of it', startMs: 1_000 }, b = { speaker: 'Them', text: `${'word '.repeat(EARLY_TEXT_MAX / 5)}Northwind team`, startMs: 2_500 }
     rec.line({ line: a, track: 'them', endMs: 2_400, atMs: 2_600.4, early: true })
     rec.line({ line: b, track: 'them', endMs: 4_000, atMs: 4_200, early: true })
     rec.line({ line: { speaker: 'Them', text: 'the final words', startMs: 1_000 }, track: 'them', endMs: 4_000, atMs: 6_000, replaces: [a, b, { speaker: 'Them', text: 'unknown', startMs: 0 }] })
     rec.line({ line: { speaker: 'Me', text: 'mine', startMs: 5_000 }, track: 'me', atMs: 7_000 })
     expect(rec.recorded().lines).toEqual([
       { atMs: 2_600, track: 'them', startMs: 1_000, endMs: 2_400, early: true, speaker: 'Them', text: 'first part of it' },
-      { atMs: 4_200, track: 'them', startMs: 2_500, endMs: 4_000, early: true, speaker: 'Them', text: 'x'.repeat(EARLY_TEXT_MAX) },
+      { atMs: 4_200, track: 'them', startMs: 2_500, endMs: 4_000, early: true, speaker: 'Them', text: 'word '.repeat(EARLY_TEXT_MAX / 5).trimEnd() },
       // a final keeps no words: the saved transcript has them
       { atMs: 6_000, track: 'them', startMs: 1_000, endMs: 4_000, replaces: [0, 1] },
       { atMs: 7_000, track: 'me', startMs: 5_000 },

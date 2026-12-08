@@ -37,6 +37,8 @@ export const TURNS_MAX = 300
 export const LINES_MAX = 6_000
 /** an early line's words are cut to this */
 export const EARLY_TEXT_MAX = 500
+/** cut to max at a word boundary: a word cut in half could be part of a name the export's anonymizer, which matches whole words, then misses */
+const cutWords = (s: string, max: number) => s.length <= max ? s : s.slice(0, max + 1).replace(/\s*\S*$/, '')
 /** a reply's content is cut to this */
 export const CONTENT_CAP = 20_000
 /** a lookup result is cut to the runner's own cap plus its "[truncated]" marker, so what the engine saw is kept whole */
@@ -114,7 +116,7 @@ export function createTurnRecorder(o: { chat: ChatFn; callTool: CallToolFn; now?
     const endMs = ms(l.endMs)
     if (l.early) earlyAt.set(l.line, lines.length)
     lines.push({ atMs: ms(l.atMs) ?? 0, track: l.track, startMs: ms(l.line.startMs) ?? 0, ...(endMs !== undefined ? { endMs } : {}),
-      ...(l.early ? { early: true as const, speaker: l.line.speaker.slice(0, 200), text: l.line.text.slice(0, EARLY_TEXT_MAX) } : {}), ...(replaces.length ? { replaces } : {}) })
+      ...(l.early ? { early: true as const, speaker: l.line.speaker.slice(0, 200), text: cutWords(l.line.text, EARLY_TEXT_MAX) } : {}), ...(replaces.length ? { replaces } : {}) })
   }
 
   return { chat, callTool, line, recorded: () => ({ tools: [...tools], turns: structuredClone(turns), ...(lines.length ? { lines: structuredClone(lines) } : {}) }) }
@@ -176,7 +178,7 @@ function parseRecordedLines(v: unknown): RecordedLine[] {
       ? o.replaces.flatMap(r => typeof r === 'number' && at.has(r) && out[at.get(r)!].early ? [at.get(r)!] : []) : []
     at.set(i, out.length)
     out.push({ atMs, track: o.track, startMs, ...(endMs !== undefined ? { endMs } : {}),
-      ...(early ? { early: true as const, speaker: (o.speaker as string).slice(0, 200), text: (o.text as string).slice(0, EARLY_TEXT_MAX) } : {}), ...(replaces.length ? { replaces } : {}) })
+      ...(early ? { early: true as const, speaker: (o.speaker as string).slice(0, 200), text: cutWords(o.text as string, EARLY_TEXT_MAX) } : {}), ...(replaces.length ? { replaces } : {}) })
   })
   return out
 }
