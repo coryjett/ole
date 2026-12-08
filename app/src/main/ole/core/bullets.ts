@@ -458,6 +458,11 @@ export const FAST_PER_MINUTE = 6
  */
 export const FAST_EARLY_MIN_MS = 1_500
 export const FAST_EARLY_PER_MINUTE = 10
+/**
+ * a line from the other side that has waited this long brings a turn forward like a question does (#198, alpha.55
+ * call: statements waited 10 to 30 s for a later trigger or the 45 s rhythm, so cards p50 14 s); same floor and cap
+ */
+export const STALE_LINE_MS = 4_000
 /** early lines flow when one reached the engine this recently */
 export const EARLY_FLOW_MS = 15_000
 
@@ -602,6 +607,8 @@ export function createBulletsEngine(opts: {
   fastMinMs?: number
   /** that gap while early lines flow (#198), never longer than fastMinMs */
   fastEarlyMinMs?: number
+  /** how long a line from the other side waits before it brings a turn forward on its own (#198); 0 (the default) never */
+  staleMs?: number
   maxLookupsPerMinute?: number
   windowMs?: number
   /**
@@ -677,9 +684,29 @@ export function createBulletsEngine(opts: {
     return knownFor.words
   }
 
+  const staleMs = Math.max(0, opts.staleMs ?? 0)
+  /** when the oldest line from the other side no turn has taken yet reached the engine; null when there is none */
+  const oldestWaiting = (): number | null => {
+    let min: number | null = null
+    for (const l of lines) {
+      if (covered.has(l) || isOwnLine(l.speaker)) continue
+      const at = reached.get(l)
+      if (at !== undefined && (min === null || at < min)) min = at
+    }
+    return min
+  }
+
   const schedule = () => {
     if (stopped || running || !dirty || timer !== null) return
     let at = lastRun + minIntervalMs
+    // a statement no question or new term brought forward (#198): once it has waited staleMs it counts as a trigger
+    if (!urgent && staleMs > 0 && fastMinMs > 0) {
+      const oldest = oldestWaiting()
+      if (oldest !== null) {
+        if (now() - oldest >= staleMs) { urgent = true; urgentFlowing = now() - lastEarly <= EARLY_FLOW_MS }
+        else at = Math.min(at, oldest + staleMs)
+      }
+    }
     if (urgent && fastMinMs > 0) {
       const t = now()
       fastStarts = fastStarts.filter(x => t - x < 60_000)

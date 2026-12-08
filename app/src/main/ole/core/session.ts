@@ -12,7 +12,7 @@ import { createMcpClient } from './mcp'
 import { collectTools, collectWarmupPrompts, createToolRunner, isLiveTool, type Unavailable } from './tools'
 import { prepareContext } from './prepare'
 import { createLocalChat, type LocalRun } from './localChat'
-import { createBulletsEngine, generalTools, hasMatchedRecord, pinnedNotes, stripMentioned, turnLine, type BulletsEngine, type ChatFn } from './bullets'
+import { createBulletsEngine, generalTools, hasMatchedRecord, pinnedNotes, stripMentioned, turnLine, type BulletsEngine, type ChatFn, STALE_LINE_MS } from './bullets'
 import { answerQuestion, askErrorKind } from './ask'
 import { createEnricher, mayGetNames, type Enricher } from './enrich'
 import { nextMeeting as pickNextMeeting, NOW_WINDOW_MS, pickAutoPrepare, sameEvent } from './calendarMatch'
@@ -1108,6 +1108,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       // bullets need the OpenAI key; without it the meeting records as Yogurt does
       engine = recorder ? createBulletsEngine({
         chat: recorder.chat,
+        // a statement from the other side brings a turn forward once it has waited a few seconds (#198)
+        staleMs: STALE_LINE_MS,
         // live bullets get the lookup-style tools only (#15)
         // a call with no matching record never looks up single records (#57)
         tools: () => liveTools(),
