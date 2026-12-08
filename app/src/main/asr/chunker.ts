@@ -5,6 +5,9 @@ import type { Track } from '../capture'
  * Whisper drops lines on long audio, so it only ever gets short pieces cut at pauses.
  * A chunk ends at 1 s of silence, or at 15 s, cut at the quietest 100 ms in its last 2 s.
  * While someone keeps talking, the open chunk so far goes out as a partial every 0.8 s (shown at once, never saved).
+ * Ole (#198): a live point (onLive) marks where the words so far are a line for the live call companion: a shorter pause
+ * (LIVE_PAUSE_WINS) or a stretch of talk without one (LIVE_MAX_WINS). It only tells; chunks, and so the saved
+ * transcript, are cut exactly as before.
  */
 export type Chunk = {
   track: Track; /** meeting time of the first sample */ startMs: number; samples: Float32Array
@@ -48,6 +51,11 @@ const GAP_MS = 200
  */
 const PARTIAL_EVERY_WINS = 8
 const PARTIAL_MIN_VOICED_WINS = 8
+/** Ole (#198): a live point after 0.6 s of quiet inside a chunk (a chunk itself waits 1 s) */
+export const LIVE_PAUSE_WINS = 6
+/** Ole (#198): a live point after 5 s of talk with no such pause (a chunk itself runs up to 15 s) */
+export const LIVE_MAX_WINS = 50
+export type LivePoint = 'pause' | 'max'
 
 type Win = { samples: Float32Array; rms: number; voiced: boolean; clear: boolean }
 type State = {
@@ -55,8 +63,8 @@ type State = {
   next: number | null
   /** samples not yet a whole window */
   rest: Float32Array
-  /** the chunk being collected: its start and its windows */
-  open: { startMs: number; wins: Win[] } | null
+  /** the chunk being collected: its start and its windows; liveFrom: where its current live stretch starts (#198), paused: a live pause was told */
+  open: { startMs: number; wins: Win[]; liveFrom: number; paused: boolean } | null
   /** meeting time of the window being filled */
   winStart: number
   /** loudness of the last minute of windows, for the noise floor */
@@ -70,8 +78,8 @@ const join = (wins: Win[]) => {
   return out
 }
 
-/** onPartial: the open chunk so far, from its start */
-export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => void) {
+/** onPartial: the open chunk so far, from its start; onLive (Ole, #198): the open chunk so far at a live point */
+export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => void, onLive?: (c: Chunk, why: LivePoint) => void) {
   const tracks: Record<Track, State> = {
     me: { next: null, rest: new Float32Array(0), open: null, winStart: 0, history: [] },
     them: { next: null, rest: new Float32Array(0), open: null, winStart: 0, history: [] },
@@ -105,7 +113,7 @@ export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => v
   const addWindow = (track: Track, st: State, w: Win) => {
     const voiced = w.voiced
     if (!st.open) {
-      if (voiced) st.open = { startMs: st.winStart, wins: [w] }
+      if (voiced) st.open = { startMs: st.winStart, wins: [w], liveFrom: 0, paused: false }
       st.winStart += 100
       return
     }
@@ -115,6 +123,14 @@ export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => v
     let quiet = 0
     while (quiet < wins.length && !wins[wins.length - 1 - quiet].voiced) quiet++
     if (quiet >= SILENCE_WINS) return close(track, st)
+    if (onLive) {
+      const o = st.open
+      const sofar = () => ({ track, startMs: o.startMs, samples: join(wins), clearMs: wins.filter((v) => v.clear).length * 100 })
+      // talk after a live pause starts the next live stretch
+      if (voiced && o.paused) { o.paused = false; o.liveFrom = wins.length - 1 }
+      if (quiet === LIVE_PAUSE_WINS && !o.paused) { o.paused = true; o.liveFrom = wins.length; onLive(sofar(), 'pause') }
+      else if (voiced && wins.length - o.liveFrom >= LIVE_MAX_WINS) { o.liveFrom = wins.length; onLive(sofar(), 'max') }
+    }
     // still talking: what there is so far, for a quick first reading. Not the mic while the other side talks: without
     // headphones that is mostly their voice from the speakers, which the finished line will be checked for.
     if (onPartial && voiced && wins.length % PARTIAL_EVERY_WINS === 0 && wins.filter((v) => v.voiced).length >= PARTIAL_MIN_VOICED_WINS && !(track === 'me' && tracks.them.open)) {
@@ -125,7 +141,7 @@ export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => v
       let cut = wins.length - SEARCH_WINS
       for (let i = cut; i < wins.length; i++) if (wins[i].rms < wins[cut].rms) cut = i
       const head = wins.slice(0, cut + 1)
-      st.open = { startMs: st.open.startMs + head.length * 100, wins: wins.slice(cut + 1) }
+      st.open = { startMs: st.open.startMs + head.length * 100, wins: wins.slice(cut + 1), liveFrom: Math.max(0, st.open.liveFrom - head.length), paused: st.open.paused }
       emit(track, st.open.startMs - head.length * 100, head)
       if (!st.open.wins.length) st.open = null
     }
@@ -160,5 +176,7 @@ export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => v
     flush() { flushTrack('me'); flushTrack('them') },
     /** someone on this track is mid-sentence: a chunk is being collected */
     isOpen: (track: Track) => !!tracks[track].open,
+    /** meeting time where the chunk being collected on this track starts, or null (#198) */
+    openStart: (track: Track): number | null => tracks[track].open?.startMs ?? null,
   }
 }

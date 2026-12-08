@@ -2,12 +2,19 @@ import type { Segment } from '../store'
 import type { Track, TranscribeWarn } from '../capture'
 import type { TranscriptPartial } from '../../shared/types'
 import { afterFinal, joinWords, replaceWords, wordsOf, type Heard, type LiveWord } from '../../shared/liveWords'
-import { chunker, type Chunk } from './chunker'
+import { chunker, type Chunk, type LivePoint } from './chunker'
 import { echoConfidence, isVerbatimCopy, type EchoCheck } from './echo'
 import { EchoDetector } from './echoDetect'
 import type { Line, Transcribe } from './transcribe'
 
 type Out = Omit<Segment, 'id'>
+
+/**
+ * Ole (#198): the other side's live words of the chunk being spoken, for the live call companion. Sent after each quick
+ * reading (whisper's, Apple's or a streamed transcription's) and at each live point (chunker.ts), so a line can reach it
+ * seconds before the chunk's final does. Never saved: the final line still is the transcript.
+ */
+export type LiveReading = { meetingId: string; track: Track; chunkStartMs: number; endMs: number; words: LiveWord[]; speaker: string | null; point?: LivePoint }
 
 /** If their lines are still being worked on, or they are mid-sentence, a held me line waits for them, but not longer than this */
 const EXTRA_WAIT_MS = 6000
@@ -27,6 +34,8 @@ export function createPipeline(p: {
   emit: (seg: Out) => void
   /** a quick reading of a chunk still being spoken (text empty when it is over); none: no partials are asked for */
   emitPartial?: (part: TranscriptPartial) => void
+  /** Ole (#198): the other side's words of the chunk being spoken, after each reading and at each live point */
+  emitReading?: (r: LiveReading) => void
   holdMs?: number
   extraWaitMs?: number
   maxQueuedMs?: number
@@ -93,6 +102,15 @@ export function createPipeline(p: {
   }
   const clearLive = (track: Track) => { live[track] = []; tell(track) }
   const midOf = (w: LiveWord) => (w.startMs + w.endMs) / 2
+  /**
+   * Ole (#198): the other side's live words of the chunk from chunkStartMs on. Only theirs: the companion reacts to what
+   * the other side says, and the mic's words may still turn out to be their voice from the speakers.
+   */
+  const reading = (track: Track, chunkStartMs: number, endMs: number, point?: LivePoint) => {
+    if (!p.emitReading || track !== 'them' || closed) return
+    const words = live[track].filter((w) => midOf(w) >= chunkStartMs)
+    try { p.emitReading({ meetingId: p.meetingId, track, chunkStartMs, endMs, words, speaker: speakerOf({ track, startMs: chunkStartMs, endMs, text: '' }), ...(point ? { point } : {}) }) } catch (e) { console.error('sending live words failed', e) }
+  }
 
   const spell = (t: string) => { try { return p.respell?.(t) ?? t } catch { return t } }
   // the mic is always the person using Yogurt
@@ -174,26 +192,35 @@ export function createPipeline(p: {
   let lastPartialMs = 0
   /** at most one quick reading per this much of a track's audio: the pace the slow-reading skip ended up at anyway */
   const PARTIAL_GAP_MS = 1600
+  /** Ole (#198): a live point reads again once this much new audio came since the last reading */
+  const LIVE_READ_GAP_MS = 400
   const lastPartialEnd: Record<Track, number> = { me: -Infinity, them: -Infinity }
   /**
    * A chunk still being spoken: read it quickly, but never in the way of a final on either track (finals always come
    * first), and not right after a slow reading. Its words replace those of the same stretch read before.
    */
-  const partial = (c: Chunk) => {
+  const partial = (c: Chunk, point?: LivePoint) => {
     const t = c.track
-    if (!quickReads[t] || !p.emitPartial || closed || running.me || running.them || waiting.me.length || waiting.them.length || lastPartialMs > SLOW_PARTIAL_MS) { if (lastPartialMs > SLOW_PARTIAL_MS) lastPartialMs = 0; return }
     const end = c.startMs + c.samples.length / 16
-    if (end > lastPartialEnd[t] && end - lastPartialEnd[t] < PARTIAL_GAP_MS) return
+    if (!quickReads[t] || !p.emitPartial || closed || running.me || running.them || waiting.me.length || waiting.them.length || lastPartialMs > SLOW_PARTIAL_MS) {
+      if (lastPartialMs > SLOW_PARTIAL_MS) lastPartialMs = 0
+      // a live point that can't be read now goes with the words there are
+      if (point) reading(t, c.startMs, end, point)
+      return
+    }
+    // a live point reads at once when there is new audio since the last reading; else one reading per PARTIAL_GAP_MS
+    const gap = point ? LIVE_READ_GAP_MS : PARTIAL_GAP_MS
+    if (end > lastPartialEnd[t] && end - lastPartialEnd[t] < gap) { if (point) reading(t, c.startMs, end, point); return }
     lastPartialEnd[t] = end
     running[t] = true
     const t0 = Date.now()
     p.transcribe(c, { partial: true })
       // the reading covers the open chunk from its start: earlier chunks' words, still waiting for their finals, stay
-      .then((lines) => { if (!closed) { read(t, lines.flatMap((l) => wordsOf(l)), (w) => midOf(w) >= c.startMs); if (lines.length) timing(t, true, c.startMs + c.samples.length / 16) } })
-      .catch((e) => console.warn(`a quick reading of a ${t} chunk failed`, e))
+      .then((lines) => { if (!closed) { read(t, lines.flatMap((l) => wordsOf(l)), (w) => midOf(w) >= c.startMs); if (lines.length) timing(t, true, c.startMs + c.samples.length / 16); reading(t, c.startMs, end, point) } })
+      .catch((e) => { console.warn(`a quick reading of a ${t} chunk failed`, e); if (point) reading(t, c.startMs, end, point) })
       .finally(() => { lastPartialMs = Date.now() - t0; running[t] = false; pump(t) })
   }
-  const cut = chunker(queue, p.emitPartial ? partial : undefined)
+  const cut = chunker(queue, p.emitPartial ? partial : undefined, p.emitReading ? (c, point) => { if (c.track === 'them') partial(c, point) } : undefined)
   let finishing: Promise<void> | undefined
 
   return {
@@ -229,6 +256,9 @@ export function createPipeline(p: {
       // Either way its last volatile words are read again, whatever start it gave them.
       const ws = wordsOf(r)
       read(track, ws, (w) => !!w.rough || (r.final ? midOf(w) >= r.startMs && midOf(w) <= r.endMs : midOf(w) >= r.startMs))
+      // Apple's words for the chunk being spoken, where whisper does not read it quickly itself (#198)
+      const open = cut.openStart(track)
+      if (open !== null && !quickReads[track]) reading(track, open, r.endMs)
     },
     /** finished lines from somewhere else (Apple's speech, where it is trusted for the saved transcript): held and checked like whisper's */
     speechLines(track: Track, lines: Line[]) { if (closed) return; const at = lines[0]?.startMs ?? 0, end = lines.at(-1)?.endMs ?? at; onLines(track, lines, at, end) },

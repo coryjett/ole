@@ -24,6 +24,12 @@ export type ChatFn = (req: { messages: ChatMessage[]; tools?: unknown[]; respons
 export type CallToolFn = (name: string, argsJson: string, opts?: { signal?: AbortSignal }) => Promise<string>
 export type BulletsEngine = {
   push(line: TranscriptLine): void; stop(): void; bullets(): OleBullet[]
+  /**
+   * a final line in place of the early lines cut from its live words (#198, earlyLines.ts): they leave the transcript the
+   * turns read. When a turn already read them and they said most of the final, the final counts as read too; when one
+   * of them brought a turn forward, the final does not do it again
+   */
+  replace(early: readonly TranscriptLine[], final: TranscriptLine): void
   /** pin (#54) or rate (#55) a bullet in place; null rating or false pin clears it. null: no such bullet */
   update(id: string, patch: { pinned?: boolean; rating?: 'up' | 'down' | null; note?: string }): OleBullet | null
   /** the last part of the call, for Ask (#53) */
@@ -53,6 +59,9 @@ export const CONTEXT_LINES = 12
 const TOOL_ROUNDS = 2
 const PREVIOUS_IN_PROMPT = 30
 const MAX_LINES = 2000
+/** a final whose early lines a turn read counts as read when they said this share of its words (#198) */
+export const EARLY_READ_SHARE = 0.8
+const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length
 /** lookup results kept per call (#74); each is already capped by the tool runner */
 const MAX_KEPT_RESULTS = 60
 export const EARLIER_LOOKUP = '(looked up earlier in this call)'
@@ -639,6 +648,8 @@ export function createBulletsEngine(opts: {
   const reached = new WeakMap<TranscriptLine, number>()
   /** terms that already brought a turn forward: each does so once per call */
   const triggered = new Set<string>()
+  /** lines that brought a turn forward (#198: an early line's final does not do it again) */
+  const broughtForward = new WeakSet<TranscriptLine>()
   let knownFor: { text: string; list: OleBullet[]; words: Set<string> } | null = null
   /** the briefing's and the bullets' words, worked out again only when either changes */
   const known = () => {
@@ -885,31 +896,48 @@ export function createBulletsEngine(opts: {
     }
   }
 
-  return {
-    push(line) {
-      if (stopped || !line.text.trim()) return
-      lines.push(line)
-      reached.set(line, now())
-      if (lines.length > 1 && lines[lines.length - 2].startMs > line.startMs) lines.sort((a, b) => a.startMs - b.startMs)
-      if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES)
-      dirty = true
-      if (fastMinMs > 0 && !urgent && !isOwnLine(line.speaker)) {
-        let hit: { kind: string; term?: string } | null = fastTrigger(line.text, known(), triggered)
-        if (!hit && opts.urgentKey) {
-          // a ticket, a competitor or a number the string rules above miss (#198), once a call each
-          let key: string | null = null
-          try { key = opts.urgentKey(line) } catch { key = null }
-          if (key && !triggered.has(key)) hit = { kind: 'term', term: key }
-        }
-        if (hit) {
-          urgent = true
-          triggerLine = line
-          if (hit.kind === 'term' && hit.term) triggered.add(hit.term)
-          // a turn already waiting for the usual rhythm is brought forward
-          if (timer !== null) { timers.clear(timer); timer = null }
-        }
+  /** a line in: kept for the next turns; trigger: whether it may bring the next turn forward (#79) */
+  const take = (line: TranscriptLine, trigger: boolean) => {
+    if (stopped || !line.text.trim()) return
+    lines.push(line)
+    reached.set(line, now())
+    if (lines.length > 1 && lines[lines.length - 2].startMs > line.startMs) lines.sort((a, b) => a.startMs - b.startMs)
+    if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES)
+    if (covered.has(line)) { schedule(); return }
+    dirty = true
+    if (trigger && fastMinMs > 0 && !urgent && !isOwnLine(line.speaker)) {
+      let hit: { kind: string; term?: string } | null = fastTrigger(line.text, known(), triggered)
+      if (!hit && opts.urgentKey) {
+        // a ticket, a competitor or a number the string rules above miss (#198), once a call each
+        let key: string | null = null
+        try { key = opts.urgentKey(line) } catch { key = null }
+        if (key && !triggered.has(key)) hit = { kind: 'term', term: key }
       }
-      schedule()
+      if (hit) {
+        urgent = true
+        triggerLine = line
+        broughtForward.add(line)
+        if (hit.kind === 'term' && hit.term) triggered.add(hit.term)
+        // a turn already waiting for the usual rhythm is brought forward
+        if (timer !== null) { timers.clear(timer); timer = null }
+      }
+    }
+    schedule()
+  }
+
+  return {
+    push(line) { take(line, true) },
+    replace(early, final) {
+      if (stopped || !final.text.trim()) return
+      const gone = new Set(early)
+      const read = early.some(l => covered.has(l))
+      const fired = early.some(l => broughtForward.has(l))
+      for (let i = lines.length - 1; i >= 0; i--) if (gone.has(lines[i])) lines.splice(i, 1)
+      if (triggerLine && gone.has(triggerLine)) triggerLine = final
+      const said = early.reduce((n, l) => n + wordCount(l.text), 0)
+      // a turn read them, and they said most of it: the next turn need not read it again
+      if (read && said >= wordCount(final.text) * EARLY_READ_SHARE) { covered.add(final); published.add(final) }
+      take(final, !fired)
     },
     stop() {
       stopped = true

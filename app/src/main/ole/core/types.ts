@@ -131,9 +131,14 @@ export type OleCallTiming = {
   cards?: OleLatencyStat & { within: number; fromArrival?: OleLatencyStat; byPath?: { turn?: OleLatencyStat; fast?: OleLatencyStat; proactive?: OleLatencyStat } }
   /**
    * heard (#198): from when a line was said (its start on the call) to when it reached Ole: the line's own length, the
-   * pause that ends it and the transcription
+   * pause that ends it and the transcription. Final lines, as before early lines
    */
   heard?: OleLatencyStat
+  /**
+   * heard by path (#198, early lines): partial, the early lines cut from live words before their final (earlyLines.ts);
+   * final, the final lines (the same as heard). Absent on calls with no early line, and on calls saved before
+   */
+  heardBy?: { partial?: OleLatencyStat; final?: OleLatencyStat }
   /**
    * the bullets turns (#198): how many, how many a trigger brought forward, how many failed; how long each took, to its
    * first bullet, on lookups (turns that made any), how long the oldest new line waited for the turn, and the size of
