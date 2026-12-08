@@ -169,8 +169,12 @@ export type OleCallTiming = {
    */
   proactive?: { moments: number; lookups: number; cacheHits: number; shown: number; quiet: number; capped: number; prefetched: number; toCard?: OleLatencyStat
     hinted?: number; rewritten?: number; verbatim?: number; rewrite?: OleLatencyStat
-    /** why moments were capped (#198, part of capped): too old when their turn came, the waiting queue full, the finder's per-minute cap */
-    stale?: number; full?: number; dropped?: number }
+    /**
+     * why moments were capped (#198, part of capped): too old when their turn came, the waiting queue full, the finder's
+     * per-minute cap, the proactive per-minute rate, the same kind and term as one in flight or looked up in the last
+     * minute. rate and duplicate are absent on calls saved before alpha.55
+     */
+    stale?: number; full?: number; dropped?: number; rate?: number; duplicate?: number }
 };
 
 /** a tool offered to the model: name is the OpenAI function name (`<serverId>__<tool>`, [A-Za-z0-9_-], max 64) */

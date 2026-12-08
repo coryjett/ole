@@ -32,8 +32,11 @@ export type McpEvent = 'ok' | 'error' | 'timeout' | 'cache' | 'store'
 
 /** what happened to a proactive lookup (#198 part 4, proactive.ts) */
 export type ProactiveEvent = 'moment' | 'lookup' | 'cache' | 'shown' | 'quiet' | 'capped' | 'prefetch' | 'hint' | 'rewrite' | 'verbatim'
-  /** capped, and why (#198): too old when its turn came, the waiting queue full, the finder's per-minute cap */
-  | 'stale' | 'full' | 'dropped'
+  /**
+   * capped, and why (#198): too old when its turn came, the waiting queue full, the finder's per-minute cap, the same
+   * kind and term as a moment in flight or just looked up. 'capped' itself is the proactive per-minute rate
+   */
+  | 'stale' | 'full' | 'dropped' | 'duplicate'
 
 /** what made a Right now card (#198): a bullets turn on the usual rhythm, one a trigger brought forward, a proactive lookup */
 export type CardPath = 'turn' | 'fast' | 'proactive'
@@ -76,10 +79,10 @@ export function createLatencyRecorder(): LatencyRecorder {
   const mcp = new Map<string, { server: string; tool: string; ms: number[]; timeouts: number; errors: number; cacheHits: number; storeHits: number }>()
   let prefetch: OleCallTiming['prefetch']
   const lookups = { made: 0, cacheHits: 0, empty: 0, dropped: 0 }
-  const proactive = { moments: 0, lookups: 0, cacheHits: 0, shown: 0, quiet: 0, capped: 0, prefetched: 0, hinted: 0, rewritten: 0, verbatim: 0, stale: 0, full: 0, dropped: 0 }
+  const proactive = { moments: 0, lookups: 0, cacheHits: 0, shown: 0, quiet: 0, capped: 0, prefetched: 0, hinted: 0, rewritten: 0, verbatim: 0, stale: 0, full: 0, dropped: 0, rate: 0, duplicate: 0 }
   const toCard: number[] = [], rewrites: number[] = []
   const proactiveKey: Record<ProactiveEvent, keyof typeof proactive> = { moment: 'moments', lookup: 'lookups', cache: 'cacheHits', shown: 'shown', quiet: 'quiet', capped: 'capped', prefetch: 'prefetched',
-    hint: 'hinted', rewrite: 'rewritten', verbatim: 'verbatim', stale: 'stale', full: 'full', dropped: 'dropped' }
+    hint: 'hinted', rewrite: 'rewritten', verbatim: 'verbatim', stale: 'stale', full: 'full', dropped: 'dropped', duplicate: 'duplicate' }
   return {
     card(ms, fromArrivalMs, now, path) {
       push(bullets, ms)
@@ -126,7 +129,9 @@ export function createLatencyRecorder(): LatencyRecorder {
       if (!k) return
       proactive[k]++
       // a reason for a cap is a cap too
-      if (event === 'stale' || event === 'full' || event === 'dropped') proactive.capped++
+      if (event === 'stale' || event === 'full' || event === 'dropped' || event === 'duplicate') proactive.capped++
+      // the rate is a reason too (#198): the alpha.54 line said "9 capped" with no reason
+      if (event === 'capped') proactive.rate++
       if (event === 'shown' && typeof ms === 'number') push(toCard, ms)
       if ((event === 'rewrite' || event === 'verbatim') && typeof ms === 'number') push(rewrites, ms)
     },
@@ -154,8 +159,9 @@ export function createLatencyRecorder(): LatencyRecorder {
       if (lookups.made + lookups.cacheHits + lookups.dropped) t.lookups = { ...lookups, ...(Object.values(tiers).some(n => n > 0) ? { tiers: { ...tiers } } : {}) }
       if (Object.values(proactive).some(n => n > 0)) {
         const tc = stat(toCard), rw = stat(rewrites)
-        const { stale, full, dropped, ...rest } = proactive
-        t.proactive = { ...rest, ...(tc ? { toCard: tc } : {}), ...(rw ? { rewrite: rw } : {}), ...(stale ? { stale } : {}), ...(full ? { full } : {}), ...(dropped ? { dropped } : {}) }
+        const { stale, full, dropped, rate, duplicate, ...rest } = proactive
+        t.proactive = { ...rest, ...(tc ? { toCard: tc } : {}), ...(rw ? { rewrite: rw } : {}), ...(stale ? { stale } : {}), ...(full ? { full } : {}), ...(dropped ? { dropped } : {}),
+          ...(rate ? { rate } : {}), ...(duplicate ? { duplicate } : {}) }
       }
       return Object.keys(t).length ? t : undefined
     },
@@ -224,7 +230,8 @@ export function savedTiming(v: unknown): OleCallTiming | undefined {
       ...(num(pr.hinted) !== null ? { hinted: num(pr.hinted)! } : {}), ...(num(pr.rewritten) !== null ? { rewritten: num(pr.rewritten)! } : {}),
       ...(num(pr.verbatim) !== null ? { verbatim: num(pr.verbatim)! } : {}), ...(rw ? { rewrite: rw } : {}),
       // why moments were capped (#198); absent when none was for that reason, and on calls saved before
-      ...(num(pr.stale) ? { stale: num(pr.stale)! } : {}), ...(num(pr.full) ? { full: num(pr.full)! } : {}), ...(num(pr.dropped) ? { dropped: num(pr.dropped)! } : {}) }
+      ...(num(pr.stale) ? { stale: num(pr.stale)! } : {}), ...(num(pr.full) ? { full: num(pr.full)! } : {}), ...(num(pr.dropped) ? { dropped: num(pr.dropped)! } : {}),
+      ...(num(pr.rate) ? { rate: num(pr.rate)! } : {}), ...(num(pr.duplicate) ? { duplicate: num(pr.duplicate)! } : {}) }
   }
   return Object.keys(t).length ? t : undefined
 }
@@ -269,7 +276,8 @@ export function timingLine(t: OleCallTiming | undefined): string {
   }
   if (t.proactive) {
     const p = t.proactive
-    const why = [p.stale ? `${p.stale} stale` : '', p.full ? `${p.full} queue full` : '', p.dropped ? `${p.dropped} finder cap` : ''].filter(Boolean)
+    const why = [p.stale ? `${p.stale} stale` : '', p.full ? `${p.full} queue full` : '', p.dropped ? `${p.dropped} finder cap` : '',
+      p.rate ? `${p.rate} rate` : '', p.duplicate ? `${p.duplicate} duplicate` : ''].filter(Boolean)
     parts.push(`proactive ${p.moments} moments, ${p.lookups} lookups, ${p.cacheHits} reused, ${p.shown} shown, ${p.quiet} quiet, ${p.capped} capped${why.length ? ` (${why.join(', ')})` : ''}, ${p.prefetched} ahead${p.toCard ? `, to card p50 ${secs(p.toCard.p50Ms)}` : ''}`
       + `${p.hinted ? `, ${p.hinted} from the bullets reply` : ''}${p.rewritten || p.verbatim ? `, ${p.rewritten ?? 0} rewritten, ${p.verbatim ?? 0} kept as found` : ''}${p.rewrite ? `, rewrite p50 ${secs(p.rewrite.p50Ms)}` : ''}`)
   }

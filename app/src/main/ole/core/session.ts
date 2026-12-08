@@ -1099,7 +1099,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       // layer (#198): local first, short timeouts, measured
       live.newCall(); finder.newCall()
       early.reset(); earlyWaiting = []
-      recorder = !liveBlocked() ? createTurnRecorder({ chat, callTool: (name, argsJson) => live.call(name, argsJson) }) : null
+      recorder = !liveBlocked() ? createTurnRecorder({ chat, callTool: (name, argsJson, opts) => live.call(name, argsJson, opts) }) : null
       latency = recorder ? createLatencyRecorder() : null
       if (prepared?.local) latency?.prefetch(prepared.local.prefetch)
       /** when a line was said, on the host's clock: the call's start plus its time in the call, never after it reached Ole */
@@ -1252,7 +1252,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         earlyWaiting.push({ line, track: e.track, startMs: e.startMs, endMs: e.endMs })
         if (earlyWaiting.length > EARLY_WAITING_MAX) earlyWaiting.shift()
         // the bullets' fast triggers and the proactive moments, now; the summary, topics, names and the enricher wait for the final
-        engine.push(line)
+        engine.push(line, { early: true })
         proactive?.push(line, false, { early: true })
       }
     },

@@ -53,8 +53,8 @@ const PARTIAL_EVERY_WINS = 8
 const PARTIAL_MIN_VOICED_WINS = 8
 /** Ole (#198): a live point after 0.6 s of quiet inside a chunk (a chunk itself waits 1 s) */
 export const LIVE_PAUSE_WINS = 6
-/** Ole (#198): a live point after 5 s of talk with no such pause (a chunk itself runs up to 15 s) */
-export const LIVE_MAX_WINS = 50
+/** Ole (#198): a live point after 3 s of talk with no such pause (a chunk itself runs up to 15 s); 5 s before alpha.55 */
+export const LIVE_MAX_WINS = 30
 export type LivePoint = 'pause' | 'max'
 
 type Win = { samples: Float32Array; rms: number; voiced: boolean; clear: boolean }

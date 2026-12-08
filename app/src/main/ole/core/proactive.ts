@@ -24,8 +24,16 @@ import { cleanTerms } from './terms'
 /** how each kind of card is labeled (#198 part 3) */
 export const CARD_LABEL: Record<OleCardType, string> = { asked: 'They just asked', say: 'Worth saying', watch: 'Watch', next: 'Ask next' }
 
-/** proactive lookups a minute: below the finder's own cap (6), so Go deeper always has room */
-export const PROACTIVE_PER_MINUTE = 4
+/**
+ * proactive lookups a minute: below the finder's own cap (12), so Go deeper always has room. 8 since the alpha.54 call
+ * (was 4), where 9 of 17 moments were capped by this rate
+ */
+export const PROACTIVE_PER_MINUTE = 8
+/**
+ * a moment of the same kind and term as one still waiting or running, or looked up this recently, is a duplicate (#198):
+ * dropped before the per-minute cap sees it, and counted as such
+ */
+export const DUPLICATE_MS = 60_000
 /** lookups running at once, and moments waiting for a slot; past that a moment is dropped (counted as capped) */
 const RUNNING_MAX = 2
 const WAITING_MAX = 4
@@ -325,6 +333,16 @@ const noAddress = (s: string) => s.replace(ADDRESS, ' ').replace(/\s+/g, ' ').tr
 const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length
 
 /**
+ * a moment's kind and term, normalized (#198): lower case, punctuation dropped; a question's words in any order; a
+ * number by its unit and value. Two moments with the same key look up the same thing
+ */
+export function momentKey(m: Pick<Moment, 'kind' | 'term' | 'unit' | 'value'>): string {
+  if (m.unit) return `${m.kind}\0${m.unit.toLowerCase()}\0${m.value ?? ''}`
+  const words = m.term.toLowerCase().match(/[\p{L}\p{N}+#]+/gu) ?? []
+  return `${m.kind}\0${(m.kind === 'question' ? [...new Set(words)].sort() : words).join(' ')}`
+}
+
+/**
  * A card's rewrite checked against what it was made from, or null when it cannot be shown: empty, too long, a word
  * with a digit or a capitalized word the result lines lack, under 80% of its content words from them, without the
  * moment's term (a question: without most of its words), adding fewer than two words to the line, a repeat of a card on
@@ -447,7 +465,7 @@ export type Proactive = {
 }
 
 export function createProactive(o: {
-  find: (q: { kind: LookupKind; query: string }) => Promise<Found>
+  find: (q: { kind: LookupKind; query: string; quick?: boolean }) => Promise<Found>
   /** a slow server's late answer (liveLookup.ts); undefined when there is none */
   late?: (name: string, argsJson: string) => Promise<string> | undefined
   context: () => PreparedContext | null
@@ -486,6 +504,13 @@ export function createProactive(o: {
   let stopped = false, seq = 0, running = 0
   let recent: number[] = []
   const waiting: Array<{ m: Moment; ahead?: true }> = []
+  /** moments on the call waiting or running, by momentKey; and when each was last looked up (#198: duplicates) */
+  const flight = new Map<string, number>()
+  const answered = new Map<string, number>()
+  const landed = (key: string) => {
+    answered.set(key, now())
+    if (answered.size > 200) answered.delete(answered.keys().next().value!)
+  }
   /** moments already handled this call, by kind and term */
   const done = new Set<string>()
   /** what this call's lookups found, kept for the rest of the call: a later moment reads them before any lookup */
@@ -546,8 +571,10 @@ export function createProactive(o: {
     if (!ahead && !fresh(m.line, STALE_MS)) { count('stale'); return }
     if (!slot(!!ahead)) { count('capped'); return }
     count(ahead ? 'prefetch' : 'lookup')
+    if (!ahead) landed(momentKey(m))
     let found: Found
-    try { found = await o.find({ kind: m.kind, query: m.query }) } catch { found = { kind: m.kind, query: m.query, hits: [] } }
+    // quick (#198): a card waits on it, so a slow server gets the shorter budget and its late answer fills the card in
+    try { found = await o.find({ kind: m.kind, query: m.query, quick: true }) } catch { found = { kind: m.kind, query: m.query, hits: [] } }
     if (stopped) return
     if (found.dropped) { count('dropped'); return }
     if (found.hits.length) { kept.push(found); if (kept.length > 60) kept.shift() }
@@ -568,7 +595,12 @@ export function createProactive(o: {
     while (!stopped && running < RUNNING_MAX && waiting.length) {
       const next = waiting.shift()!
       running++
-      const p: Promise<void> = run(next.m, next.ahead).catch(() => { count('quiet') }).finally(() => { running--; busy.delete(p); pump() })
+      const p: Promise<void> = run(next.m, next.ahead).catch(() => { count('quiet') }).finally(() => {
+        running--
+        if (!next.ahead) { const k = momentKey(next.m); const n = (flight.get(k) ?? 1) - 1; if (n > 0) flight.set(k, n); else flight.delete(k) }
+        busy.delete(p)
+        pump()
+      })
       busy.add(p)
     }
   }
@@ -580,6 +612,7 @@ export function createProactive(o: {
       if (i === -1 || ahead) { if (!ahead) count('full'); return }
       waiting.splice(i, 1)
     }
+    if (!ahead) { const k = momentKey(m); flight.set(k, (flight.get(k) ?? 0) + 1) }
     // a moment on the call goes before any lookup ahead
     if (ahead) waiting.push({ m, ahead })
     else { const i = waiting.findIndex(w => w.ahead); if (i === -1) waiting.push({ m }); else waiting.splice(i, 0, { m }) }
@@ -593,8 +626,13 @@ export function createProactive(o: {
     done.add(key)
     count('moment')
     if (hinted) count('hint')
+    // the same kind and term as a moment still waiting or running, or looked up within DUPLICATE_MS (#198): dropped
+    // before the per-minute cap, so a repeat never takes a slot a new moment needs
+    const k = momentKey(m)
+    const last = answered.get(k)
+    if (flight.has(k) || (last !== undefined && now() - last < DUPLICATE_MS)) { count('duplicate'); return }
     const picked = fromKept(m)
-    if (picked) { count('cache'); track(deliver(m, picked).catch(() => {})); return }
+    if (picked) { count('cache'); landed(k); track(deliver(m, picked).catch(() => {})); return }
     enqueue(m)
   }
 

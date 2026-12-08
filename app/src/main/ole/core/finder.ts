@@ -24,8 +24,11 @@ export type FoundHit = { from: 'local' | 'index' | 'docs' | 'server'; name: stri
 /** dropped: the per-minute cap refused it, so nothing was asked */
 export type Found = { kind: LookupKind; query: string; hits: FoundHit[]; cached?: true; dropped?: true }
 
-/** lookups through the entry point per minute of the call; past it a lookup is dropped (counted) */
-export const LOOKUPS_PER_MINUTE = 6
+/**
+ * lookups through the entry point per minute of the call; past it a lookup is dropped (counted). 12 since the alpha.54
+ * call (was 6): above the proactive cap (8, proactive.ts) by enough that Go deeper always has room
+ */
+export const LOOKUPS_PER_MINUTE = 12
 /**
  * a docs search that has not answered within this long gets the servers' searches started beside it (#198), instead of
  * after its own live timeout: a slow docs tier no longer adds its whole timeout before the servers are asked. The
@@ -89,7 +92,8 @@ export function productTermsOf(settings: { oleProductTerms?: unknown }): Set<str
 }
 
 export type Finder = {
-  find(q: { kind: LookupKind; query: string; signal?: AbortSignal }): Promise<Found>
+  /** quick (#198): a card waits on it (the proactive lookups), so each server gets the live lookup's shorter budget; Go deeper asks without */
+  find(q: { kind: LookupKind; query: string; signal?: AbortSignal; quick?: boolean }): Promise<Found>
   /** a new call: its found results start empty, and so does the per-minute count */
   newCall(): void
 }
@@ -124,10 +128,11 @@ export function createFinder(o: {
   const hedgeMs = o.hedgeMs ?? HEDGE_MS
 
   /** one tier's servers asked together; a slow one is a hit marked slow, a failure or an empty answer is none */
-  const ask = async (from: 'docs' | 'server', tools: OleTool[], query: string, signal?: AbortSignal): Promise<FoundHit[]> => {
+  const ask = async (from: 'docs' | 'server', tools: OleTool[], query: string, signal?: AbortSignal, quick?: boolean): Promise<FoundHit[]> => {
     const asked = tools.flatMap(t => { const a = searchArgs(t, query); return a ? [{ t, argsJson: JSON.stringify(a) }] : [] }).slice(0, HITS_MAX)
     const got = await Promise.all(asked.map(async ({ t, argsJson }): Promise<FoundHit | null> => {
-      const result = await o.live.call(t.name, argsJson, signal ? { signal } : undefined)
+      const opts = { ...(signal ? { signal } : {}), ...(quick ? { quick } : {}) }
+      const result = await o.live.call(t.name, argsJson, Object.keys(opts).length ? opts : undefined)
       const hit = { from, name: t.name, argsJson, server: t.serverName, tool: t.tool }
       if (result === SLOW_RESULT) return { ...hit, result: '', slow: true }
       return usable(result) ? { ...hit, result } : null
@@ -136,7 +141,7 @@ export function createFinder(o: {
   }
 
   return {
-    async find({ kind, query, signal }) {
+    async find({ kind, query, signal, quick }) {
       const q = clean(query)
       if (!q || !LOOKUP_KINDS.includes(kind)) return { kind, query: q, hits: [] }
       const key = `${kind}\0${q}`
@@ -167,7 +172,7 @@ export function createFinder(o: {
       const servers = live.filter(t => mayGetNames(t) && !DOCS.test(t.tool))
       const own = SERVER_FOR[kind]
       const ordered = own ? [...servers.filter(t => own.test(t.tool)), ...servers.filter(t => !own.test(t.tool))] : servers
-      const askServers = (): Promise<FoundHit[]> => ordered.length ? ask('server', ordered, q, signal) : Promise.resolve([])
+      const askServers = (): Promise<FoundHit[]> => ordered.length ? ask('server', ordered, q, signal, quick) : Promise.resolve([])
       let early: Promise<FoundHit[]> | null = null
       // 3. docs and product notes, never with a name in the query; never for a person or a competitor. Only docs and
       // release-notes tools (docsIndex.ts: never one that may get names or says customer data); what they answer is
@@ -176,7 +181,7 @@ export function createFinder(o: {
         const docs = live.filter(t => SEARCH.test(t.tool) && docsSourceKindOf(t) !== null)
         const dq = docsQuery(q, o.names(), o.productTerms?.() ?? new Set())
         if (docs.length && dq) {
-          const asking = ask('docs', docs, dq, signal)
+          const asking = ask('docs', docs, dq, signal, quick)
           // docs slower than the head start (#198): the servers are asked now, beside them, not after the docs' timeout
           const first = await Promise.race([asking.then(h => ({ h })), new Promise<null>(resolve => after(hedgeMs, () => resolve(null)))])
           if (first === null) { early = askServers(); early.catch(() => {}) }

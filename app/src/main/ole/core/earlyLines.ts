@@ -2,8 +2,8 @@
 // quiet or 15 s of talk) and its final text came back, about 15 s after the speech started on a monologue. The
 // transcriber's live words (whisper's quick readings, Apple's volatile words, a streamed transcription's deltas) are
 // there seconds earlier. This cuts them into short lines for the live call companion only: at a live point the host
-// marks (a 0.6 s pause or 5 s of talk, asr/chunker.ts), and at a completed clause whose words have stayed the same for
-// a second. The saved transcript is never touched; the final line still comes and stands in for the early lines it
+// marks (a 0.6 s pause or 3 s of talk, asr/chunker.ts), after 3 s of talk on any reading, and at a completed clause
+// whose words have stayed the same for 0.7 s. The saved transcript is never touched; the final line still comes and stands in for the early lines it
 // covers (session.ts). Pure, no clock of its own: tests pass `now`.
 
 /** a live word as the host gives it: its text and its place on the meeting clock */
@@ -25,8 +25,16 @@ export type LiveReading = {
 /** a short line made from live words, before its final */
 export type EarlyLine = { track: 'me' | 'them'; speaker: string | null; text: string; startMs: number; endMs: number; why: 'pause' | 'max' | 'clause' }
 
-/** a word unchanged across readings this long is stable: later readings are not going to change it */
-export const EARLY_STABLE_MS = 1_000
+/**
+ * a word unchanged across readings this long is stable: later readings are not going to change it. 0.7 s since the
+ * alpha.54 call (was 1 s): a finished clause goes sooner
+ */
+export const EARLY_STABLE_MS = 700
+/**
+ * an early line closes after this much talk with no pause or finished clause, whatever reading brings it (was the
+ * chunker's 5 s live point): all but the last word, which the audio may have cut in two
+ */
+export const EARLY_MAX_MS = 3_000
 /** an early line has at least this many words (a question may have fewer): "Yes." or "Okay so" waits for more */
 export const EARLY_MIN_WORDS = 3
 /** a completed clause ends in one of these */
@@ -52,8 +60,9 @@ export type EarlyLines = {
   reset(): void
 }
 
-export function createEarlyLines(o: { now: () => number; stableMs?: number; minWords?: number }): EarlyLines {
+export function createEarlyLines(o: { now: () => number; stableMs?: number; minWords?: number; maxMs?: number }): EarlyLines {
   const stableMs = o.stableMs ?? EARLY_STABLE_MS
+  const maxMs = o.maxMs ?? EARLY_MAX_MS
   const minWords = o.minWords ?? EARLY_MIN_WORDS
   let state: Partial<Record<'me' | 'them', TrackState>> = {}
   /**
@@ -79,10 +88,17 @@ export function createEarlyLines(o: { now: () => number; stableMs?: number; minW
       while (stable < st.seen.length && at - st.seen[stable].since >= stableMs) stable++
       let cut = st.given
       let why: EarlyLine['why'] = 'clause'
+      // how long the words not given yet have run: from where they start (the chunk's start for its first line) to the reading's end
+      const from = st.given === 0 ? r.chunkStartMs : Math.max(r.chunkStartMs, words[st.given]?.startMs ?? r.endMs)
+      // a long stretch with no pause (the host's live point, or EARLY_MAX_MS on this reading): all but its last word,
+      // which the audio may have cut in two
+      const longCut = () => { cut = Math.max(stable, words.length - 1); why = 'max' }
       if (r.point === 'pause') { cut = words.length; why = 'pause' }
-      // a long stretch with no pause: all but its last word, which the audio may have cut in two
-      else if (r.point === 'max') { cut = Math.max(stable, words.length - 1); why = 'max' }
-      else for (let i = stable - 1; i >= st.given; i--) if (CLAUSE_END.test(words[i].text)) { cut = i + 1; break }
+      else if (r.point === 'max') longCut()
+      else {
+        for (let i = stable - 1; i >= st.given; i--) if (CLAUSE_END.test(words[i].text)) { cut = i + 1; break }
+        if (cut === st.given && st.given < words.length && r.endMs - from >= maxMs) longCut()
+      }
       const piece = words.slice(st.given, cut)
       if (!piece.length) return []
       const text = join(piece)
