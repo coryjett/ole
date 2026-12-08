@@ -4,7 +4,7 @@ import { correctBullet, correctionsPart } from './corrections'
 import type { OleBullet, OleCardType, OleCorrection, OleTool, PreparedContext } from './types'
 import { noteLine } from './meetingSource'
 import { classifyFailure } from './replayFormat'
-import { toOpenAiTools } from './tools'
+import { LIVE_TOOLS_MAX, pickLiveTools, toolChars, toOpenAiTools } from './tools'
 import { createBulletStream } from './bulletStream'
 import { linkAndLabel, receivedUrls } from './links'
 import { anonymizeSourceLink, knownOrganisations, type AnonymityRules } from './anonymize'
@@ -476,6 +476,9 @@ export type TurnTiming = {
   lookupMs: number
   /** characters in the turn's first request (system and user messages) */
   promptChars: number
+  /** the tools the turn offered, and the characters their schemas add to each request */
+  tools?: number
+  toolChars?: number
   /** how long the oldest new line waited for the turn to start, from reaching Ole; null for a turn re-reading a slow lookup's lines */
   waitedMs: number | null
   fast: boolean
@@ -486,7 +489,7 @@ export type TurnTiming = {
 export function turnLine(t: TurnTiming): string {
   const s = (ms: number) => `${(ms / 1000).toFixed(1)}s`
   return `ole turn: ${t.ok ? '' : 'failed, '}took ${s(t.ms)}, first bullet ${t.firstMs === null ? 'none' : s(t.firstMs)}, lookups ${s(t.lookupMs)}, `
-    + `prompt ${(t.promptChars / 1000).toFixed(1)}k chars${t.waitedMs === null ? '' : `, oldest line waited ${s(t.waitedMs)}`}${t.fast ? ', fast' : ''}`
+    + `prompt ${(t.promptChars / 1000).toFixed(1)}k chars${t.tools === undefined ? '' : `, tools ${t.tools} (${((t.toolChars ?? 0) / 1000).toFixed(1)}k chars)`}${t.waitedMs === null ? '' : `, oldest line waited ${s(t.waitedMs)}`}${t.fast ? ', fast' : ''}`
 }
 
 /** a line that opens like a question: an interrogative first word, after an optional filler ("so", "and", "okay") */
@@ -625,6 +628,8 @@ export function createBulletsEngine(opts: {
   onCard?: (b: OleBullet, about: TranscriptLine | null, turn: { fast: boolean }) => void
   /** each turn's timing when it ends (#198), numbers only */
   onTurn?: (t: TurnTiming) => void
+  /** the most tools a turn offers (pickLiveTools); LIVE_TOOLS_MAX unless set */
+  toolsMax?: number
   /**
    * a moment in a line of the other side that the question and new-term rules miss (#198: a ticket or bug, a
    * competitor, a number with its unit), as a key: a key not seen before this call brings the next turn forward like a
@@ -804,7 +809,7 @@ export function createBulletsEngine(opts: {
     const startedAt = lastRun
     if (fast) fastStarts.push(startedAt)
     const oldest = incoming.reduce<number | null>((min, l) => { const at = reached.get(l); return at === undefined ? min : min === null ? at : Math.min(min, at) }, null)
-    let firstAt: number | null = null, lookupMs = 0, promptChars = 0
+    let firstAt: number | null = null, lookupMs = 0, promptChars = 0, offeredCount = 0, offeredChars = 0
     const trigger = triggerLine && part.includes(triggerLine) ? triggerLine : null
     triggerLine = null
     for (const l of incoming) covered.add(l)
@@ -819,7 +824,9 @@ export function createBulletsEngine(opts: {
     try {
       const messages = buildBulletsPrompt({ context: opts.context(), lines: part, earlier, previous: list, feedback: opts.feedback?.(), summary: opts.summary?.(), notes: opts.notes?.(), directions: opts.directions?.(), corrections: opts.corrections?.(), mentioned: opts.mentioned?.() })
       promptChars = messages.reduce((n, m) => n + (m.content?.length ?? 0), 0)
-      const offered = opts.tools()
+      // the tools that fit what was just said, not every server's (pickLiveTools): their schemas ride on every request
+      const offered = pickLiveTools(opts.tools(), { lines: [...earlier, ...part].map(l => l.text).join('\n'), briefing: opts.context()?.text, max: opts.toolsMax ?? LIVE_TOOLS_MAX })
+      offeredCount = offered.length; offeredChars = toolChars(offered)
       const allowed = new Set(offered.map(t => t.name))
       const tools = offered.length ? { tools: toOpenAiTools(offered) } : {}
       const seen = new Set(list.map(b => normalise(b.text)))
@@ -940,7 +947,7 @@ export function createBulletsEngine(opts: {
       // a failed turn leaves its lines for the next one
       if (!ok) { for (const l of incoming) covered.delete(l); if (!incoming.length && retry) lateRetry = retry }
       if (!stopped) try {
-        opts.onTurn?.({ ms: now() - startedAt, firstMs: firstAt === null ? null : firstAt - startedAt, lookupMs, promptChars, waitedMs: oldest === null ? null : Math.max(0, startedAt - oldest), fast, ok })
+        opts.onTurn?.({ ms: now() - startedAt, firstMs: firstAt === null ? null : firstAt - startedAt, lookupMs, promptChars, tools: offeredCount, toolChars: offeredChars, waitedMs: oldest === null ? null : Math.max(0, startedAt - oldest), fast, ok })
       } catch { /* measuring never breaks a turn */ }
       running = false
       schedule()

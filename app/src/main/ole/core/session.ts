@@ -9,7 +9,7 @@ import { providersOf } from './providers'
 import { retireSharedKnowledge, serversOf } from './servers'
 import { openaiChat } from './openai'
 import { createMcpClient } from './mcp'
-import { collectTools, collectWarmupPrompts, createToolRunner, isLiveTool, type Unavailable } from './tools'
+import { collectTools, collectWarmupPrompts, createToolRunner, isLiveTool, pickLiveTools, type Unavailable } from './tools'
 import { prepareContext } from './prepare'
 import { createLocalChat, type LocalRun } from './localChat'
 import { createBulletsEngine, generalTools, hasMatchedRecord, pinnedNotes, stripMentioned, turnLine, type BulletsEngine, type ChatFn, STALE_LINE_MS } from './bullets'
@@ -702,7 +702,10 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
           for (const h of f.hits) if (h.slow) { const l = live.late(h.name, h.argsJson); if (l) lates.push(l) }
         } catch (e) { if (signal?.aborted) throw e }
       }
-      const got = await untilStopped(answerQuestion({ chat, question, context: prepared, lines: engine?.recent() ?? [], tools: liveTools(),
+      // the tools that fit the question and the talk, as a bullets turn picks them (pickLiveTools)
+      const recent = engine?.recent() ?? []
+      const offered = pickLiveTools(liveTools(), { lines: [question, ...recent.map(l => l.text)].join('\n'), briefing: prepared?.text })
+      const got = await untilStopped(answerQuestion({ chat, question, context: prepared, lines: recent, tools: offered,
         call: lookup, summary: summarizer?.summary(), notes: notesNow(forMeeting), earlier, directions, corrections, mentioned: sections.length > 0,
         ...(found ? { found } : {}), ...(signal ? { signal } : {}) }), signal)
       return !again && lates.length ? { ...got, slow: true, late: Promise.allSettled(lates) } : got

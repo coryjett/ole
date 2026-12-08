@@ -45,7 +45,7 @@ describe('replaying saved calls (#66)', () => {
     ].join('\n'))
     expect(r.timeline[2]).toEqual({ atMs: 90_000, back: 0, shown: 0, withoutSource: 0, repeated: 0, lookups: 0, failed: 'http 429' })
     // and the live timing line's turn numbers (#198): two 4 s replies, so 8 s to the first bullet
-    expect(summarise(r)).toMatch(/\n  timing: turns 7 \(0 fast, 1 failed\) p50 4\.0s p95 8\.0s, first bullet p50 8\.0s, waited p50 30\.0s, prompt p50 [\d.]+k chars$/)
+    expect(summarise(r)).toMatch(/\n  timing: turns 7 \(0 fast, 1 failed\) p50 4\.0s p95 8\.0s, first bullet p50 8\.0s, waited p50 30\.0s, prompt p50 [\d.]+k chars, tools p50 2 \([\d.]+k chars\)$/)
     // two model replies of 4 s each: the bullet lands 8 s after its turn started
     expect(r.shown.map(s => s.atMs)).toEqual([53_000, 143_000])
     expect(r.lookups).toEqual({ asked: 3, made: 2, refused: 1, unrecorded: 0 })

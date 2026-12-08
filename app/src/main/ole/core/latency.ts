@@ -74,7 +74,7 @@ export function createLatencyRecorder(): LatencyRecorder {
   const cards: number[] = [], cardsArrival: number[] = [], bullets: number[] = [], summary: number[] = [], topics: number[] = []
   const byPath: Record<CardPath, number[]> = { turn: [], fast: [], proactive: [] }
   const heard: number[] = [], heardPartial: number[] = []
-  const turns = { count: 0, fast: 0, failed: 0, ms: [] as number[], first: [] as number[], lookups: [] as number[], waited: [] as number[], promptChars: [] as number[] }
+  const turns = { count: 0, fast: 0, failed: 0, ms: [] as number[], first: [] as number[], lookups: [] as number[], waited: [] as number[], promptChars: [] as number[], tools: [] as number[], toolChars: [] as number[] }
   const tiers: Record<LookupTier, number> = { local: 0, index: 0, docs: 0, server: 0, slow: 0 }
   const mcp = new Map<string, { server: string; tool: string; ms: number[]; timeouts: number; errors: number; cacheHits: number; storeHits: number }>()
   let prefetch: OleCallTiming['prefetch']
@@ -101,6 +101,8 @@ export function createLatencyRecorder(): LatencyRecorder {
       if (t.lookupMs > 0) push(turns.lookups, t.lookupMs)
       if (t.waitedMs !== null) push(turns.waited, t.waitedMs)
       push(turns.promptChars, t.promptChars)
+      // a recorded turn from before the tool counts has none
+      if (typeof t.tools === 'number') { push(turns.tools, t.tools); push(turns.toolChars, t.toolChars ?? 0) }
     },
     tier(t) { if (t in tiers) tiers[t]++ },
     summary: ms => push(summary, ms),
@@ -146,8 +148,8 @@ export function createLatencyRecorder(): LatencyRecorder {
       const hp = stat(heardPartial)
       if (hp) t.heardBy = { partial: hp, ...(h ? { final: h } : {}) }
       if (turns.count) {
-        const opt = (k: 'first' | 'lookups' | 'waited' | 'promptChars') => { const st = stat(turns[k]); return st ? { [k]: st } : {} }
-        t.turns = { count: turns.count, fast: turns.fast, failed: turns.failed, ms: stat(turns.ms)!, ...opt('first'), ...opt('lookups'), ...opt('waited'), ...opt('promptChars') }
+        const opt = (k: 'first' | 'lookups' | 'waited' | 'promptChars' | 'tools' | 'toolChars') => { const st = stat(turns[k]); return st ? { [k]: st } : {} }
+        t.turns = { count: turns.count, fast: turns.fast, failed: turns.failed, ms: stat(turns.ms)!, ...opt('first'), ...opt('lookups'), ...opt('waited'), ...opt('promptChars'), ...opt('tools'), ...opt('toolChars') }
       }
       const b = stat(bullets); if (b) t.bullets = b
       const s = stat(summary); if (s) t.summary = s
@@ -199,8 +201,8 @@ export function savedTiming(v: unknown): OleCallTiming | undefined {
   const tu = o.turns && typeof o.turns === 'object' && !Array.isArray(o.turns) ? o.turns as Record<string, unknown> : null
   const tms = tu ? statOf(tu.ms) : undefined
   if (tu && tms && num(tu.count)) {
-    const opt = (k: 'first' | 'lookups' | 'waited' | 'promptChars') => { const st = statOf(tu[k]); return st ? { [k]: st } : {} }
-    t.turns = { count: num(tu.count)!, fast: num(tu.fast) ?? 0, failed: num(tu.failed) ?? 0, ms: tms, ...opt('first'), ...opt('lookups'), ...opt('waited'), ...opt('promptChars') }
+    const opt = (k: 'first' | 'lookups' | 'waited' | 'promptChars' | 'tools' | 'toolChars') => { const st = statOf(tu[k]); return st ? { [k]: st } : {} }
+    t.turns = { count: num(tu.count)!, fast: num(tu.fast) ?? 0, failed: num(tu.failed) ?? 0, ms: tms, ...opt('first'), ...opt('lookups'), ...opt('waited'), ...opt('promptChars'), ...opt('tools'), ...opt('toolChars') }
   }
   for (const k of ['bullets', 'summary', 'topics'] as const) { const s = statOf(o[k]); if (s) t[k] = s }
   if (Array.isArray(o.mcp)) {
@@ -255,7 +257,9 @@ export function timingLine(t: OleCallTiming | undefined): string {
     const u = t.turns
     parts.push(`turns ${u.count} (${u.fast} fast${u.failed ? `, ${u.failed} failed` : ''}) p50 ${secs(u.ms.p50Ms)} p95 ${secs(u.ms.p95Ms)}`
       + `${u.first ? `, first bullet p50 ${secs(u.first.p50Ms)}` : ''}${u.lookups ? `, lookups p50 ${secs(u.lookups.p50Ms)}` : ''}`
-      + `${u.waited ? `, waited p50 ${secs(u.waited.p50Ms)}` : ''}${u.promptChars ? `, prompt p50 ${(u.promptChars.p50Ms / 1000).toFixed(1)}k chars` : ''}`)
+      + `${u.waited ? `, waited p50 ${secs(u.waited.p50Ms)}` : ''}${u.promptChars ? `, prompt p50 ${(u.promptChars.p50Ms / 1000).toFixed(1)}k chars` : ''}`
+      // the tools a turn offered and their schemas' size: what a server added costs every request
+      + `${u.tools ? `, tools p50 ${u.tools.p50Ms}${u.toolChars ? ` (${(u.toolChars.p50Ms / 1000).toFixed(1)}k chars)` : ''}` : ''}`)
   }
   if (t.summary) parts.push(`summary p50 ${secs(t.summary.p50Ms)} p95 ${secs(t.summary.p95Ms)}`)
   if (t.topics) parts.push(`topics p50 ${secs(t.topics.p50Ms)}`)
