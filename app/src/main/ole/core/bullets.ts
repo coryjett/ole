@@ -20,10 +20,14 @@ export type ChatMessage = { role: 'system' | 'user' | 'assistant' | 'tool'; cont
  * seconds (#198); the OpenAI chat sends reasoning_effort 'none' for it, tools or not.
  */
 export type ChatFn = (req: { messages: ChatMessage[]; tools?: unknown[]; response_format?: unknown; onDelta?: (text: string) => void; signal?: AbortSignal; fast?: boolean }) => Promise<{ content: string | null; tool_calls?: ToolCall[] }>
-/** opts.signal: the caller stopped waiting (#122, Ask's Stop) */
-export type CallToolFn = (name: string, argsJson: string, opts?: { signal?: AbortSignal }) => Promise<string>
+/**
+ * opts.signal: the caller stopped waiting (#122, Ask's Stop). opts.quick (#198): a lookup a card is waiting on (a fast
+ * turn's, a proactive one's): the live lookup gives a server the shorter budget (QUICK_TIMEOUT_MS) before the late path
+ */
+export type CallToolFn = (name: string, argsJson: string, opts?: { signal?: AbortSignal; quick?: boolean }) => Promise<string>
 export type BulletsEngine = {
-  push(line: TranscriptLine): void; stop(): void; bullets(): OleBullet[]
+  /** early (#198): a line cut from live words before its final (earlyLines.ts); while they flow fast turns may come sooner */
+  push(line: TranscriptLine, o?: { early?: boolean }): void; stop(): void; bullets(): OleBullet[]
   /**
    * a final line in place of the early lines cut from its live words (#198, earlyLines.ts): they leave the transcript the
    * turns read. When a turn already read them and they said most of the final, the final counts as read too; when one
@@ -447,6 +451,15 @@ export const FAST_MIN_MS = 3_000
  * floor had it (6); past it a trigger waits until the oldest of them is a minute old, never longer than the usual rhythm
  */
 export const FAST_PER_MINUTE = 6
+/**
+ * while early lines flow (#198, alpha.54 call: fast cards p50 11.2 s): the floor between fast turns drops to 1.5 s and
+ * the cap rises to 10 a minute. A fast turn still takes every line since the last turn, so a burst of early lines is one
+ * turn, not one per line, and a turn never starts while one runs
+ */
+export const FAST_EARLY_MIN_MS = 1_500
+export const FAST_EARLY_PER_MINUTE = 10
+/** early lines flow when one reached the engine this recently */
+export const EARLY_FLOW_MS = 15_000
 
 /** one bullets turn's timing (#198), numbers only: never a line, a bullet or a prompt's text */
 export type TurnTiming = {
@@ -587,6 +600,8 @@ export function createBulletsEngine(opts: {
   minIntervalMs?: number
   /** the shorter gap after a question or a new term from the other side (#79); 0 turns fast turns off */
   fastMinMs?: number
+  /** that gap while early lines flow (#198), never longer than fastMinMs */
+  fastEarlyMinMs?: number
   maxLookupsPerMinute?: number
   windowMs?: number
   /**
@@ -642,8 +657,12 @@ export function createBulletsEngine(opts: {
   // a question or a new term from the other side brings the next turn forward to fastMinMs (#79), never slower
   const fastMinMs = Math.min(Math.max(0, opts.fastMinMs ?? FAST_MIN_MS), minIntervalMs)
   let urgent = false
+  const fastEarlyMinMs = Math.min(Math.max(0, opts.fastEarlyMinMs ?? FAST_EARLY_MIN_MS), fastMinMs)
   /** when this call's fast turns started, the last minute's: at most FAST_PER_MINUTE of them (#198) */
   let fastStarts: number[] = []
+  /** when the last early line reached the engine (#198); whether early lines flowed when the waiting trigger came */
+  let lastEarly = -Infinity
+  let urgentFlowing = false
   /** when each line reached the engine, for how long it waited for its turn (#198) */
   const reached = new WeakMap<TranscriptLine, number>()
   /** terms that already brought a turn forward: each does so once per call */
@@ -664,9 +683,13 @@ export function createBulletsEngine(opts: {
     if (urgent && fastMinMs > 0) {
       const t = now()
       fastStarts = fastStarts.filter(x => t - x < 60_000)
+      // early lines flowing (#198): a shorter floor and a higher cap
+      const flowing = urgentFlowing || t - lastEarly <= EARLY_FLOW_MS
+      const floor = flowing ? fastEarlyMinMs : fastMinMs
+      const cap = flowing ? FAST_EARLY_PER_MINUTE : FAST_PER_MINUTE
       // past the per-minute cap the trigger waits for the oldest fast turn to be a minute old (#198)
-      const free = fastStarts.length >= FAST_PER_MINUTE ? fastStarts[fastStarts.length - FAST_PER_MINUTE] + 60_000 : -Infinity
-      at = Math.min(at, Math.max(lastRun + fastMinMs, free))
+      const free = fastStarts.length >= cap ? fastStarts[fastStarts.length - cap] + 60_000 : -Infinity
+      at = Math.min(at, Math.max(lastRun + floor, free))
     }
     const wait = at - now()
     if (wait <= 0) { void run(); return }
@@ -679,7 +702,7 @@ export function createBulletsEngine(opts: {
    * Everything up to the server request runs synchronously, so a round's lookups started together (#80) still take
    * the per-minute slots in order and an identical call in the same round never reaches the server twice.
    */
-  const lookup = (call: ToolCall, allowed: Set<string>, lates: Array<Promise<string>> = []): Promise<string> => {
+  const lookup = (call: ToolCall, allowed: Set<string>, lates: Array<Promise<string>> = [], quick = false): Promise<string> => {
     const name = call.function.name
     if (!allowed.has(name)) return Promise.resolve('not allowed: unknown tool')
     let args: unknown
@@ -695,7 +718,8 @@ export function createBulletsEngine(opts: {
     if (lookups.length >= maxLookups) return Promise.resolve('not allowed: lookup limit reached, answer from what you have')
     lookups.push(at)
     let request: Promise<string>
-    try { request = Promise.resolve(opts.callTool(name, JSON.stringify(args))) } catch (e) { request = Promise.reject(e) }
+    // a fast turn's lookup gets the shorter budget (#198): a slow server fills the card in later instead of holding it
+    try { request = Promise.resolve(quick ? opts.callTool(name, JSON.stringify(args), { quick: true }) : opts.callTool(name, JSON.stringify(args))) } catch (e) { request = Promise.reject(e) }
     const done = request.catch(() => 'lookup failed').then(result => {
       inflight.delete(key)
       // the server was slow (#198): not kept, so a later turn gets the real result from the live lookup's cache
@@ -748,8 +772,8 @@ export function createBulletsEngine(opts: {
     lateRetry = null
     const incoming = lines.filter(l => !covered.has(l))
     const part = incoming.length ? incoming : retry ?? []
-    if (!part.length) { dirty = false; urgent = false; return }
-    running = true; dirty = false; urgent = false; lastRun = now()
+    if (!part.length) { dirty = false; urgent = false; urgentFlowing = false; return }
+    running = true; dirty = false; urgent = false; urgentFlowing = false; lastRun = now()
     const startedAt = lastRun
     if (fast) fastStarts.push(startedAt)
     const oldest = incoming.reduce<number | null>((min, l) => { const at = reached.get(l); return at === undefined ? min : min === null ? at : Math.min(min, at) }, null)
@@ -845,7 +869,7 @@ export function createBulletsEngine(opts: {
         // a round's lookups are independent: they run together, answered in the order they were asked (#80)
         const calls = reply.tool_calls
         const asked = now()
-        const answered = await Promise.all(calls.map(call => lookup(call, allowed, lates)))
+        const answered = await Promise.all(calls.map(call => lookup(call, allowed, lates, fast)))
         lookupMs += now() - asked
         calls.forEach((call, i) => messages.push({ role: 'tool', tool_call_id: call.id, content: answered[i] }))
         // The last round offers no tools, so the model has to answer.
@@ -897,10 +921,11 @@ export function createBulletsEngine(opts: {
   }
 
   /** a line in: kept for the next turns; trigger: whether it may bring the next turn forward (#79) */
-  const take = (line: TranscriptLine, trigger: boolean) => {
+  const take = (line: TranscriptLine, trigger: boolean, early = false) => {
     if (stopped || !line.text.trim()) return
     lines.push(line)
     reached.set(line, now())
+    if (early) lastEarly = now()
     if (lines.length > 1 && lines[lines.length - 2].startMs > line.startMs) lines.sort((a, b) => a.startMs - b.startMs)
     if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES)
     if (covered.has(line)) { schedule(); return }
@@ -915,6 +940,8 @@ export function createBulletsEngine(opts: {
       }
       if (hit) {
         urgent = true
+        // a trigger while early lines flow keeps their floor and cap until its turn runs, however long it waits
+        urgentFlowing = now() - lastEarly <= EARLY_FLOW_MS
         triggerLine = line
         broughtForward.add(line)
         if (hit.kind === 'term' && hit.term) triggered.add(hit.term)
@@ -926,7 +953,7 @@ export function createBulletsEngine(opts: {
   }
 
   return {
-    push(line) { take(line, true) },
+    push(line, o) { take(line, true, !!o?.early) },
     replace(early, final) {
       if (stopped || !final.text.trim()) return
       const gone = new Set(early)

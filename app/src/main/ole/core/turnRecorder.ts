@@ -77,7 +77,7 @@ export function createTurnRecorder(o: { chat: ChatFn; callTool: CallToolFn; now?
     }
   }
 
-  const callTool: CallToolFn = async (name, argsJson) => {
+  const callTool: CallToolFn = async (name, argsJson, opts) => {
     const turn = current
     const key = callKey(name, parseArgs(argsJson) ?? {})
     // the lookup belongs to the latest reply that asked for it and has no result yet
@@ -85,7 +85,7 @@ export function createTurnRecorder(o: { chat: ChatFn; callTool: CallToolFn; now?
       const c = turn?.replies.at(-1)?.toolCalls?.find(c => c.result === undefined && callKey(c.name, c.arguments ?? {}) === key)
       if (c) c.result = result.slice(0, RESULT_KEEP)
     }
-    try { const result = await o.callTool(name, argsJson); keep(result); return result } catch (e) { keep('lookup failed'); throw e }
+    try { const result = await (opts ? o.callTool(name, argsJson, opts) : o.callTool(name, argsJson)); keep(result); return result } catch (e) { keep('lookup failed'); throw e }
   }
 
   return { chat, callTool, recorded: () => ({ tools: [...tools], turns: structuredClone(turns) }) }

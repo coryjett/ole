@@ -1,7 +1,7 @@
 // #79: a question or a new term from the other side brings the next bullets turn forward. #198: to 3 s after the last
 // turn started (was 10 s), at most FAST_PER_MINUTE fast turns a minute.
 import { describe, expect, it, vi } from 'vitest'
-import { candidateTerms, createBulletsEngine, FAST_MIN_MS, FAST_PER_MINUTE, fastTrigger, isQuestion, knownWords, type ChatFn } from '../../src/main/ole/core/bullets'
+import { candidateTerms, createBulletsEngine, EARLY_FLOW_MS, FAST_EARLY_MIN_MS, FAST_EARLY_PER_MINUTE, FAST_MIN_MS, FAST_PER_MINUTE, fastTrigger, isQuestion, knownWords, type ChatFn } from '../../src/main/ole/core/bullets'
 import { virtualClock } from '../../src/main/ole/core/replay'
 import type { PreparedContext } from '../../src/main/ole/core/types'
 
@@ -168,5 +168,107 @@ describe('fast turns in the engine (#79)', () => {
     engine.stop()
     // the first turn ends at 6 s, past the 3 s floor: the fast one starts as it ends
     expect(starts).toEqual([0, 6_000])
+  })
+})
+
+// #198 (alpha.54 call: fast cards p50 11.2 s): while early lines flow, the floor between fast turns is 1.5 s and the cap
+// 10 a minute; a fast turn takes every line since the last one, so a burst of early lines is one turn.
+describe('fast turns while early lines flow (#198)', () => {
+  /** like harness(), but each line can be an early one, and the prompts are kept */
+  function flow() {
+    const clock = virtualClock()
+    const starts: number[] = []
+    const prompts: string[] = []
+    const chat = vi.fn<ChatFn>(async req => { starts.push(clock.now()); prompts.push(String(req.messages.at(-1)?.content ?? '')); return { content: '{"bullets":[]}' } })
+    const engine = createBulletsEngine({ chat, tools: () => [], callTool: async () => '', context: () => ctx, onBullets: () => {}, log: () => {}, now: clock.now, timers: clock.timers })
+    const settle = async () => { for (let i = 0; i < 5; i++) await new Promise<void>(r => setImmediate(r)) }
+    const at = async (ms: number, text: string, early = true) => { await clock.advanceTo(ms, settle); engine.push({ speaker: 'Them', text, startMs: ms }, { early }); await settle() }
+    return { engine, starts, prompts, at, until: (ms: number) => clock.advanceTo(ms, settle) }
+  }
+
+  it('an early question runs the next turn 1.5 s after the last; a final one waits the usual 3 s', async () => {
+    expect(FAST_EARLY_MIN_MS).toBe(1_500)
+    const h = flow()
+    await h.at(0, 'hello there', false)
+    await h.at(500, 'how does failover work?')
+    await h.until(10_000)
+    h.engine.stop()
+    expect(h.starts).toEqual([0, 1_500])
+
+    const finals = flow()
+    await finals.at(0, 'hello there', false)
+    await finals.at(500, 'how does failover work?', false)
+    await finals.until(10_000)
+    finals.engine.stop()
+    expect(finals.starts).toEqual([0, 3_000])
+  })
+
+  it('coalesces: early lines inside the floor make one turn that reads them all, never a turn per line', async () => {
+    const h = flow()
+    await h.at(0, 'hello there', false)
+    await h.at(200, 'which regions does it run in?')
+    await h.at(600, 'we also run Nomad for batch')
+    await h.at(1_000, 'and what does support cost?')
+    await h.at(1_300, 'the team is about twelve people')
+    await h.until(20_000)
+    h.engine.stop()
+    expect(h.starts).toEqual([0, 1_500])
+    for (const said of ['which regions', 'Nomad', 'support cost', 'twelve people']) expect(h.prompts[1]).toContain(said)
+  })
+
+  it(`at most ${FAST_EARLY_PER_MINUTE} fast turns a minute while they flow; the usual 45 s rhythm is unchanged`, async () => {
+    expect(FAST_EARLY_PER_MINUTE).toBe(10)
+    const h = flow()
+    await h.at(0, 'hello there', false)
+    // an early question every 2 s: each past the 1.5 s floor
+    for (let i = 1; i <= 13; i++) await h.at(i * 2_000, `what about item ${i}?`)
+    await h.until(70_000)
+    h.engine.stop()
+    // ten fast turns at 2 s to 20 s, then the questions wait until the oldest (2 s) is a minute old: one turn for the rest
+    expect(h.starts.slice(1)).toEqual([2_000, 4_000, 6_000, 8_000, 10_000, 12_000, 14_000, 16_000, 18_000, 20_000, 62_000])
+
+    const quiet = flow()
+    await quiet.at(0, 'hello there')
+    await quiet.at(5_000, 'we have a busy quarter')
+    await quiet.until(50_000)
+    quiet.engine.stop()
+    expect(quiet.starts).toEqual([0, 45_000])
+  })
+
+  it(`the flow ends ${EARLY_FLOW_MS / 1000} s after the last early line: back to the 3 s floor`, async () => {
+    const h = flow()
+    await h.at(0, 'hello there', false)
+    await h.at(1_000, 'we have a busy quarter')
+    await h.until(44_000)
+    expect(h.starts).toEqual([0])
+    await h.at(46_000, 'hello again', false)
+    await h.at(46_500, 'how does failover work?', false)
+    await h.until(60_000)
+    h.engine.stop()
+    // the 45 s turn read the early line; 45 s after it, a final question waits the usual 3 s
+    expect(h.starts).toEqual([0, 45_000, 48_000])
+  })
+
+  it('a fast turn\'s lookups are quick (the shorter server budget); a turn on the usual rhythm\'s are not', async () => {
+    const clock = virtualClock()
+    const quick: Array<boolean | undefined> = []
+    let n = 0
+    const chat: ChatFn = async () => {
+      n++
+      // each turn's first reply asks one lookup, its second answers
+      return n % 2 ? { content: null, tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'src__search_calls', arguments: JSON.stringify({ query: `q${n}` }) } }] } : { content: '{"bullets":[]}' }
+    }
+    const tool = { name: 'src__search_calls', serverId: 'src', serverName: 'Source', tool: 'search_calls', description: '', parameters: { type: 'object', properties: { query: { type: 'string' } } } }
+    const engine = createBulletsEngine({ chat, tools: () => [tool], callTool: async (_name, _args, o) => { quick.push(o?.quick); return 'result' }, context: () => ctx, onBullets: () => {}, log: () => {}, now: clock.now, timers: clock.timers })
+    const settle = async () => { for (let i = 0; i < 5; i++) await new Promise<void>(r => setImmediate(r)) }
+    engine.push({ speaker: 'Them', text: 'hello there', startMs: 0 })
+    await settle()
+    await clock.advanceTo(1_000, settle)
+    engine.push({ speaker: 'Them', text: 'how does failover work?', startMs: 1_000 }, { early: true })
+    await settle()
+    await clock.advanceTo(10_000, settle)
+    await settle()
+    engine.stop()
+    expect(quick).toEqual([undefined, true])
   })
 })

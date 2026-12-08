@@ -16,6 +16,12 @@ import { fromStore, usable } from './prefetch'
 export const LIVE_TIMEOUT_MS = 2_500
 export const LIVE_TIMEOUT_MIN_MS = 500
 export const LIVE_TIMEOUT_MAX_MS = 10_000
+/**
+ * the shorter budget of a quick lookup (#198, alpha.54 call: a slow search tool held cards for its whole 2.5 s): the
+ * proactive lookups and a fast turn's. Never longer than the setting. Go deeper, the chat and the usual turns keep the
+ * setting. Past it the caller goes on as with any timeout, and the late result fills the card in
+ */
+export const QUICK_TIMEOUT_MS = 1_500
 /** how long a request that timed out may keep running for its late result */
 export const LATE_TIMEOUT_MS = 15_000
 /** a call's cached lookups stay this long */
@@ -133,7 +139,8 @@ export function createLiveLookup(o: {
       if (cached !== undefined) { record(name, 'cache'); return cached }
       opts?.signal?.throwIfAborted()
       const req = request(name, argsJson, key)
-      const ms = o.timeoutMs?.() ?? LIVE_TIMEOUT_MS
+      const setting = o.timeoutMs?.() ?? LIVE_TIMEOUT_MS
+      const ms = opts?.quick ? Math.min(setting, QUICK_TIMEOUT_MS) : setting
       let settled = false
       const timedOut = new Promise<string>(resolve => after(ms, () => {
         if (settled) return

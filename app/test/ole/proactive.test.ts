@@ -136,8 +136,8 @@ describe('proactive lookups (#198 part 4)', () => {
     h.p.push(line('Me', 'Right, SCIM came up last time too.'))
     h.p.push(line('Them', 'Yes, SCIM for every team.'))
     await h.p.idle()
-    // lookups ahead never take the last slot of the minute: the mention took one, two of the three went ahead
-    expect(h.rec.timing()!.proactive!.prefetched).toBe(2)
+    // the mention took one slot and all three lookups ahead went (#198: 8 a minute, the last slot never theirs)
+    expect(h.rec.timing()!.proactive!.prefetched).toBe(3)
     const before = h.find.mock.calls.length
     h.p.push(line('Them', 'How would we configure SCIM provisioning for roles?'))
     await h.p.idle()
@@ -194,7 +194,7 @@ describe('proactive lookups (#198 part 4)', () => {
     rec.proactive('moment'); rec.proactive('lookup'); rec.proactive('shown', 1200); rec.proactive('capped'); rec.proactive('quiet'); rec.proactive('cache'); rec.proactive('prefetch')
     const t = rec.timing()!
     expect(savedTiming(JSON.parse(JSON.stringify(t)))!.proactive).toEqual(t.proactive)
-    expect(timingLine(t)).toContain('proactive 1 moments, 1 lookups, 1 reused, 1 shown, 1 quiet, 1 capped, 1 ahead, to card p50 1.2s')
+    expect(timingLine(t)).toContain('proactive 1 moments, 1 lookups, 1 reused, 1 shown, 1 quiet, 1 capped (1 rate), 1 ahead, to card p50 1.2s')
   })
 })
 

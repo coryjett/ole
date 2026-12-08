@@ -1,6 +1,6 @@
 // Early lines (#198, card latency part 6; alpha.53 call: heard p50 15.7 s, 6 of 10 proactive moments stale). A line used
 // to reach Ole only when its chunk closed (1 s of quiet or 15 s) and its final came back. The chunker now marks live
-// points (a 0.6 s pause, 5 s of talk) without changing its chunks; the pipeline sends the other side's live words at
+// points (a 0.6 s pause, 3 s of talk since alpha.55) without changing its chunks; the pipeline sends the other side's live words at
 // each reading and each live point; earlyLines.ts cuts them into short lines; the final stands in for them. Staleness
 // counts from arrival. Fake clocks and fake transcribers only.
 import { describe, expect, it, vi } from 'vitest'
@@ -36,22 +36,24 @@ describe('live points in the chunker (#198): the live line is shorter, the chunk
     const { chunks, points } = cutWith(audio, true)
     expect(LIVE_PAUSE_WINS).toBe(6)
     expect(chunks).toHaveLength(1)
-    expect(points[0]).toMatchObject({ why: 'pause', startMs: 0 })
-    expect(points[0].atMs).toBeGreaterThanOrEqual(3_500)
-    expect(points[0].atMs).toBeLessThanOrEqual(3_700)
+    // 3 s of talk is a live point too (LIVE_MAX_WINS); the pause is the next one
+    const pause = points.find(p => p.why === 'pause')!
+    expect(pause).toMatchObject({ why: 'pause', startMs: 0 })
+    expect(pause.atMs).toBeGreaterThanOrEqual(3_500)
+    expect(pause.atMs).toBeLessThanOrEqual(3_700)
     // the chunk's own close at 1 s is not a live point too: the final follows at once
     expect(points.filter(p => p.why === 'pause')).toHaveLength(2)
   })
 
   it('a 0.4 s breath is no live point', () => {
-    expect(cutWith(cat(tone(2), quiet(0.4), tone(2), quiet(1.2)), true).points.filter(p => p.atMs < 4_000)).toEqual([])
+    expect(cutWith(cat(tone(2), quiet(0.4), tone(2), quiet(1.2)), true).points.filter(p => p.atMs < 4_000 && p.why === 'pause')).toEqual([])
   })
 
-  it('12 s of talk with no pause: live points every 5 s, inside one chunk', () => {
+  it('12 s of talk with no pause: live points every 3 s (5 s before alpha.55), inside one chunk', () => {
     const { chunks, points } = cutWith(cat(tone(12), quiet(1.2)), true)
-    expect(LIVE_MAX_WINS).toBe(50)
+    expect(LIVE_MAX_WINS).toBe(30)
     expect(chunks).toHaveLength(1)
-    expect(points.filter(p => p.why === 'max').map(p => p.atMs)).toEqual([5_000, 10_000])
+    expect(points.filter(p => p.why === 'max').map(p => p.atMs)).toEqual([3_000, 6_000, 9_000, 12_000])
   })
 
   it('the chunks, and so the saved transcript, are exactly what they were without live points', () => {
@@ -63,8 +65,8 @@ describe('live points in the chunker (#198): the live line is shorter, the chunk
   it('a chunk cut at 15 s keeps its live points on time', () => {
     const { points } = cutWith(cat(tone(22), quiet(1.2)), true)
     const max = points.filter(p => p.why === 'max').map(p => p.atMs)
-    expect(max.slice(0, 3)).toEqual([5_000, 10_000, 15_000])
-    for (let i = 1; i < max.length; i++) expect(max[i] - max[i - 1]).toBeLessThanOrEqual(5_100)
+    expect(max.slice(0, 5)).toEqual([3_000, 6_000, 9_000, 12_000, 15_000])
+    for (let i = 1; i < max.length; i++) expect(max[i] - max[i - 1]).toBeLessThanOrEqual(3_100)
   })
 })
 
@@ -107,13 +109,13 @@ function early(o: { stableMs?: number } = {}) {
 }
 
 describe('early lines from live words (#198)', () => {
-  it('a completed clause goes once its words have held still for a second, not before', () => {
+  it('a completed clause goes once its words have held still for 0.7 s (1 s before alpha.55), not before', () => {
     const t = early()
-    expect(EARLY_STABLE_MS).toBe(1_000)
+    expect(EARLY_STABLE_MS).toBe(700)
     expect(t.read('We moved to Kong last year.')).toEqual([])
-    t.at(800)
+    t.at(600)
     expect(t.read('We moved to Kong last year. Now')).toEqual([])
-    t.at(1_100)
+    t.at(750)
     expect(t.read('We moved to Kong last year. Now we want')).toEqual([expect.objectContaining({ text: 'We moved to Kong last year.', startMs: 0, why: 'clause' })])
     // already given: the next reading adds only what is new
     t.at(1_200)
@@ -141,7 +143,7 @@ describe('early lines from live words (#198)', () => {
     expect(next[0].endMs).toBe(6_000)
   })
 
-  it('5 s of talk gives all but the last word, which the cut may have split', () => {
+  it('a long-talk live point gives all but the last word, which the cut may have split', () => {
     const t = early()
     expect(t.read('we have about four hundred services across three clus', { point: 'max' })).toEqual([expect.objectContaining({ text: 'we have about four hundred services across three', why: 'max' })])
   })
@@ -170,7 +172,7 @@ describe('early lines from live words (#198)', () => {
 })
 
 describe('a monologue reaches Ole in seconds, not at the 15 s cut (#198)', () => {
-  it('12 s of talk then a pause: early lines arrive about 5 s after their start; the final only after the talk ends', async () => {
+  it('12 s of talk then a pause: early lines arrive about 3 s after their start (5 s before alpha.55); the final only after the talk ends', async () => {
     let at = 0
     const cut = createEarlyLines({ now: () => at })
     const heard: number[] = []
@@ -187,10 +189,10 @@ describe('a monologue reaches Ole in seconds, not at the 15 s cut (#198)', () =>
     const audio = cat(tone(12), quiet(1.2))
     for (let i = 0; i < audio.length; i += 1600) { at = i / 16 + 100; p.push('them', i / 16, audio.subarray(i, i + 1600)); await new Promise(r => setImmediate(r)) }
     await p.finish()
-    expect(heard.length).toBeGreaterThanOrEqual(2)
-    // a 5 s stretch, plus the word held back from the last one (its time a reading's guess); the old line took 12 s and more
-    for (const ms of heard) expect(ms).toBeLessThanOrEqual(6_500)
-    expect([...heard].sort((a, b) => a - b)[Math.floor(heard.length / 2)]).toBeLessThanOrEqual(5_000)
+    expect(heard.length).toBeGreaterThanOrEqual(3)
+    // a 3 s stretch, plus the word held back from the last one (its time a reading's guess); the old line took 12 s and more
+    for (const ms of heard) expect(ms).toBeLessThanOrEqual(4_500)
+    expect([...heard].sort((a, b) => a - b)[Math.floor(heard.length / 2)]).toBeLessThanOrEqual(4_000)
     expect(finalAt).toBeGreaterThanOrEqual(12_000)
   })
 })

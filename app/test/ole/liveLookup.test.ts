@@ -1,7 +1,7 @@
 // MCP during a call, only on a miss and fast (#198): store first, then the call's and the account's cache, then the
 // server with a short timeout; a slow server never blocks, and its late result is cached and handed over.
 import { describe, expect, it, vi } from 'vitest'
-import { createLiveLookup, liveTimeoutOf, LIVE_TIMEOUT_MS, SLOW_RESULT, CALL_TTL_MS, ACCOUNT_TTL_MS } from '../../src/main/ole/core/liveLookup'
+import { createLiveLookup, liveTimeoutOf, LIVE_TIMEOUT_MS, QUICK_TIMEOUT_MS, SLOW_RESULT, CALL_TTL_MS, ACCOUNT_TTL_MS } from '../../src/main/ole/core/liveLookup'
 import { createLatencyRecorder } from '../../src/main/ole/core/latency'
 import type { LocalStore, OleTool } from '../../src/main/ole/core/types'
 
@@ -170,5 +170,44 @@ describe('live lookups (#198)', () => {
     expect(liveTimeoutOf({ oleLiveLookupTimeoutMs: 50 })).toBe(500)
     expect(liveTimeoutOf({ oleLiveLookupTimeoutMs: 60_000 })).toBe(10_000)
     expect(liveTimeoutOf({ oleLiveLookupTimeoutMs: 1800 })).toBe(1800)
+  })
+})
+
+// #198 (alpha.54 call: a slow search tool, p95 3.1 s, 3 timeouts): a lookup a card waits on gets a shorter budget
+describe('quick lookups (#198)', () => {
+  it('a quick lookup gives the server 1.5 s, then the late path; a plain one keeps the setting', async () => {
+    expect(QUICK_TIMEOUT_MS).toBe(1_500)
+    const time = fakeTime()
+    const slow = deferred()
+    const call = vi.fn(() => slow.promise)
+    const rec = createLatencyRecorder()
+    const live = createLiveLookup({ call, tools: () => [tool('search_calls')], store: () => null, account: () => 'Acme', now: time.now, after: time.after, recorder: () => rec })
+    let quick: string | undefined, plain: string | undefined
+    void live.call('src__search_calls', '{"query":"a"}', { quick: true }).then(r => { quick = r })
+    void live.call('src__search_calls', '{"query":"b"}').then(r => { plain = r })
+    time.advance(QUICK_TIMEOUT_MS - 1)
+    await Promise.resolve()
+    expect(quick).toBeUndefined()
+    time.advance(1)
+    await vi.waitFor(() => expect(quick).toBe(SLOW_RESULT))
+    expect(plain).toBeUndefined()
+    // the late path is the same as for any timeout: the result comes and is cached
+    const late = live.late('src__search_calls', '{"query":"a"}')
+    expect(late).toBeDefined()
+    time.advance(LIVE_TIMEOUT_MS - QUICK_TIMEOUT_MS)
+    await vi.waitFor(() => expect(plain).toBe(SLOW_RESULT))
+    slow.resolve('call notes: renewal')
+    await expect(late).resolves.toBe('call notes: renewal')
+    expect(await live.call('src__search_calls', '{"query":"a"}', { quick: true })).toBe('call notes: renewal')
+    expect(rec.timing()?.mcp?.[0]).toMatchObject({ tool: 'search_calls', timeouts: 2 })
+  })
+
+  it('never longer than the setting: a setting under 1.5 s wins', async () => {
+    const time = fakeTime()
+    const live = createLiveLookup({ call: () => new Promise<string>(() => {}), tools: () => [tool('search_calls')], store: () => null, account: () => null, now: time.now, after: time.after, timeoutMs: () => 800 })
+    let got: string | undefined
+    void live.call('src__search_calls', '{"query":"a"}', { quick: true }).then(r => { got = r })
+    time.advance(800)
+    await vi.waitFor(() => expect(got).toBe(SLOW_RESULT))
   })
 })
