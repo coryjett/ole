@@ -14,6 +14,17 @@ import type { McpServerConfig } from '../../src/main/ole/core/types'
 const card = { id: 'b1', text: '429s seen before', source: 'ticket 4821', at: 0, act: true as const }
 const render = (b: object) => renderToStaticMarkup(createElement(OleRightNow, { bullets: [{ ...card, ...b }], meetingId: 'm1' }))
 
+describe('a card says when in the call it came up', () => {
+  it('shows mm:ss from the call start before its source', () => {
+    const html = renderToStaticMarkup(createElement(OleRightNow, { bullets: [{ ...card, at: 1_000_000 + 754_000 }], meetingId: 'm1', callStartedAt: 1_000_000 }))
+    expect(html).toContain('data-testid="ole-card-time"')
+    expect(html).toContain('12:34')
+  })
+  it('no time without a call start', () => {
+    expect(render({})).not.toContain('ole-card-time')
+  })
+})
+
 describe('near real-time on screen (#198)', () => {
   it('a slow card says so until its detail arrives', () => {
     expect(render({ slow: true })).toContain('Source was slow: detail follows when it answers')
