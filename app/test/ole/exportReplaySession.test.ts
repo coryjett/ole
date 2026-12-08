@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { RecordedCall } from '../../src/main/ole/core/turnRecorder'
 import type { ReplayFixture } from '../../src/main/ole/core/replayFormat'
+import { STALE_LINE_MS } from '../../src/main/ole/core/bullets'
 
 const handlers = new Map<string, (...a: unknown[]) => unknown>()
 vi.mock('electron', () => ({
@@ -101,7 +102,7 @@ describe('a call keeps its bullets turns and exports as a replay fixture (#70)',
     expect(f.early).toEqual([{ speaker: 'Speaker 1', text: 'When is the renewal for Account?', startMs: 0, endMs: 3_000, arrivalMs: call.lines![0].atMs }])
     expect(f.transcript).toEqual([{ speaker: 'Speaker 1', text: 'When is the renewal for Account?', startMs: 0, arrivalMs: call.lines![1].atMs, replaces: [0] }])
     // the call ran with the waiting trigger (#241), so its replay does too
-    expect(f.settings).toEqual({ staleMs: 4_000 })
+    expect(f.settings).toEqual({ staleMs: STALE_LINE_MS })
     expect(written[0].content).not.toMatch(/Dana|Reyes|Copperline/)
     const { replayCall } = await import('../../src/main/ole/core/replay')
     const r = await replayCall(f, { stub: {} })

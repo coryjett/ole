@@ -62,6 +62,6 @@
   "turns": [],
   "endMs": 90000,
   "settings": {
-    "staleMs": 4000
+    "staleMs": 2000
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { createBulletsEngine, type ChatFn, type ChatMessage } from '../../src/main/ole/core/bullets'
+import { createBulletsEngine, STALE_LINE_MS, type ChatFn, type ChatMessage } from '../../src/main/ole/core/bullets'
 import { createTurnRecorder, EARLY_TEXT_MAX, LINES_MAX, parseRecordedCall, TURNS_MAX, type RecordedLine, type RecordedTurn } from '../../src/main/ole/core/turnRecorder'
 import { accountFromTitle, anonymizer, buildReplayFixture, exportFileName, type ExportSegment } from '../../src/main/ole/core/replayExport'
 import { replayCall, virtualClock } from '../../src/main/ole/core/replay'
@@ -160,7 +160,7 @@ describe('a saved call as a replay fixture (#70)', () => {
     expect(f.transcript.map(l => [l.speaker, l.arrivalMs, l.replaces])).toEqual([['Me', 1_000, undefined], ['Speaker 1', 27_000, [0]], ['Speaker 2', 44_000, undefined]])
     expect(f.early).toEqual([{ speaker: 'Speaker 1', text: 'Account wants daily rotation.', startMs: 20_000, endMs: 22_000, arrivalMs: 22_000 }])
     expect(f.endMs).toBe(50_000)
-    expect(f.settings).toEqual({ staleMs: 4_000 })
+    expect(f.settings).toEqual({ staleMs: STALE_LINE_MS })
     // without them: as before, no arrival times, no early lines, no settings
     const old = buildReplayFixture({ name: 'x', meetingTitle: 'Weekly sync', segments: segs, briefing: { text: '' }, tools: [], endMs: 50_000 })
     expect(old.transcript[0]).toEqual({ speaker: 'Me', text: 'Thanks for joining, Sam.', startMs: 0 })

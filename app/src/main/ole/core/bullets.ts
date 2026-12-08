@@ -496,9 +496,10 @@ export const FAST_EARLY_MIN_MS = 1_500
 export const FAST_EARLY_PER_MINUTE = 10
 /**
  * a line from the other side that has waited this long brings a turn forward like a question does (#198, alpha.55
- * call: statements waited 10 to 30 s for a later trigger or the 45 s rhythm, so cards p50 14 s); same floor and cap
+ * call: statements waited 10 to 30 s for a later trigger or the 45 s rhythm, so cards p50 14 s); same floor and cap.
+ * 2 s since 4 s did not bring cards close enough (live: from arrival p50 3.3 to 5.5 s)
  */
-export const STALE_LINE_MS = 4_000
+export const STALE_LINE_MS = 2_000
 /** early lines flow when one reached the engine this recently */
 export const EARLY_FLOW_MS = 15_000
 

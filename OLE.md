@@ -108,7 +108,7 @@ Anonymizing is a best effort from the names Ole has: read the file before you sh
 
 The replay also measures time to card the way a live call does (`latency.ts`, the same `onCard` attribution as `session.ts`), so its numbers read against the end-of-call `ole timing:` line: the summary ends with a `timing:` line (cards p50/p95 from said and from arrival, by fast and usual turns, heard by partial and final, turns and how long their oldest line waited), and `--json` has it as `timing`.
 
-A call exported since then replays at its own pace: each early line is pushed as early at the moment it reached Ole, each final arrives when it did and stands in for the early lines it replaced (`engine.replace`, with each early line's `endMs` for its tail), as `session.ts` does. The export sets `staleMs` to the app's (4 s). An older fixture has no arrival times: its lines arrive at their start, as before.
+A call exported since then replays at its own pace: each early line is pushed as early at the moment it reached Ole, each final arrives when it did and stands in for the early lines it replaced (`engine.replace`, with each early line's `endMs` for its tail), as `session.ts` does. The export sets `staleMs` to the app's (`STALE_LINE_MS`, 2 s; was 4 s). An older fixture has no arrival times: its lines arrive at their start, as before.
 
 To try an engine change against a real call without a model:
 

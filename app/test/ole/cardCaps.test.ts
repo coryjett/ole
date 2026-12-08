@@ -215,15 +215,14 @@ describe('a monologue card in about 4 to 6 s (#198, session, fake timers)', () =
       s.reading({ meetingId: ID, track: 'them', chunkStartMs: 20_000, endMs: end, words: words(said, 20_000).filter(w => w.startMs < end), speaker: null })
     }
     await to(30_000)
-    // its final: replaces the early lines; the second one no turn read yet, so one turn reads the words after the first
-    // (the final's tail), never the whole final again
+    // its final: replaces the early lines; never read again whole, and never a second fast turn about its start. Every
+    // part of it reaches one turn: an early line no turn read yet goes as the final's tail (#198)
     const turnsBefore = turns.length
     s.segment({ meetingId: ID, track: 'them', text: said, startMs: 20_000, endMs: 26_200 })
     await to(40_000)
-    expect(turns.length).toBe(turnsBefore + 1)
-    const part = users.at(-1)!.split('give bullets for this part):\n')[1]
-    expect(part).toContain('spring and the scheduling has been rough since then honestly')
-    expect(part).not.toContain('batch jobs to Nomad')
+    const newPart = (u: string) => u.split('give bullets for this part):\n')[1] ?? ''
+    for (const u of users.slice(turnsBefore)) expect(newPart(u)).not.toContain('batch jobs to Nomad')
+    expect(users.filter(u => newPart(u).includes('rough since then'))).toHaveLength(1)
     s.meetingStopped(ID)
     const fast = saved?.timing?.cards?.byPath?.fast
     expect(fast?.count).toBe(1)

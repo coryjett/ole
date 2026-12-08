@@ -21,7 +21,7 @@ const call = (settings: ReplayFixture['settings'] = {}): ReplayFixture =>
 
 describe('card timing in the replay (#198)', () => {
   it('the defaults it is checked against', () => {
-    expect([FAST_MIN_MS, FAST_EARLY_MIN_MS, STALE_LINE_MS, STUB_LATENCY_MS]).toEqual([3_000, 1_500, 4_000, 1_500])
+    expect([FAST_MIN_MS, FAST_EARLY_MIN_MS, STALE_LINE_MS, STUB_LATENCY_MS]).toEqual([3_000, 1_500, 2_000, 1_500])
   })
 
   it('staleMs 4000 under the stub: a statement waits 4 s from its arrival, then the model takes 1.5 s', async () => {
