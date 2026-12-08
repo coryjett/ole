@@ -28,6 +28,7 @@ import { createTopicTracker, type TopicTracker } from './topics'
 import { buildReplayFixture, exportFileName } from './replayExport'
 import { cleanOrg, matchedOrg, titleWithOrg } from './orgTitle'
 import { createLiveLookup, liveTimeoutOf } from './liveLookup'
+import { createEarlyLines, type LiveReading } from './earlyLines'
 import { buildLocalStore, capturing, usable } from './prefetch'
 import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
 import { createAccountStore, freshMsOf, retentionDaysOf, type StoredEntry } from './accountStore'
@@ -70,6 +71,11 @@ export const TERMS_REBUILD_DELAY_MS = 10_000
 
 /** a question is cut to this */
 const QUESTION_MAX = 500
+/** an early line (#198) a final stands in for may start this much before the final does (its times are a reading's guess) */
+const EARLY_SLACK_MS = 1_000
+/** early lines whose final never came (a failed or dropped chunk) are let go this long after they end, or past this many */
+const EARLY_KEEP_MS = 60_000
+const EARLY_WAITING_MAX = 50
 const ID = /^[0-9a-f-]{36}$/i
 
 /**
@@ -93,7 +99,13 @@ export type OleSession = {
    * notes (#168). '' for the live call, an unknown id or a call where Ole kept nothing
    */
   notesInput(meetingId: string): string
-  segment(seg: { meetingId: string; track: 'me' | 'them'; speaker?: string | null; text: string; startMs: number }): void
+  /** a final transcript line; endMs: where it ends, so it stands in for the early lines of its stretch (#198) */
+  segment(seg: { meetingId: string; track: 'me' | 'them'; speaker?: string | null; text: string; startMs: number; endMs?: number }): void
+  /**
+   * the other side's live words of the chunk being spoken (#198): short early lines are cut from them (earlyLines.ts)
+   * and reach the bullets' fast triggers and the proactive moments seconds before the final line does
+   */
+  reading(r: LiveReading): void
   bulletsOf(id: string): OleBullet[]
   /** hands over the host's own model for Prepare once it exists (#5; Yogurt: its notes queue) */
   setLocal(run: LocalRun): void
@@ -254,6 +266,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   let latency: LatencyRecorder | null = null
   /** when each transcript line reached Ole, for time to card (#198) */
   const arrivals = new WeakMap<TranscriptLine, number>()
+  /** early lines (#198): cut from live words, waiting for the final line that stands in for them */
+  const early = createEarlyLines({ now: () => host.clock.now() })
+  let earlyWaiting: Array<{ line: TranscriptLine; track: 'me' | 'them'; startMs: number; endMs: number }> = []
   /** Prepare's own lookups while it runs, the seed of the call's local store (#198) */
   let capture: LocalEntry[] | null = null
   /** the call's transcript in increments, for other modules to follow (#198) */
@@ -1083,6 +1098,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       // each bullets turn is kept with the call, on this Mac, for Export for replay (#70); lookups go through the live
       // layer (#198): local first, short timeouts, measured
       live.newCall(); finder.newCall()
+      early.reset(); earlyWaiting = []
       recorder = !liveBlocked() ? createTurnRecorder({ chat, callTool: (name, argsJson) => live.call(name, argsJson) }) : null
       latency = recorder ? createLatencyRecorder() : null
       if (prepared?.local) latency?.prefetch(prepared.local.prefetch)
@@ -1208,13 +1224,37 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       const came = host.clock.now()
       arrivals.set(line, came)
       // how long after it was said the line reached Ole (#198): its length, the pause that ends it, the transcription
-      if (callStartedAt !== null) latency?.heard(came - (callStartedAt + seg.startMs))
-      engine.push(line)
+      if (callStartedAt !== null) latency?.heard(came - (callStartedAt + seg.startMs), 'final')
+      // the early lines of this stretch (#198): the final stands in for them
+      const endMs = seg.endMs ?? Number.POSITIVE_INFINITY
+      const covers = (e: { track: string; startMs: number }) => e.track === seg.track && e.startMs >= seg.startMs - EARLY_SLACK_MS && e.startMs < endMs
+      const replaced = earlyWaiting.filter(covers).map(e => e.line)
+      earlyWaiting = earlyWaiting.filter(e => !covers(e) && e.endMs >= seg.startMs - EARLY_KEEP_MS)
+      early.final(seg.track, seg.startMs, Number.isFinite(endMs) ? endMs : seg.startMs)
+      if (replaced.length) engine.replace(replaced, line)
+      else engine.push(line)
       summarizer?.push(line)
       topics?.push(line)
       enricher?.push(line, seg.track === 'me')
-      proactive?.push(line, seg.track === 'me')
+      proactive?.push(line, seg.track === 'me', replaced.length ? { replaces: replaced } : {})
       resolver?.push(line, seg.track === 'me')
+    },
+    reading(r) {
+      if (!r || r.meetingId !== meetingId || !engine || r.track !== 'them' || !Array.isArray(r.words)) return
+      let lines: ReturnType<typeof early.reading> = []
+      try { lines = early.reading(r) } catch (e) { host.log.warn('cutting an early line failed', e); return }
+      for (const e of lines) {
+        const heard = e.speaker || 'Them'
+        const line = { speaker: renamed.get(heard) ?? heard, text: e.text, startMs: e.startMs }
+        const came = host.clock.now()
+        arrivals.set(line, came)
+        if (callStartedAt !== null) latency?.heard(came - (callStartedAt + e.startMs), 'partial')
+        earlyWaiting.push({ line, track: e.track, startMs: e.startMs, endMs: e.endMs })
+        if (earlyWaiting.length > EARLY_WAITING_MAX) earlyWaiting.shift()
+        // the bullets' fast triggers and the proactive moments, now; the summary, topics, names and the enricher wait for the final
+        engine.push(line)
+        proactive?.push(line, false, { early: true })
+      }
     },
     meetingStopped(id) {
       if (id !== meetingId) return
@@ -1238,6 +1278,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       if (latency) console.info(timingLine(timing))
       latency = null
       live.newCall(); finder.newCall()
+      early.reset(); earlyWaiting = []
       const memory = { ...(summarizer?.memory() ?? EMPTY_MEMORY), ...(directions.length ? { directions } : {}),
         ...(corrections.length ? { corrections } : {}), ...(finalTopics.length ? { topics: finalTopics } : {}), ...(timing ? { timing } : {}) }
       directions = []

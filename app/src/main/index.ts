@@ -709,6 +709,8 @@ app.whenReady().then(() => {
     nameOf: (id, a, b) => callNames.nameFor(id, a, b),
     refresh: (id) => { win?.webContents.send('transcript:speakers', id); sendWidgetTranscript('transcript:speakers', id) },
     sendPartial: (part) => { win?.webContents.send('transcript:partial', part); sendWidgetTranscript('transcript:partial', part) },
+    // the other side's live words: Ole's early lines, seconds before the final (#198)
+    sendReading: (r) => ole.reading(r),
     warn: (code) => tell({ t: 'warn', code }), pidFile: join(userDataDir(), 'whisper-server.pid'),
     // English only (the default) or Multi-language, read on each chunk so the footer's picker counts at once
     spoken: () => spokenSetting(loadSettings(settingsFile)),

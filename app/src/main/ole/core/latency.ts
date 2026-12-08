@@ -44,8 +44,8 @@ export type LookupTier = 'local' | 'index' | 'docs' | 'server' | 'slow'
 export type LatencyRecorder = {
   /** a bullet shown: ms from the line it is about, ms from that line reaching Ole, whether it is a Right now card, and what made it */
   card(ms: number, fromArrivalMs: number | null, now: boolean, path?: CardPath): void
-  /** a line reached Ole this long after it was said (its start on the call) */
-  heard(ms: number): void
+  /** a line reached Ole this long after it was said (its start on the call); partial: an early line, before its final (#198) */
+  heard(ms: number, path?: 'partial' | 'final'): void
   /** a bullets turn ended */
   turn(t: TurnTiming): void
   /** a lookup through the entry point found something in this tier */
@@ -70,7 +70,7 @@ export function createLatencyRecorder(): LatencyRecorder {
   }
   const cards: number[] = [], cardsArrival: number[] = [], bullets: number[] = [], summary: number[] = [], topics: number[] = []
   const byPath: Record<CardPath, number[]> = { turn: [], fast: [], proactive: [] }
-  const heard: number[] = []
+  const heard: number[] = [], heardPartial: number[] = []
   const turns = { count: 0, fast: 0, failed: 0, ms: [] as number[], first: [] as number[], lookups: [] as number[], waited: [] as number[], promptChars: [] as number[] }
   const tiers: Record<LookupTier, number> = { local: 0, index: 0, docs: 0, server: 0, slow: 0 }
   const mcp = new Map<string, { server: string; tool: string; ms: number[]; timeouts: number; errors: number; cacheHits: number; storeHits: number }>()
@@ -88,7 +88,7 @@ export function createLatencyRecorder(): LatencyRecorder {
       if (fromArrivalMs !== null) push(cardsArrival, fromArrivalMs)
       if (path && byPath[path]) push(byPath[path], ms)
     },
-    heard: ms => push(heard, ms),
+    heard: (ms, path) => push(path === 'partial' ? heardPartial : heard, ms),
     turn(t) {
       turns.count++
       if (t.fast) turns.fast++
@@ -138,6 +138,8 @@ export function createLatencyRecorder(): LatencyRecorder {
         t.cards = { ...c, within: cards.filter(ms => ms <= CARD_TARGET_MS).length, ...(cardsArrival.length ? { fromArrival: stat(cardsArrival)! } : {}), ...(Object.keys(paths).length ? { byPath: paths } : {}) }
       }
       const h = stat(heard); if (h) t.heard = h
+      const hp = stat(heardPartial)
+      if (hp) t.heardBy = { partial: hp, ...(h ? { final: h } : {}) }
       if (turns.count) {
         const opt = (k: 'first' | 'lookups' | 'waited' | 'promptChars') => { const st = stat(turns[k]); return st ? { [k]: st } : {} }
         t.turns = { count: turns.count, fast: turns.fast, failed: turns.failed, ms: stat(turns.ms)!, ...opt('first'), ...opt('lookups'), ...opt('waited'), ...opt('promptChars') }
@@ -183,6 +185,11 @@ export function savedTiming(v: unknown): OleCallTiming | undefined {
     t.cards = { ...cards, within: Math.min(cards.count, num(c.within) ?? 0), ...(from ? { fromArrival: from } : {}), ...(Object.keys(paths).length ? { byPath: paths } : {}) }
   }
   const heard = statOf(o.heard); if (heard) t.heard = heard
+  const hb = o.heardBy && typeof o.heardBy === 'object' && !Array.isArray(o.heardBy) ? o.heardBy as Record<string, unknown> : null
+  if (hb) {
+    const partial = statOf(hb.partial), final = statOf(hb.final)
+    if (partial || final) t.heardBy = { ...(partial ? { partial } : {}), ...(final ? { final } : {}) }
+  }
   const tu = o.turns && typeof o.turns === 'object' && !Array.isArray(o.turns) ? o.turns as Record<string, unknown> : null
   const tms = tu ? statOf(tu.ms) : undefined
   if (tu && tms && num(tu.count)) {
@@ -234,7 +241,9 @@ export function timingLine(t: OleCallTiming | undefined): string {
     parts.push(`cards p50 ${secs(c.p50Ms)} p95 ${secs(c.p95Ms)} (${c.within}/${c.count} within ${secs(CARD_TARGET_MS)})`
       + `${c.fromArrival ? `, from arrival p50 ${secs(c.fromArrival.p50Ms)}` : ''}${paths.length ? `, by ${paths.join(', ')}` : ''}`)
   }
-  if (t.heard) parts.push(`heard p50 ${secs(t.heard.p50Ms)} p95 ${secs(t.heard.p95Ms)}`)
+  // by path only when there were early lines (#198): the line reads as before otherwise
+  const by = (['partial', 'final'] as const).flatMap(k => { const st = t.heardBy?.[k]; return st && t.heardBy?.partial ? [`${k} ${st.count} p50 ${secs(st.p50Ms)} p95 ${secs(st.p95Ms)}`] : [] })
+  if (t.heard || by.length) parts.push(`heard${t.heard ? ` p50 ${secs(t.heard.p50Ms)} p95 ${secs(t.heard.p95Ms)}` : ''}${by.length ? `${t.heard ? ',' : ''} by ${by.join(', ')}` : ''}`)
   if (t.turns) {
     const u = t.turns
     parts.push(`turns ${u.count} (${u.fast} fast${u.failed ? `, ${u.failed} failed` : ''}) p50 ${secs(u.ms.p50Ms)} p95 ${secs(u.ms.p95Ms)}`

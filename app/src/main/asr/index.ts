@@ -5,7 +5,7 @@ import { onMeetingStart, onMeetingStop } from '../meeting'
 import { isFake } from '../paths'
 import { feedRecording } from './backfill'
 import type { Meeting, Segment, Store } from '../store'
-import { createPipeline, type Pipeline } from './pipeline'
+import { createPipeline, type LiveReading, type Pipeline } from './pipeline'
 import { echoConfidence } from './echo'
 import { appleSpeechAvailable, installSpeechLocale, readSpeechLocales, speechDisagrees, speechFits, wantedSpeechLocale, type SpeechHost, type SpeechLocales } from './appleSpeech'
 import { whisperLanguage, type Spoken } from '../../shared/spoken'
@@ -170,6 +170,8 @@ export function hookTranscription(p: {
   refresh?: (meetingId: string) => void
   /** a quick reading of what is being said right now; none: no partials */
   sendPartial?: (part: TranscriptPartial) => void
+  /** Ole (#198): the other side's live words of a live recording, for the call companion's early lines */
+  sendReading?: (r: LiveReading) => void
   /** for tests: how long a me line waits for the echo check, and the extra wait while their line is on its way */
   holdMs?: number
   extraWaitMs?: number
@@ -266,7 +268,7 @@ export function hookTranscription(p: {
       }, emitPartial: options?.save || !p.sendPartial ? undefined : part => {
         if (s.live && part.text.trim()) s.live.quietSince = Date.now()
         p.sendPartial?.(part)
-      }, holdMs: p.holdMs, extraWaitMs: p.extraWaitMs, onWarn: warnOnce,
+      }, emitReading: options?.save || !p.sendReading ? undefined : r => p.sendReading?.(r), holdMs: p.holdMs, extraWaitMs: p.extraWaitMs, onWarn: warnOnce,
         nameOf: (a, b) => p.store.meeting?.(id)?.source === 'audio-file' ? AUDIO_SPEAKER : p.nameOf?.(id, a, b) ?? previousSpeaker(priorSegments,'them',a,b),
         respell: (t) => { const m = p.store.meeting?.(id); return m ? respell(t, meetingWords(m)) : t } }) : null,
     }

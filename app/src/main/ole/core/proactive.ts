@@ -29,9 +29,14 @@ export const PROACTIVE_PER_MINUTE = 4
 /** lookups running at once, and moments waiting for a slot; past that a moment is dropped (counted as capped) */
 const RUNNING_MAX = 2
 const WAITING_MAX = 4
-/** a moment still waiting this long after it was said is no longer "now": dropped (capped) */
+/**
+ * a moment still waiting this long after its line reached Ole is no longer "now": dropped (capped). Timed from arrival
+ * (#198): a 15 s line reached Ole some 16 s after it started, so timing from the start dropped it on arrival
+ */
 export const STALE_MS = 15_000
-/** a slow source's late answer still makes a card up to this long after the moment */
+/** and never later than this after its line started, however late the line came */
+export const STALE_MAX_MS = 30_000
+/** a slow source's late answer still makes a card up to this long after the line reached Ole (within STALE_MAX_MS of its start) */
 export const LATE_CARD_MS = 20_000
 /** moments taken from one line */
 const MOMENTS_PER_LINE = 2
@@ -424,8 +429,13 @@ export function momentOfHint(h: Hint, o: { names?: readonly string[]; competitor
 }
 
 export type Proactive = {
-  /** a transcript line as it reaches Ole; own: the user's own track (never makes a moment, still counts for trends) */
-  push(line: TranscriptLine, own?: boolean): void
+  /**
+   * a transcript line as it reaches Ole; own: the user's own track (never makes a moment, still counts for trends).
+   * early (#198): a line cut from live words before its final (earlyLines.ts): moments only, trends wait for the final.
+   * replaces: the early lines a final stands for: a moment they already took (same kind and term, or any question) is
+   * not taken again
+   */
+  push(line: TranscriptLine, own?: boolean, o?: { early?: boolean; replaces?: readonly TranscriptLine[] }): void
   /**
    * moments the bullets reply named that the string rules missed (at most HINTS_PER_TURN a turn): the same queue, caps,
    * dedupe and staleness as a line's own moments, timed from the line each is about
@@ -466,6 +476,12 @@ export function createProactive(o: {
   const log = o.log ?? ((l: string) => console.info(l))
   const arrived = new WeakMap<TranscriptLine, number>()
   const saidAt = (l: TranscriptLine) => { try { const t = o.saidAt?.(l); if (typeof t === 'number' && Number.isFinite(t)) return t } catch { /* the default */ } return arrived.get(l) ?? now() }
+  /** when a line reached Ole; a line never pushed here (a hint about one) counts from when it was said */
+  const arrivedAt = (l: TranscriptLine) => arrived.get(l) ?? saidAt(l)
+  /** still "now" (#198): within `ms` of reaching Ole, and within STALE_MAX_MS of being said */
+  const fresh = (l: TranscriptLine, ms: number) => { const t = now(); return t - arrivedAt(l) <= ms && t - saidAt(l) <= STALE_MAX_MS }
+  /** the moments each early line took (#198), by kind and term, so its final does not take them again */
+  const earlyTook = new WeakMap<TranscriptLine, Array<{ kind: LookupKind; term: string }>>()
   const count = (e: Parameters<LatencyRecorder['proactive']>[0], ms?: number) => { try { o.recorder?.()?.proactive(e, ms) } catch { /* never breaks a lookup */ } }
   let stopped = false, seq = 0, running = 0
   let recent: number[] = []
@@ -527,7 +543,7 @@ export function createProactive(o: {
 
   const run = async (m: Moment, ahead?: true) => {
     if (stopped) return
-    if (!ahead && now() - saidAt(m.line) > STALE_MS) { count('stale'); return }
+    if (!ahead && !fresh(m.line, STALE_MS)) { count('stale'); return }
     if (!slot(!!ahead)) { count('capped'); return }
     count(ahead ? 'prefetch' : 'lookup')
     let found: Found
@@ -542,7 +558,7 @@ export function createProactive(o: {
       const lates = found.hits.filter(h => h.slow).flatMap(h => { const p = o.late?.(h.name, h.argsJson); return p ? [p.then(result => ({ ...h, result, slow: undefined }))] : [] })
       const got = (await Promise.allSettled(lates)).flatMap(r => r.status === 'fulfilled' && r.value.result ? [r.value as FoundHit] : [])
       if (stopped) return
-      if (got.length) { kept.push({ ...found, hits: got }); if (now() - saidAt(m.line) <= LATE_CARD_MS) picked = pickCard(m, got, { context: o.context(), shown: o.shown().map(b => b.text) }) }
+      if (got.length) { kept.push({ ...found, hits: got }); if (fresh(m.line, LATE_CARD_MS)) picked = pickCard(m, got, { context: o.context(), shown: o.shown().map(b => b.text) }) }
     }
     if (picked) await deliver(m, picked)
     else count('quiet')
@@ -629,14 +645,19 @@ export function createProactive(o: {
   }
 
   return {
-    push(line, own = false) {
+    push(line, own = false, p = {}) {
       if (stopped || !line.text.trim()) return
       if (!arrived.has(line)) arrived.set(line, now())
-      try { trend(line, own) } catch { /* trends never break a line */ }
+      // an early line's words come again in its final: trends count the final only
+      if (!p.early) try { trend(line, own) } catch { /* trends never break a line */ }
       let moments: Moment[] = []
       try {
         moments = momentsIn(line, { own, productTerms: o.productTerms?.(), competitorTerms: o.competitorTerms?.(), names: o.names?.() ?? [], material: o.material?.() ?? '' })
       } catch { moments = [] }
+      // what the early lines of this stretch already took (#198): a question there is the same question, worded as the final words it
+      const before = (p.replaces ?? []).flatMap(l => earlyTook.get(l) ?? [])
+      moments = moments.filter(m => !before.some(b => b.kind === m.kind && (m.kind === 'question' || b.term.toLowerCase() === m.term.toLowerCase())))
+      if (p.early) earlyTook.set(line, moments.map(m => ({ kind: m.kind, term: m.term })))
       for (const m of moments) take(m)
     },
     hint(hints) {
