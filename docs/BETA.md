@@ -6,7 +6,7 @@
 
 - **Records your calls.** Your voice and the call audio, transcribed as people talk, with a summary afterwards.
 - **Briefs you and helps live.** A briefing before each calendar meeting, and Right now cards during the call.
-- **Uses your MCP servers for context.** It looks up the accounts, tickets and past calls your MCP endpoints know about, read-only, for briefings, cards and chat answers.
+- **Uses your MCP servers for context.** It can look up anything your MCP servers' read-only tools cover (docs, tickets, code, a CRM, a wiki), for briefings, cards and chat answers.
 - **Keeps everything encrypted on your Mac.** Database, recordings and saved keys are encrypted at rest.
 
 ## 2. Install
@@ -77,11 +77,12 @@
 - **Green test** reads **Connected: N read-only tools**. **Show tools** lists them.
 - **Order matters:** use the arrows to put the server that knows your accounts first.
 - **Switch** a server off without removing it.
-- **Any MCP server** you already use works; none is required.
+- **Any MCP server** you already use works, on any topic; none is required.
+- **Read-only:** Ole only calls tools the server marks read-only, or that are named like a read (`get_`, `list_`, `search_`) and not marked destructive. During a call it uses only lookup tools (search, get, find, list and similar).
 
 **What Ole uses them for:**
 
-- **Context only:** matching a meeting to its account, the briefing, Right now cards, **Go deeper** and chat answers.
+- **Context only:** matching a meeting to the organization it is with, the briefing, Right now cards, **Go deeper** and chat answers.
 - **Never your calendar:** meetings come only from Google Calendar or the Mac Calendar, never from an MCP server.
 - **Read-only tools only.**
 - **Needs OpenAI or a Custom server** as the Assistant. With Local, Ole doesn't call these servers.
