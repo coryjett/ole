@@ -43,6 +43,8 @@ export type OleSettings = {
   oleProductTerms?: string[]
   /** competitors' names, so a mention becomes a Watch card (#198 part 4, proactive.ts); the person's own list */
   oleCompetitorTerms?: string[]
+  /** each MCP server's live lookup times and timeouts on its last calls (serverSpeed.ts), by server id; numbers only */
+  oleMcpSpeed?: Record<string, import('./serverSpeed').SpeedCall[]>
 }
 
 /** the host's settings, read fresh on each call so a change applies at once */

@@ -111,7 +111,7 @@ it('a server pointed at a new address loses its key; a path change on the same o
 it('test runs the injected tester with the server and its key', async () => {
   setServers(file, [{ id: 'crm', name: 'CRM', url: 'https://a.example/mcp' }])
   writeSecret(file, 'mcp:crm', 'crm-key-123456')
-  expect(await call('ole:servers:test', 'crm')).toEqual({ ok: true, tools: 3 })
+  expect(await call('ole:servers:test', 'crm')).toEqual({ ok: true, tools: 3, listMs: expect.any(Number) })
   expect(test).toHaveBeenCalledWith({ id: 'crm', name: 'CRM', url: 'https://a.example/mcp', enabled: true }, 'crm-key-123456')
 })
 

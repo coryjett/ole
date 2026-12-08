@@ -29,6 +29,7 @@ import { buildReplayFixture, exportFileName } from './replayExport'
 import { cleanOrg, matchedOrg, titleWithOrg } from './orgTitle'
 import { createLiveLookup, liveTimeoutOf } from './liveLookup'
 import { createToolBench } from './toolBench'
+import { createSpeedTally, saveCallSpeed, type SpeedTally } from './serverSpeed'
 import { createEarlyLines, type LiveReading } from './earlyLines'
 import { buildLocalStore, capturing, usable } from './prefetch'
 import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
@@ -244,6 +245,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   const bench = createToolBench({ now: () => host.clock.now() })
   /** what a live turn, Ask and the finder may use: the live tools but the benched ones */
   const callTools = () => bench.usable(liveTools())
+  /** the call's live lookups by server, kept for Settings when it ends (serverSpeed.ts); null between calls */
+  let speed: SpeedTally | null = null
   /** calendar events already auto-prepared */
   const autoDone = new Set<string>()
   let answers: OleAnswer[] = []
@@ -397,7 +400,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     after: (ms, fn) => host.clock.after(ms, fn),
     timeoutMs: () => liveTimeoutOf(host.settings.get()),
     recorder: () => latency,
-    onEvent: (name, event) => bench.outcome(name, event),
+    onEvent: (name, event, ms) => { bench.outcome(name, event); speed?.event(tools.find(t => t.name === name)?.serverId ?? '', event, ms) },
   })
   /** the one lookup entry point by kind (#198, finder.ts): Go deeper today, proactive lookups later */
   /** names Ole knows for this call: never in a docs search, never looked up as someone new */
@@ -1111,6 +1114,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       early.reset(); earlyWaiting = []
       recorder = !liveBlocked() ? createTurnRecorder({ chat, callTool: (name, argsJson, opts) => live.call(name, argsJson, opts) }) : null
       latency = recorder ? createLatencyRecorder() : null
+      speed = recorder ? createSpeedTally() : null
       if (prepared?.local) latency?.prefetch(prepared.local.prefetch)
       /** when a line was said, on the host's clock: the call's start plus its time in the call, never after it reached Ole */
       const saidAt = (l: TranscriptLine) => { const said = (callStartedAt ?? host.clock.now()) + l.startMs; const came = arrivals.get(l); return came === undefined ? said : Math.min(said, came) }
@@ -1292,6 +1296,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       const timing = latency?.timing()
       if (latency) console.info(timingLine(timing))
       latency = null
+      // each server's speed on this call, for its row in Settings (serverSpeed.ts)
+      if (speed) try { saveCallSpeed(host.settings, speed, host.clock.now()) } catch (e) { host.log.warn('keeping the servers\' speed failed', e) }
+      speed = null
       live.newCall(); finder.newCall(); bench.newCall()
       early.reset(); earlyWaiting = []
       const memory = { ...(summarizer?.memory() ?? EMPTY_MEMORY), ...(directions.length ? { directions } : {}),
