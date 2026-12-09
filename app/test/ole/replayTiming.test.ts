@@ -103,9 +103,11 @@ describe('card timing in the replay (#198)', () => {
   })
 
   it('the command line', () => {
-    expect(parseReplayArgs(['--stub', '--stale', '0,2000,4000', 'a.json'])).toEqual({ json: false, live: false, stub: 1_500, stale: [0, 2_000, 4_000], settings: {}, files: ['a.json'] })
+    // the lookup flags' defaults (#198): no profile, seed 1, the proactive path on, no grid, no comparison
+    const rest = { latency: [], profiles: {}, seed: 1, hit: null, proactive: true, rewriteMs: null, storeHit: null, grid: null, gridTop: 15, compare: null }
+    expect(parseReplayArgs(['--stub', '--stale', '0,2000,4000', 'a.json'])).toEqual({ json: false, live: false, stub: 1_500, stale: [0, 2_000, 4_000], settings: {}, files: ['a.json'], ...rest })
     expect(parseReplayArgs(['--stub-latency=2500', '--fast-min', '2000', '--fast-early-min=1000', '--min-interval', '30000', '--json', 'a.json', 'b.json']))
-      .toEqual({ json: true, live: false, stub: 2_500, stale: null, settings: { fastMinMs: 2_000, fastEarlyMinMs: 1_000, minIntervalMs: 30_000 }, files: ['a.json', 'b.json'] })
+      .toEqual({ json: true, live: false, stub: 2_500, stale: null, settings: { fastMinMs: 2_000, fastEarlyMinMs: 1_000, minIntervalMs: 30_000 }, files: ['a.json', 'b.json'], ...rest })
     expect(parseReplayArgs(['--live', '--stub', 'a.json'])).toEqual({ error: '--live and --stub: pick one' })
     expect(parseReplayArgs(['--stale', '0,x', 'a.json'])).toHaveProperty('error')
     expect(parseReplayArgs(['--bogus', 'a.json'])).toEqual({ error: 'unknown flag --bogus' })

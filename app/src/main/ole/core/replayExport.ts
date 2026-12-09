@@ -1,7 +1,7 @@
 // Ole: a saved meeting as a replay fixture (#70), in the format of the dev replay harness (#66, replayFormat.ts).
 // Pure: the session reads the meeting, the briefing and the recorded turns, this builds the file's content.
 import type { ReplayEarlyLine, ReplayFixture, ReplayLine, ReplayReply, ReplayToolCall } from './replayFormat'
-import type { RecordedLine, RecordedTurn } from './turnRecorder'
+import type { RecordedLine, RecordedLookup, RecordedTurn } from './turnRecorder'
 import { STALE_LINE_MS } from './bullets'
 import { englishGenericTitle, type GenericTitle } from './titles'
 
@@ -24,6 +24,12 @@ export type ExportInput = {
   lines?: RecordedLine[]
   /** when the call stopped, ms from its start (#198) */
   endMs?: number
+  /** every live lookup's outcome and time, numbers and tool names only (#198) */
+  lookups?: RecordedLookup[]
+  /** when the call stopped, epoch ms (#198) */
+  endedAt?: number
+  /** tools their server marked closed-world (#86) */
+  closedWorld?: string[]
   anonymize?: boolean
   /** the host's default-title check (OleHost.genericTitle); English by default */
   genericTitle?: GenericTitle
@@ -104,6 +110,8 @@ const toReply = (r: RecordedTurn['replies'][number], text: (s: string) => string
     name: c.name,
     ...(c.arguments ? { arguments: mapStrings(c.arguments, text) as Record<string, unknown> } : {}),
     ...(c.result !== undefined ? { result: text(c.result) } : {}),
+    // its time (#198): numbers only
+    ...(c.ms !== undefined ? { ms: c.ms } : {}), ...(c.slow ? { slow: true as const } : {}), ...(c.lateMs !== undefined ? { lateMs: c.lateMs } : {}), ...(c.chars !== undefined ? { chars: c.chars } : {}),
   })) } : {}),
   ...(r.error !== undefined ? { error: r.error } : {}),
   latencyMs: r.latencyMs,
@@ -155,10 +163,14 @@ export function buildReplayFixture(i: ExportInput): ReplayFixture {
     tools: [...i.tools],
     transcript: lines.map(s => ({ speaker: anon ? anon.speaker(lineSpeaker(s)) : lineSpeaker(s), text: text(s.text), startMs: s.startMs, ...(timed ? arrivalOf(s) : {}) })),
     ...(early.length ? { early } : {}),
-    turns: (i.turns ?? []).map(t => ({ replies: t.replies.map(r => toReply(r, text)) })),
+    turns: (i.turns ?? []).map(t => ({ replies: t.replies.map(r => toReply(r, text)), ...(timed ? { atMs: t.atMs } : {}) })),
     ...(endMs !== undefined && endMs > 0 ? { endMs } : {}),
     // a call with its lines kept ran with the waiting trigger (#241): the replay runs with it too
     ...(timed ? { settings: { staleMs: STALE_LINE_MS } } : {}),
+    // the call's lookups with their time and the tools' closed-world marks (#198): numbers and tool names only
+    ...(i.lookups?.length ? { lookups: i.lookups.map(l => ({ ...l })) } : {}),
+    ...(i.endedAt !== undefined ? { endedAt: i.endedAt } : {}),
+    ...(i.closedWorld?.length ? { closedWorld: [...i.closedWorld] } : {}),
   }
 }
 

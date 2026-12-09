@@ -65,6 +65,8 @@ export function createLiveLookup(o: {
   /** the timer the timeout waits on (the host's clock in the app; tests pass their own) */
   after?: (ms: number, fn: () => void) => void
   timeoutMs?: () => number
+  /** a quick lookup's budget, never longer than timeoutMs; QUICK_TIMEOUT_MS unless set (the replay's grid varies it) */
+  quickTimeoutMs?: number
   recorder?: () => LatencyRecorder | null
   /** each lookup's outcome by tool name, as measured, with a finished request's ms (toolBench.ts, serverSpeed.ts) */
   onEvent?: (name: string, event: McpEvent, ms?: number) => void
@@ -142,7 +144,7 @@ export function createLiveLookup(o: {
       opts?.signal?.throwIfAborted()
       const req = request(name, argsJson, key)
       const setting = o.timeoutMs?.() ?? LIVE_TIMEOUT_MS
-      const ms = opts?.quick ? Math.min(setting, QUICK_TIMEOUT_MS) : setting
+      const ms = opts?.quick ? Math.min(setting, o.quickTimeoutMs ?? QUICK_TIMEOUT_MS) : setting
       let settled = false
       const timedOut = new Promise<string>(resolve => after(ms, () => {
         if (settled) return

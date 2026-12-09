@@ -4,9 +4,22 @@
 import { callKey, type CallToolFn, type ChatFn, type TranscriptLine } from './bullets'
 import { classifyFailure, type FailureKind } from './replayFormat'
 import { RESULT_CAP } from './tools'
+import { SLOW_RESULT } from './liveLookup'
+import type { McpEvent } from './latency'
 
-/** a lookup the model asked for and what the server answered (absent when Ole refused it: a repeat, the rate, unknown) */
-export type RecordedToolCall = { name: string; arguments?: Record<string, unknown>; result?: string }
+/**
+ * a lookup the model asked for and what the server answered (absent when Ole refused it: a repeat, the rate, unknown).
+ * Numbers only besides (#198, for a replay of lookups with their time): ms until the turn had its answer, slow when
+ * the live timeout answered instead (the result is then SLOW_RESULT), lateMs when the slow request's own answer came,
+ * chars: the answer's length
+ */
+export type RecordedToolCall = { name: string; arguments?: Record<string, unknown>; result?: string; ms?: number; slow?: true; lateMs?: number; chars?: number }
+/**
+ * one live lookup of the call as liveLookup.ts measured it (#198): when, which tool, how it was answered and, for a
+ * request that finished, how long it took. Every live lookup (bullets, proactive, Go deeper, the chat), numbers and
+ * the tool's name only
+ */
+export type RecordedLookup = { atMs: number; name: string; event: McpEvent; ms?: number }
 /** one model reply: its content, its lookups, or the kind of failure (never the error text); latencyMs: how long it took */
 export type RecordedReply = { content?: string | null; toolCalls?: RecordedToolCall[]; error?: FailureKind; latencyMs: number }
 /** one bullets turn: when it started (ms from the start of the call) and the model's replies in order */
@@ -29,7 +42,21 @@ export type RecordedCall = {
   lines?: RecordedLine[]
   /** when the call stopped, ms from its start (#198) */
   endMs?: number
+  /** every live lookup's outcome and time (#198); absent on calls saved before, or with none */
+  lookups?: RecordedLookup[]
+  /** when the call stopped, epoch ms (#198): a replay finds the call's own timing line in the log by it */
+  endedAt?: number
+  /** the offered tools their server marked closed-world (openWorldHint false), which may get names (#86): a replay offers them as the call did */
+  closedWorld?: string[]
+  /**
+   * every live tool the call could offer (#198), names only: `tools` holds the ones its turns were offered, which since
+   * the live pick (pickLiveTools) is a few of them, so a replay picks from these instead
+   */
+  allTools?: string[]
 }
+
+/** live lookups kept per call (#198) */
+export const LOOKUPS_MAX = 3_000
 
 /** turns kept per call: about 3.75 hours at one turn every 45 s */
 export const TURNS_MAX = 300
@@ -52,11 +79,15 @@ const parseArgs = (json: string): Record<string, unknown> | undefined => {
   try { const v: unknown = json?.trim() ? JSON.parse(json) : {}; return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined } catch { return undefined }
 }
 
-export function createTurnRecorder(o: { chat: ChatFn; callTool: CallToolFn; now?: () => number; startedAt?: number; max?: number }): {
+export function createTurnRecorder(o: { chat: ChatFn; callTool: CallToolFn; now?: () => number; startedAt?: number; max?: number
+  /** a slow lookup's late answer (liveLookup.ts), to time it; none: lateMs is not kept */
+  late?: (name: string, argsJson: string) => Promise<string> | undefined }): {
   chat: ChatFn
   callTool: CallToolFn
   /** a line reached Ole (#198): atMs from the call's start; replaces: the early lines a final stood in for */
   line(l: { line: TranscriptLine; track: 'me' | 'them'; endMs?: number; atMs: number; early?: boolean; replaces?: readonly TranscriptLine[] }): void
+  /** one live lookup's outcome (liveLookup.ts onEvent): numbers and the tool's name only */
+  lookup(name: string, event: McpEvent, ms?: number): void
   /** a copy of what was recorded so far */
   recorded(): Omit<RecordedCall, 'version' | 'briefing'>
 } {
@@ -99,11 +130,27 @@ export function createTurnRecorder(o: { chat: ChatFn; callTool: CallToolFn; now?
     const turn = current
     const key = callKey(name, parseArgs(argsJson) ?? {})
     // the lookup belongs to the latest reply that asked for it and has no result yet
+    const t0 = now()
     const keep = (result: string) => {
       const c = turn?.replies.at(-1)?.toolCalls?.find(c => c.result === undefined && callKey(c.name, c.arguments ?? {}) === key)
-      if (c) c.result = result.slice(0, RESULT_KEEP)
+      if (!c) return
+      c.result = result.slice(0, RESULT_KEEP)
+      c.ms = Math.max(0, now() - t0)
+      c.chars = result.length
+      if (result !== SLOW_RESULT) return
+      c.slow = true
+      // the slow request's own answer, timed from the same start: what the server really took
+      const late = o.late?.(name, argsJson)
+      if (late) late.then(r => { c.lateMs = Math.max(0, now() - t0); c.chars = r.length }, () => { c.lateMs = Math.max(0, now() - t0) })
     }
     try { const result = await (opts ? o.callTool(name, argsJson, opts) : o.callTool(name, argsJson)); keep(result); return result } catch (e) { keep('lookup failed'); throw e }
+  }
+
+  const lookups: RecordedLookup[] = []
+  const lookup = (name: string, event: McpEvent, ms?: number) => {
+    if (lookups.length >= LOOKUPS_MAX) return
+    const m = typeof ms === 'number' && Number.isFinite(ms) ? Math.max(0, Math.round(ms)) : undefined
+    lookups.push({ atMs: Math.max(0, now() - startedAt), name: name.slice(0, 200), event, ...(m !== undefined ? { ms: m } : {}) })
   }
 
   const lines: RecordedLine[] = []
@@ -119,7 +166,8 @@ export function createTurnRecorder(o: { chat: ChatFn; callTool: CallToolFn; now?
       ...(l.early ? { early: true as const, speaker: l.line.speaker.slice(0, 200), text: cutWords(l.line.text, EARLY_TEXT_MAX) } : {}), ...(replaces.length ? { replaces } : {}) })
   }
 
-  return { chat, callTool, line, recorded: () => ({ tools: [...tools], turns: structuredClone(turns), ...(lines.length ? { lines: structuredClone(lines) } : {}) }) }
+  return { chat, callTool, line, lookup, recorded: () => ({ tools: [...tools], turns: structuredClone(turns), ...(lines.length ? { lines: structuredClone(lines) } : {}),
+    ...(lookups.length ? { lookups: structuredClone(lookups) } : {}) }) }
 }
 
 /** a saved ole-turns.json read back, keeping only well-formed parts; null for anything that is not one */
@@ -138,6 +186,8 @@ export function parseRecordedCall(v: unknown): RecordedCall | null {
           name: c.name.slice(0, 200),
           ...(c.arguments && typeof c.arguments === 'object' && !Array.isArray(c.arguments) ? { arguments: c.arguments } : {}),
           ...(typeof c.result === 'string' ? { result: c.result.slice(0, RESULT_KEEP) } : {}),
+          ...(msOf(c.ms) !== undefined ? { ms: msOf(c.ms) } : {}), ...(c.slow === true ? { slow: true as const } : {}),
+          ...(msOf(c.lateMs) !== undefined ? { lateMs: msOf(c.lateMs) } : {}), ...(msOf(c.chars) !== undefined ? { chars: msOf(c.chars) } : {}),
         })) : undefined
         return {
           ...(content !== undefined ? { content } : {}),
@@ -150,6 +200,10 @@ export function parseRecordedCall(v: unknown): RecordedCall | null {
   })
   const b = o.briefing && typeof o.briefing === 'object' ? o.briefing as Record<string, unknown> : null
   const lines = parseRecordedLines(o.lines)
+  const lookups = parseRecordedLookups(o.lookups)
+  const endedAt = msOf(o.endedAt)
+  const names = (v: unknown) => Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string').slice(0, 200).map(n => n.slice(0, 200)) : []
+  const closedWorld = names(o.closedWorld), allTools = names(o.allTools)
   const endMs = typeof o.endMs === 'number' && Number.isFinite(o.endMs) && o.endMs >= 0 ? o.endMs : undefined
   return {
     version: 1,
@@ -158,7 +212,25 @@ export function parseRecordedCall(v: unknown): RecordedCall | null {
     turns,
     ...(lines.length ? { lines } : {}),
     ...(endMs !== undefined ? { endMs } : {}),
+    ...(lookups.length ? { lookups } : {}),
+    ...(endedAt !== undefined ? { endedAt } : {}),
+    ...(closedWorld.length ? { closedWorld } : {}),
+    ...(allTools.length ? { allTools } : {}),
   }
+}
+
+const msOf = (x: unknown): number | undefined => typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.round(x) : undefined
+const EVENTS: readonly McpEvent[] = ['ok', 'error', 'timeout', 'cache', 'store']
+
+/** saved live lookups (#198) read back: well-formed ones only */
+function parseRecordedLookups(v: unknown): RecordedLookup[] {
+  if (!Array.isArray(v)) return []
+  return v.slice(0, LOOKUPS_MAX).flatMap((x): RecordedLookup[] => {
+    const o = x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : null
+    const atMs = msOf(o?.atMs), ms = msOf(o?.ms)
+    if (!o || atMs === undefined || typeof o.name !== 'string' || !EVENTS.includes(o.event as McpEvent)) return []
+    return [{ atMs, name: o.name.slice(0, 200), event: o.event as McpEvent, ...(ms !== undefined ? { ms } : {}) }]
+  })
 }
 
 /** saved lines (#198) read back: well-formed ones only, an early line with its words, a replaced index only of an earlier early line */

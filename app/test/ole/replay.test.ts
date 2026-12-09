@@ -8,8 +8,8 @@ const dir = join(__dirname, 'fixtures', 'replay')
 const fixture = (name: string): ReplayFixture => JSON.parse(readFileSync(join(dir, `${name}.json`), 'utf8'))
 /** the fixture on the usual 45 s rhythm only, fast turns (#79) off: the replies were recorded that way */
 const rhythm = (name: string): ReplayFixture => { const f = fixture(name); return { ...f, settings: { ...f.settings, fastMinMs: 0 } } }
-/** the summary without its timing line (#198), which the card timing tests check */
-const counts = (r: ReplayReport) => summarise(r).split('\n').filter(l => !l.startsWith('  timing:')).join('\n')
+/** the summary without its timing and lookup costs lines (#198), which the card timing and lookup tests check */
+const counts = (r: ReplayReport) => summarise(r).split('\n').filter(l => !l.startsWith('  timing:') && !/^ {2}lookups \d+ attempted/.test(l)).join('\n')
 
 describe('replaying saved calls (#66)', () => {
   it('a steady call: drops, repeats, unverified excerpts, an invented link and a wordy headline are all counted', async () => {
@@ -45,10 +45,12 @@ describe('replaying saved calls (#66)', () => {
     ].join('\n'))
     expect(r.timeline[2]).toEqual({ atMs: 90_000, back: 0, shown: 0, withoutSource: 0, repeated: 0, lookups: 0, failed: 'http 429' })
     // and the live timing line's turn numbers (#198): two 4 s replies, so 8 s to the first bullet
-    expect(summarise(r)).toMatch(/\n  timing: turns 7 \(0 fast, 1 failed\) p50 4\.0s p95 8\.0s, first bullet p50 8\.0s, waited p50 30\.0s, prompt p50 [\d.]+k chars, tools p50 2 \([\d.]+k chars\)$/)
+    expect(summarise(r)).toMatch(/\n  timing: turns 7 \(0 fast, 1 failed\) p50 4\.0s p95 8\.0s, first bullet p50 8\.0s, waited p50 30\.0s, prompt p50 [\d.]+k chars, tools p50 2 \([\d.]+k chars\); mcp 2 requests, worst p95 0\.0s, 0 timeouts, 0 local hits$/)
     // two model replies of 4 s each: the bullet lands 8 s after its turn started
     expect(r.shown.map(s => s.atMs)).toEqual([53_000, 143_000])
     expect(r.lookups).toEqual({ asked: 3, made: 2, refused: 1, unrecorded: 0 })
+    // the lookups through the live layer (#198): answered at once, as the fixture kept no times
+    expect(summarise(r)).toContain('\n  lookups 2 attempted, 0 benched, 0 not offered, 0 timed out, bench fired 0; cards 0 from a lookup, 0 without; model 9 requests (1.8 a minute); lookup times: at once\n')
   })
 
   it('a quiet call with no account: more turns than recorded answer empty and the long silence shows', async () => {

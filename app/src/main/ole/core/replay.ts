@@ -1,10 +1,17 @@
 // Ole: replay a saved call through the live bullets engine and measure what it shows (#66).
 // Dev only: scripts/ole-replay.mjs and the tests import this; nothing in the app does (a test pins that).
-import { callKey, createBulletsEngine, generalTools, hasMatchedRecord, parseBullets, type CallToolFn, type ChatFn, type ChatMessage, type ToolCall, type TranscriptLine } from './bullets'
+import { callKey, createBulletsEngine, EXCERPT_MATCH, generalTools, hasMatchedRecord, overlap, parseBullets, parseMoments, type CallToolFn, type ChatFn, type ChatMessage, type ToolCall, type TranscriptLine } from './bullets'
 import { isLiveTool } from './tools'
-import type { OleBullet, OleCallTiming, OleTool, PreparedContext } from './types'
+import type { LocalStore, OleBullet, OleCallTiming, OleTool, PreparedContext } from './types'
 import { classifyFailure, type FailureKind, type ReplayFixture, type ReplaySettings } from './replayFormat'
 import { createLatencyRecorder, timingLine } from './latency'
+import { createLiveLookup, LATE_TIMEOUT_MS, LIVE_TIMEOUT_MAX_MS, LIVE_TIMEOUT_MIN_MS, LIVE_TIMEOUT_MS, SLOW_RESULT } from './liveLookup'
+import { createToolBench, searchGroup } from './toolBench'
+import { createFinder, type Found, type LookupKind } from './finder'
+import { createProactive, urgentKey } from './proactive'
+import { mayGetNames } from './enrich'
+import { usable } from './prefetch'
+import { lookupModel, stubResult, type LookupModel } from './replayLookups'
 
 // the fixture format lives in replayFormat.ts, so the app's export (#70) can build fixtures without importing the harness
 export { classifyFailure, type FailureKind, type ReplayEarlyLine, type ReplayFixture, type ReplayLine, type ReplayReply, type ReplaySettings, type ReplayToolCall, type ReplayTurn } from './replayFormat'
@@ -35,6 +42,16 @@ export type ReplayReport = {
   shown: ShownBullet[]
   /** the live timing line's numbers (#198, latency.ts), measured as session.ts measures them; undefined when nothing was */
   timing?: OleCallTiming
+  /**
+   * lookups on the replay's clock (#198): requests through the live lookup layer (bullets and proactive), lookups the
+   * bench or the tool cap kept from a turn (the stub's recorded lookups) or from a proactive search, live timeouts,
+   * how often the bench fired; cards from a lookup (a turn that had a lookup's answer, a slow card its late answer
+   * filled in, a proactive card) and Right now cards without one; model requests a minute (bullets rounds, rewrites,
+   * details): the cost
+   */
+  costs?: { attempted: number; benched: number; cut: number; timedOut: number; benchFired: number; sourced: number; unsourced: number; modelCalls: number; callsPerMin: number
+    /** where the lookups' times came from */
+    latency: LookupModel['source']; unanchored: number }
 }
 
 /** the engine's per-turn log line (#59), parsed; null for anything else */
@@ -73,7 +90,11 @@ export function replaySettings(s: unknown): ReplaySettings {
   const o = s && typeof s === 'object' && !Array.isArray(s) ? s as Record<string, unknown> : {}
   const pick = (k: string, min: number, max: number) => typeof o[k] === 'number' && Number.isFinite(o[k]) ? { [k]: Math.min(max, Math.max(min, o[k] as number)) } : {}
   return { ...pick('minIntervalMs', 1_000, 600_000), ...pick('fastMinMs', 0, 600_000), ...pick('fastEarlyMinMs', 0, 600_000), ...pick('staleMs', 0, 600_000),
-    ...pick('windowMs', 10_000, 1_800_000), ...pick('maxLookupsPerMinute', 0, 20) }
+    ...pick('windowMs', 10_000, 1_800_000), ...pick('maxLookupsPerMinute', 0, 20),
+    ...pick('fastPerMinute', 1, 120), ...pick('fastEarlyPerMinute', 1, 120), ...pick('toolsMax', 1, 1_000),
+    ...pick('liveTimeoutMs', LIVE_TIMEOUT_MIN_MS, LIVE_TIMEOUT_MAX_MS), ...pick('quickTimeoutMs', 100, LIVE_TIMEOUT_MAX_MS),
+    ...pick('benchTimeouts', 0, 100), ...pick('benchMs', 0, 3_600_000), ...(typeof o.benchKeepLastSearch === 'boolean' ? { benchKeepLastSearch: o.benchKeepLastSearch } : {}),
+    ...pick('proactivePerMinute', 1, 24), ...pick('finderPerMinute', 1, 120) }
 }
 
 /** the stub model's default latency (#198 timing replays): about a fast turn's on a real call */
@@ -86,18 +107,106 @@ const LAST_FEW = 'Transcript (last few minutes):\n'
  * heard is the newest line from the other side in the part the turn sent; no card when the other side said nothing.
  * Only timing is measured with it: its card names no fact.
  */
-export function stubChat(o: { latencyMs: number; timers: { set(fn: () => void, ms: number): unknown } }): ChatFn {
+export function stubChat(o: { latencyMs: number; timers: { set(fn: () => void, ms: number): unknown }
+  /**
+   * the call's recorded lookups (#198): a turn whose new part has a plan's line asks that recorded turn's lookups, round
+   * by round, the tools the turn offers only (skipped: one it did not offer), then answers
+   */
+  plans?: StubPlan[]
+  /** the recorded replies' moments (#198 part 4): a turn whose new part has a moment's line names it, at most 2 a reply */
+  moments?: Array<{ kind: string; subject: string; heard: string }>
+  /**
+   * the recorded replies' Right now cards, by the words each heard (#198): when given, a turn gives a card only for a
+   * recorded card whose line is in its new part (each once), so the stub makes about as many cards as the call did
+   */
+  cards?: string[]
+  now?: () => number
+  skipped?: (name: string) => void
+  /** each card the stub gives, and whether a lookup answered the turn it came from */
+  answered?: (text: string, fromLookup: boolean) => void }): ChatFn {
   let n = 0
+  const usedPlans = new Set<StubPlan>(), usedMoments = new Set<number>(), usedCards = new Set<number>()
+  let current: { plan: StubPlan | null; moments: Array<{ kind: string; subject: string; heard: string }> } = { plan: null, moments: [] }
   return (req) => {
     const user = req.messages.filter(m => m.role === 'user').at(-1)?.content ?? ''
     const at = Math.max(user.lastIndexOf(NEW_PART), user.lastIndexOf(LAST_FEW))
     const part = at < 0 ? [] : user.slice(at).split('\n').slice(1)
-    const newest = part.map(l => l.match(/^\[[^\]]*\] ([^:]+): (.*)$/)).filter((m): m is RegExpMatchArray => !!m && m[1].trim().toLowerCase() !== 'me').at(-1)
-    const content = newest ? JSON.stringify({ bullets: [{ text: `Stub card ${++n}`, source: 'product docs', heard: newest[2].split(/\s+/).slice(0, 11).join(' '), act: true, type: 'say' }] }) : '{"bullets":[]}'
-    const answer = () => { req.onDelta?.(content); return { content } }
+    const parsed = part.map(l => l.match(/^\[[^\]]*\] ([^:]+): (.*)$/)).filter((m): m is RegExpMatchArray => !!m)
+    const step = req.messages.filter(m => m.role === 'assistant').length
+    if (step === 0) {
+      const said = parsed.map(m => m[2])
+      const has = (heard: string) => said.some(t => overlap(heard, t) >= EXCERPT_MATCH)
+      const plan = (o.plans ?? []).find(p => !usedPlans.has(p) && (p.anchor !== null ? has(p.anchor) : p.atMs !== undefined && o.now !== undefined && p.atMs <= o.now())) ?? null
+      if (plan) usedPlans.add(plan)
+      const moments: typeof current.moments = []
+      ;(o.moments ?? []).forEach((m, i) => { if (moments.length < 2 && !usedMoments.has(i) && has(m.heard)) { usedMoments.add(i); moments.push(m) } })
+      current = { plan, moments }
+    }
+    const offered = new Set((req.tools as Array<{ function?: { name?: string } }> | undefined ?? []).map(t => t.function?.name).filter((x): x is string => !!x))
+    const round = current.plan?.rounds[step]
+    let reply: { content: string | null; tool_calls?: ToolCall[] }
+    const calls = round ? round.filter(c => { if (offered.has(c.name)) return true; o.skipped?.(c.name); return false }) : []
+    if (calls.length) {
+      reply = { content: null, tool_calls: calls.map((c, i) => ({ id: `stub_${n}_${step}_${i}`, type: 'function' as const, function: { name: c.name, arguments: JSON.stringify(c.arguments ?? {}) } })) }
+    } else {
+      const theirs = parsed.filter(m => m[1].trim().toLowerCase() !== 'me').map(m => m[2])
+      // what the cards heard: the recorded cards whose line is here, else the newest line from the other side
+      let heards: string[]
+      if (o.cards) {
+        heards = []
+        o.cards.forEach((h, i) => { if (heards.length < 3 && !usedCards.has(i) && theirs.some(t => overlap(h, t) >= EXCERPT_MATCH)) { usedCards.add(i); heards.push(h) } })
+      } else heards = theirs.length ? [theirs.at(-1)!.split(/\s+/).slice(0, 11).join(' ')] : []
+      const fromLookup = req.messages.some(m => m.role === 'tool' && answeredWith(m.content ?? ''))
+      const bullets = heards.map(heard => {
+        const text = `Stub card ${++n}`
+        o.answered?.(text, fromLookup)
+        return { text, source: fromLookup ? 'a lookup' : 'product docs', heard, act: true, type: 'say' }
+      })
+      const moments = current.moments.length ? { moments: current.moments } : {}
+      reply = { content: JSON.stringify({ bullets, ...moments }) }
+    }
+    const answer = () => { if (reply.content && !reply.tool_calls) req.onDelta?.(reply.content); return reply }
     if (o.latencyMs <= 0) return Promise.resolve().then(answer)
     return new Promise(resolve => o.timers.set(() => resolve(answer()), o.latencyMs))
   }
+}
+
+/** a lookup's answer that a card could cite: not the slow text, a refusal, a failure or nothing found */
+const answeredWith = (r: string) => usable(r) && r !== SLOW_RESULT && !/^(?:not allowed:|lookup failed|no result|no results found)/i.test(r.trim()) && !r.startsWith(SLOW_RESULT)
+
+/** a recorded turn's lookups for the stub (#198): the line it was about (its cards' or moments' heard), or when it ran; each round's calls */
+export type StubPlan = { anchor: string | null; atMs?: number; rounds: Array<Array<{ name: string; arguments?: Record<string, unknown> }>> }
+
+/** the stub's plans from a fixture's recorded turns: each turn that made lookups; anchored by what its reply heard, else when it ran */
+export function stubPlans(fixture: ReplayFixture): { plans: StubPlan[]; unanchored: number } {
+  let unanchored = 0
+  const plans: StubPlan[] = []
+  for (const t of fixture.turns) {
+    const rounds = t.replies.filter(r => r.toolCalls?.length).map(r => r.toolCalls!.map(c => ({ name: c.name, ...(c.arguments ? { arguments: c.arguments } : {}) })))
+    if (!rounds.length) continue
+    const last = t.replies.at(-1)
+    const content = last?.bullets ? JSON.stringify({ bullets: last.bullets }) : last?.content ?? null
+    const anchor = parseBullets(content).find(b => b.heard)?.heard ?? parseMoments(content).find(m => m.heard)?.heard ?? null
+    if (anchor === null && t.atMs === undefined) { unanchored++; continue }
+    plans.push({ anchor, ...(t.atMs !== undefined ? { atMs: t.atMs } : {}), rounds })
+  }
+  return { plans, unanchored }
+}
+
+/** the words each recorded Right now card heard (#198), in order */
+export function recordedCards(fixture: ReplayFixture): string[] {
+  return fixture.turns.flatMap(t => { const r = t.replies.at(-1); return parseBullets(r?.bullets ? JSON.stringify({ bullets: r.bullets }) : r?.content ?? null).filter(b => b.act && b.heard).map(b => b.heard!) })
+}
+
+/** every moment the recorded replies named with the words heard (#198 part 4), in order */
+export function recordedMoments(fixture: ReplayFixture): Array<{ kind: string; subject: string; heard: string }> {
+  return fixture.turns.flatMap(t => t.replies.flatMap(r => parseMoments(r.content ?? null).flatMap(m => m.heard ? [{ kind: m.kind, subject: m.subject, heard: m.heard }] : [])))
+}
+
+/** the briefing as the call's local store (#198): one record per section, so the finder's local tier reads it as the live store's records */
+export function briefingStore(text: string): LocalStore {
+  const parts = text.split(/\n(?=#{1,6}\s)|\n\s*\n/).map(p => p.trim()).filter(p => p.length >= 20)
+  return { builtAt: 0, prefetch: { calls: 0, kept: parts.length, ms: 0 }, entries: parts.map((result, i) => ({ name: 'briefing__section', server: 'briefing', tool: 'section', args: { n: i }, result, at: 0 })) }
 }
 
 /** a clock and timers that only move when the replay moves them */
@@ -127,9 +236,11 @@ export function virtualClock() {
   }
 }
 
-const offered = (names: string[]): OleTool[] => names.map(name => {
+/** the fixture's tools as the app offers them; closedWorld: names their server marked openWorldHint false (#86), or all of them */
+const offered = (names: string[], closedWorld?: readonly string[] | 'all'): OleTool[] => names.map(name => {
   const [serverId, tool] = name.includes('__') ? [name.split('__')[0], name.split('__').slice(1).join('__')] : ['replay', name]
-  return { name, serverId, serverName: serverId, tool, description: `[${serverId}] ${tool}`, parameters: { type: 'object', properties: { query: { type: 'string' } } } }
+  const closed = closedWorld === 'all' || !!closedWorld?.includes(name)
+  return { name, serverId, serverName: serverId, tool, description: `[${serverId}] ${tool}`, parameters: { type: 'object', properties: { query: { type: 'string' } } }, ...(closed ? { openWorld: false } : {}) }
 })
 
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean).length
@@ -144,7 +255,26 @@ const median = (xs: number[]) => {
  * the model's latency run on the same clock, and the recording stops at endMs. With `chat`, a real model answers
  * instead of the recorded replies (the lookups still answer from the fixture).
  */
-export async function replayCall(fixture: ReplayFixture, opts: { chat?: ChatFn; stub?: { latencyMs?: number }; settings?: ReplaySettings } = {}): Promise<ReplayReport> {
+export type ReplayOptions = {
+  chat?: ChatFn
+  /** lookups: the stub asks the recorded lookups at the lines their turns were about (#198) */
+  stub?: { latencyMs?: number; lookups?: boolean }
+  settings?: ReplaySettings
+  /**
+   * lookups on the replay's clock (#198): how long each takes (replayLookups.ts lookupModel; default: the times the
+   * call recorded, else at once), through the live lookup layer with its timeouts and the tool bench, as session.ts
+   */
+  lookups?: LookupModel
+  /**
+   * the proactive path (#198 part 4) as session.ts wires it: moments from early and final lines and from the bullets
+   * replies, the finder (the briefing as the local store, then the docs and the servers' searches), the rewrite on the
+   * stub (rewriteMs, default 1.2 s) and the caps; the same string rules bring turns forward (urgentKey).
+   * closedWorld: which tools their server marked closed-world when the fixture does not say (default all)
+   */
+  proactive?: { rewriteMs?: number; closedWorld?: 'all' | 'none'; store?: boolean }
+}
+
+export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {}): Promise<ReplayReport> {
   const clock = virtualClock()
   // each line as the engine gets it (a fresh object, only its speaker, text and start), and when it reached Ole (#198):
   // its arrivalMs, else its startMs as before early lines were kept
@@ -161,12 +291,12 @@ export async function replayCall(fixture: ReplayFixture, opts: { chat?: ChatFn; 
   const lastFinal = events.filter(e => !e.early).at(-1)
   const endMs = fixture.endMs ?? (lastFinal?.at ?? 0) + 5_000
   const settings = replaySettings({ ...(fixture.settings ?? {}), ...(opts.settings ?? {}) })
-  const live = new Set<Promise<unknown>>()
+  const pending = new Set<Promise<unknown>>()
   const settle = async () => {
     for (;;) {
       await new Promise<void>(r => setImmediate(r))
-      if (!live.size) return
-      await Promise.allSettled([...live])
+      if (!pending.size) return
+      await Promise.allSettled([...pending])
     }
   }
 
@@ -182,9 +312,21 @@ export async function replayCall(fixture: ReplayFixture, opts: { chat?: ChatFn; 
     return m
   })
 
-  type Turn = { atMs: number; last: string | null; log?: Omit<TurnReport, 'atMs'>; fresh: OleBullet[] }
+  // recorded times of exact requests (#198): a slow one's own answer when it came, else when the turn had it
+  const recordedMs = new Map<string, number>()
+  for (const t of fixture.turns) for (const r of t.replies) for (const c of r.toolCalls ?? []) {
+    const ms = c.slow ? c.lateMs : c.ms
+    const key = callKey(c.name, c.arguments ?? {})
+    if (typeof ms === 'number' && !recordedMs.has(key)) recordedMs.set(key, ms)
+  }
+  // a recorded slow answer is the slow text, not what the server said: a replay answers it as unrecorded
+  const isSlowText = (r: string) => r.startsWith(SLOW_RESULT.slice(0, 30))
+
+  type Turn = { atMs: number; last: string | null; log?: Omit<TurnReport, 'atMs'>; fresh: OleBullet[]; answered: boolean }
   const turns: Turn[] = []
   let unrecordedTurns = 0, made = 0, unrecordedLookups = 0, callSeq = 0
+  let modelCalls = 0, attempted = 0, benchedLookups = 0, cut = 0, benchFired = 0
+  const stubCards = new Map<string, boolean>()
 
   const recorded: ChatFn = (req) => {
     const turn = turns.length - 1
@@ -209,27 +351,68 @@ export async function replayCall(fixture: ReplayFixture, opts: { chat?: ChatFn; 
     return new Promise((resolve, reject) => clock.timers.set(() => { try { resolve(answer()) } catch (e) { reject(e) } }, latency))
   }
 
-  const stub = opts.chat ? null : opts.stub ? stubChat({ latencyMs: Math.max(0, opts.stub.latencyMs ?? STUB_LATENCY_MS), timers: clock.timers }) : null
+  // the bench as session.ts wires it (toolBench.ts), on the replay's clock; the grid's settings may change it
+  const bench = createToolBench({ now: clock.now, log: line => { if (/ left out /.test(line)) benchFired++ },
+    timeouts: settings.benchTimeouts === 0 ? Number.POSITIVE_INFINITY : settings.benchTimeouts, benchMs: settings.benchMs,
+    ...(settings.benchKeepLastSearch ? { group: searchGroup } : {}) })
+  const stubLatency = Math.max(0, opts.stub?.latencyMs ?? STUB_LATENCY_MS)
+  const { plans, unanchored } = opts.stub?.lookups ? stubPlans(fixture) : { plans: [], unanchored: 0 }
+  const stub = opts.chat ? null : opts.stub ? stubChat({ latencyMs: stubLatency, timers: clock.timers,
+    ...(opts.stub.lookups && fixture.turns.length ? { cards: recordedCards(fixture) } : {}),
+    ...(opts.stub.lookups ? { plans, now: clock.now, skipped: (name: string) => { if (bench.benched(name)) benchedLookups++; else cut++ } } : {}),
+    ...(opts.proactive ? { moments: recordedMoments(fixture) } : {}),
+    answered: (text, fromLookup) => stubCards.set(text, fromLookup) }) : null
   const chat: ChatFn = async (req) => {
     const last = req.messages.at(-1)
-    if (last?.role === 'user') turns.push({ atMs: clock.now(), last: null, fresh: [] })
+    modelCalls++
+    if (last?.role === 'user') turns.push({ atMs: clock.now(), last: null, fresh: [], answered: false })
     const p = opts.chat ? opts.chat(req) : stub ? stub(req) : recorded(req)
-    if (opts.chat) { live.add(p); void p.finally(() => live.delete(p)).catch(() => {}) }
+    if (opts.chat) { pending.add(p); void p.finally(() => pending.delete(p)).catch(() => {}) }
     const reply = await p
     const turn = turns.at(-1)
     if (turn && !reply.tool_calls?.length) turn.last = reply.content
     return reply
   }
 
-  const callTool: CallToolFn = async (name, argsJson) => {
-    made++
-    const key = callKey(name, JSON.parse(argsJson))
-    const hit = turnResults[turns.length - 1]?.get(key) ?? results.get(key)
-    if (hit === undefined) { unrecordedLookups++; return 'no result' }
-    return hit
-  }
-
   const context: PreparedContext = { meetingTitle: fixture.briefing.meetingTitle ?? null, focus: fixture.briefing.focus ?? null, text: fixture.briefing.text, preparedAt: 0 }
+  const matched = hasMatchedRecord(context)
+  if (opts.proactive && matched && opts.proactive.store !== false) context.local = briefingStore(fixture.briefing.text)
+  const model = opts.lookups ?? lookupModel({ fixture })
+  const all = offered(fixture.tools ?? [], fixture.closedWorld?.length ? fixture.closedWorld : opts.proactive?.closedWorld === 'none' ? [] : 'all')
+  const liveTools = () => liveToolsFor(all, context)
+  const callTools = () => bench.usable(liveTools())
+
+  /**
+   * the server (#198): what was recorded for this request (this turn's first), else the stub's answer when proactive
+   * replays (found or not, seeded), else nothing; after the time the model gives it, on the replay's clock. Past the
+   * late limit the request fails, as the tool runner's own timeout would
+   */
+  const server = (name: string, argsJson: string): Promise<string> => {
+    let args: Record<string, unknown> = {}
+    try { args = JSON.parse(argsJson) as Record<string, unknown> } catch { /* no arguments */ }
+    const key = callKey(name, args)
+    const kept = turnResults[turns.length - 1]?.get(key) ?? results.get(key)
+    const answer = kept !== undefined && !isSlowText(kept) ? kept : opts.proactive ? stubResult(argsJson, model.hit(name, argsJson)) : (unrecordedLookups++, 'no result')
+    const ms = model.ms(name, argsJson, recordedMs.get(key))
+    if (ms <= 0) return Promise.resolve(answer)
+    if (ms > LATE_TIMEOUT_MS) return new Promise(resolve => clock.timers.set(() => resolve('error: the server timed out'), LATE_TIMEOUT_MS))
+    return new Promise(resolve => clock.timers.set(() => resolve(answer), ms))
+  }
+  const live = createLiveLookup({
+    call: server, tools: () => all, store: () => matched ? context.local : null, account: () => matched ? 'replay' : null,
+    now: clock.now, after: (ms, fn) => { clock.timers.set(fn, ms) }, timeoutMs: () => settings.liveTimeoutMs ?? LIVE_TIMEOUT_MS,
+    ...(settings.quickTimeoutMs !== undefined ? { quickTimeoutMs: settings.quickTimeoutMs } : {}),
+    recorder: () => latency, onEvent: (name, event) => bench.outcome(name, event),
+  })
+  const callLive: CallToolFn = (name, argsJson, o) => { attempted++; return live.call(name, argsJson, o) }
+
+  const callTool: CallToolFn = async (name, argsJson, o) => {
+    made++
+    const turn = turns.at(-1)
+    const result = await callLive(name, argsJson, o)
+    if (turn && answeredWith(result)) turn.answered = true
+    return result
+  }
   const seen = new Set<string>()
   // time to card as session.ts measures it (#198): the call starts at 0 on the replay's clock
   const latency = createLatencyRecorder()
@@ -237,12 +420,12 @@ export async function replayCall(fixture: ReplayFixture, opts: { chat?: ChatFn; 
   const saidAt = (l: TranscriptLine) => { const came = arrivals.get(l); return came === undefined ? l.startMs : Math.min(l.startMs, came) }
   const engine = createBulletsEngine({
     chat,
-    tools: () => liveToolsFor(offered(fixture.tools ?? []), context),
     callTool,
     context: () => context,
     onBullets: all => {
       const turn = turns.at(-1)
-      for (const b of all) if (!seen.has(b.id)) { seen.add(b.id); turn?.fresh.push(b) }
+      // a proactive card joins the list too (#198 part 4): it is counted with the proactive cards, not the turn's
+      for (const b of all) if (!seen.has(b.id)) { seen.add(b.id); if (!b.proactive) turn?.fresh.push(b) }
     },
     log: line => { const t = turns.at(-1); const parsed = parseTurnLog(line); if (t && parsed) t.log = parsed },
     onCard: (b, about, turn) => {
@@ -253,8 +436,89 @@ export async function replayCall(fixture: ReplayFixture, opts: { chat?: ChatFn; 
     onTurn: t => latency.turn(t),
     now: clock.now,
     timers: clock.timers,
+    tools: callTools,
+    late: (name, argsJson) => live.late(name, argsJson),
+    // a slow card's detail (#198): the stub's, after its latency, from the late result's first words
+    detailChat: opts.chat ?? (req => {
+      modelCalls++
+      const late = (req.messages.at(-1)?.content ?? '').split("The lookup's result:\n")[1] ?? ''
+      const content = JSON.stringify({ detail: late.split(/\s+/).slice(0, 12).join(' ') })
+      return new Promise(resolve => clock.timers.set(() => resolve({ content }), stubLatency))
+    }),
+    ...(opts.proactive ? {
+      urgentKey: (line: TranscriptLine) => urgentKey(line, { names: callNames() }),
+      onMoments: (moments: Parameters<NonNullable<Parameters<typeof createBulletsEngine>[0]['onMoments']>>[0]) => proactive?.hint(moments),
+    } : {}),
     ...settings,
   })
+
+  /** names Ole knows for this call, as session.ts: the briefing's title and focus and the people heard */
+  const speakers = new Set<string>()
+  const callNames = () => [...speakers, ...(context.focus ? [context.focus] : []), ...(context.meetingTitle ? [context.meetingTitle] : [])]
+  // the one lookup entry point (finder.ts) and the proactive lookups (proactive.ts), as session.ts wires them
+  const finder = createFinder({
+    live: { ...live, call: callLive },
+    tools: () => {
+      const usable = callTools()
+      // a search the finder would ask that sits out on the bench
+      if (liveTools().some(t => /^(?:search|find|lookup|query)[_-]/i.test(t.tool) && mayGetNames(t) && !usable.includes(t))) benchedLookups++
+      return usable
+    },
+    store: () => matched ? context.local : null, names: callNames, now: clock.now, recorder: () => latency,
+    after: (ms, fn) => { clock.timers.set(fn, ms) }, ...(settings.finderPerMinute ? { maxPerMinute: settings.finderPerMinute } : {}),
+  })
+  /**
+   * the live store's records are not in a fixture (#198): a query the model's storeHit picks is answered from it at
+   * once with the briefing (records hold more than the query, so later moments can reuse them), and the stub's line
+   * about the query when the model's hit says the record has one; cached and counted as the finder counts a local hit;
+   * anything else goes to the finder
+   */
+  const storeFound = new Map<string, Found>()
+  const find = async (q: { kind: LookupKind; query: string; quick?: boolean }): Promise<Found> => {
+    const key = `${q.kind}\0${q.query.replace(/\s+/g, ' ').trim()}`
+    const kept = storeFound.get(key)
+    if (kept) { latency.lookup('cached'); return { ...kept, cached: true } }
+    if (!matched || !model.storeHit(q.query)) return finder.find(q)
+    latency.lookup('made')
+    latency.tier('local')
+    const found: Found = { kind: q.kind, query: q.query, hits: [{ from: 'local', name: 'store__record', argsJson: '{}', server: 'on file', tool: 'record',
+      result: `${model.hit('store__record', q.query) ? `${stubResult(JSON.stringify({ query: q.query }), true)}\n` : ''}${fixture.briefing.text.slice(0, 3_000)}` }] }
+    storeFound.set(key, found)
+    return found
+  }
+  const proCards: OleBullet[] = []
+  const rewriteMs = opts.proactive?.rewriteMs ?? 1_200
+  const proactive = opts.proactive ? createProactive({
+    find,
+    late: (name, argsJson) => live.late(name, argsJson),
+    context: () => context,
+    shown: () => engine.bullets(),
+    onCard: (card, about) => {
+      if (!engine.add(card)) return false
+      proCards.push(card)
+      const shown = clock.now(), came = arrivals.get(about)
+      latency.card(shown - saidAt(about), came === undefined ? null : shown - came, true, 'proactive')
+      return true
+    },
+    names: callNames,
+    material: () => engine.lookedUp(),
+    saidAt,
+    // the card's rewrite on the stub (#198): the result line's first words after rewriteMs, else the live model
+    chat: opts.chat ?? (req => {
+      modelCalls++
+      const first = (req.messages.at(-1)?.content ?? '').split('Result lines:\n- ')[1]?.split('\n')[0] ?? ''
+      const content = JSON.stringify({ card: first.split(/\s+/).slice(0, 18).join(' ') })
+      return new Promise((resolve, reject) => {
+        const h = clock.timers.set(() => resolve({ content }), rewriteMs)
+        req.signal?.addEventListener('abort', () => { clock.timers.clear(h); reject(new Error('aborted')) }, { once: true })
+      })
+    }),
+    timers: clock.timers,
+    recorder: () => latency,
+    now: clock.now,
+    ...(settings.proactivePerMinute ? { maxPerMinute: settings.proactivePerMinute } : {}),
+    log: () => {},
+  }) : null
 
   // as session.ts segment() and reading() do (#198): an early line is pushed as early, and a final stands in for the
   // early lines it replaced when it came
@@ -265,17 +529,21 @@ export async function replayCall(fixture: ReplayFixture, opts: { chat?: ChatFn; 
     const { line, at } = ev.early ? early[ev.i] : finals[ev.i]
     arrivals.set(line, ev.at)
     if (at !== null) latency.heard(ev.at - line.startMs, ev.early ? 'partial' : 'final')
-    if (ev.early) { pushed.add(ev.i); engine.push(line, { early: true }) }
+    const own = line.speaker.trim().toLowerCase() === 'me'
+    if (!own && !/^(?:them|you)$/i.test(line.speaker.trim())) speakers.add(line.speaker)
+    if (ev.early) { pushed.add(ev.i); engine.push(line, { early: true }); proactive?.push(line, false, { early: true }) }
     else {
       const replaced = finals[ev.i].replaces.filter(j => pushed.has(j)).map(j => early[j].line)
       for (const j of finals[ev.i].replaces) pushed.delete(j)
       if (replaced.length) engine.replace(replaced, line)
       else engine.push(line)
+      proactive?.push(line, own, replaced.length ? { replaces: replaced } : {})
     }
     await settle()
   }
   await clock.advanceTo(endMs, settle)
   engine.stop()
+  proactive?.stop()
   await settle()
 
   // a turn the recording stopped in the middle of never reached the panel, so it is not counted
@@ -300,6 +568,17 @@ export async function replayCall(fixture: ReplayFixture, opts: { chat?: ChatFn; 
 
   const counts = shown.map(s => s.words)
   const timing = latency.timing()
+  // cards from a lookup (#198): a turn's cards when a lookup answered it (or the stub said so), a slow card its late
+  // answer filled in, every proactive card; the other Right now cards had none
+  const final = new Map(engine.bullets().map(b => [b.id, b]))
+  let sourced = proCards.length, unsourced = 0
+  for (const t of done) for (const b of t.fresh) {
+    if (!b.act) continue
+    const fromLookup = t.answered || stubCards.get(b.text) === true || !!final.get(b.id)?.detail
+    if (fromLookup) sourced++
+    else unsourced++
+  }
+  const timedOut = (timing?.mcp ?? []).reduce((n, m) => n + m.timeouts, 0)
   const marks = [0, ...shown.map(s => Math.min(s.atMs, endMs)).sort((a, b) => a - b), endMs]
   let quiet = { longestMs: 0, fromMs: 0, toMs: 0 }
   for (let i = 1; i < marks.length; i++) if (marks[i] - marks[i - 1] > quiet.longestMs) quiet = { longestMs: marks[i] - marks[i - 1], fromMs: marks[i - 1], toMs: marks[i] }
@@ -328,6 +607,8 @@ export async function replayCall(fixture: ReplayFixture, opts: { chat?: ChatFn; 
     timeline,
     shown,
     ...(timing ? { timing } : {}),
+    costs: { attempted, benched: benchedLookups, cut, timedOut, benchFired, sourced, unsourced, modelCalls, callsPerMin: endMs > 0 ? modelCalls / (endMs / 60_000) : 0,
+      latency: model.source, unanchored },
   }
 }
 
@@ -348,12 +629,20 @@ export function summarise(r: ReplayReport): string {
       ? `  headlines: ${h.minWords} to ${h.maxWords} words (median ${h.medianWords}), longest ${h.maxChars} chars, ${h.overTenWords} over ten words, ${h.cut} cut`
       : '  headlines: none shown',
     `  quiet: longest ${mmss(r.quiet.longestMs)} with nothing new (${mmss(r.quiet.fromMs)} to ${mmss(r.quiet.toMs)}); first bullet ${r.quiet.firstBulletMs === null ? 'never' : `at ${mmss(r.quiet.firstBulletMs)}`}`,
+    ...(r.costs ? [costsLine(r.costs)] : []),
     // the live end-of-call line's numbers (#198), so a replay reads against a real call's log
     `  ${timingLine(r.timing).replace(/^ole timing: /, 'timing: ')}`,
   ].join('\n')
 }
 
 const secs = (ms: number | undefined) => ms === undefined ? '-' : `${(ms / 1000).toFixed(1)}s`
+
+/** what the lookups cost and kept (#198): requests, the bench, timeouts, cards from a lookup or without, model requests a minute */
+export function costsLine(c: NonNullable<ReplayReport['costs']>): string {
+  return `  lookups ${c.attempted} attempted, ${c.benched} benched, ${c.cut} not offered, ${c.timedOut} timed out, bench fired ${c.benchFired}`
+    + `${c.unanchored ? `, ${c.unanchored} recorded turns with lookups not placed` : ''}; cards ${c.sourced} from a lookup, ${c.unsourced} without; `
+    + `model ${c.modelCalls} requests (${c.callsPerMin.toFixed(1)} a minute); lookup times: ${c.latency === 'none' ? 'at once' : c.latency}`
+}
 
 /**
  * One call replayed with several settings, side by side (#198): per run its label, then the live timing line's card
@@ -377,15 +666,38 @@ export function compareRuns(runs: Array<{ label: string; report: ReplayReport }>
 }
 
 /** what the replay script was asked: its flags (#66, #198); error for anything it does not know */
-export type ReplayArgs = { json: boolean; live: boolean; stub: number | null; stale: number[] | null; settings: ReplaySettings; files: string[] }
+export type ReplayArgs = { json: boolean; live: boolean; stub: number | null; stale: number[] | null; settings: ReplaySettings; files: string[]
+  /**
+   * lookups and proactive (#198): latency, --lookup-latency entries or @file.json profiles (merged in order); profiles,
+   * named ones for the grid (--profile name=spec); seed; hit, the share of unrecorded lookups that find something;
+   * proactive, false with --bullets-only; rewriteMs, the stub rewrite's time
+   */
+  latency: string[]; profiles: Record<string, string>; seed: number; hit: number | null; proactive: boolean; rewriteMs: number | null
+  /** --store-hit: the share of proactive lookups the call's local store answered, per fixture in order (the last for the rest) */
+  storeHit: number[] | null
+  /** --grid <spec> (replayLookups.ts parseGridSpec) and how many rows each table shows */
+  grid: string | null; gridTop: number
+  /** --compare: check each fixture against its call's live timing line in this log (default the app's main.log) */
+  compare: string | null }
+
+/** the app's own log, where a call's end-of-call timing line is (#198) */
+export const APP_LOG = '~/Library/Application Support/Ole/logs/main.log'
 
 /**
  * The replay script's arguments: --json, --live, --stub (with --stub-latency <ms>), --stale <ms,ms,...> (one run per
- * value, side by side), --min-interval, --fast-min and --fast-early-min <ms>; a value after a space or an "=".
+ * value, side by side), --min-interval, --fast-min, --fast-early-min, --fast-cap (fast turns a minute while early
+ * lines flow), --tools-max, --live-timeout and --quick-timeout <ms>, --bench off|<ms or 2m>|keep; lookups (#198):
+ * --lookup-latency <tool=p50:p95[,timeoutRate[,hit]];...|@profile.json>, --profile <name>=<spec|@file>, --seed <n>,
+ * --lookup-hit <0..1>, --store-hit <0..1,...> (one per fixture), --rewrite-latency <ms>, --bullets-only (no proactive path, no recorded lookups in the stub);
+ * --grid <spec|default> with --grid-top <n>; --compare (the app's main.log) or --compare-log <path>. A value after a
+ * space or an "=".
  */
 export function parseReplayArgs(argv: string[]): ReplayArgs | { error: string } {
-  const out: ReplayArgs = { json: false, live: false, stub: null, stale: null, settings: {}, files: [] }
-  const numbers: Record<string, keyof ReplaySettings> = { '--min-interval': 'minIntervalMs', '--fast-min': 'fastMinMs', '--fast-early-min': 'fastEarlyMinMs' }
+  const out: ReplayArgs = { json: false, live: false, stub: null, stale: null, settings: {}, files: [], latency: [], profiles: {}, seed: 1, hit: null, proactive: true,
+    rewriteMs: null, storeHit: null, grid: null, gridTop: 15, compare: null }
+  type NumberKey = 'minIntervalMs' | 'fastMinMs' | 'fastEarlyMinMs' | 'fastEarlyPerMinute' | 'toolsMax' | 'liveTimeoutMs' | 'quickTimeoutMs'
+  const numbers: Record<string, NumberKey> = { '--min-interval': 'minIntervalMs', '--fast-min': 'fastMinMs', '--fast-early-min': 'fastEarlyMinMs',
+    '--fast-cap': 'fastEarlyPerMinute', '--tools-max': 'toolsMax', '--live-timeout': 'liveTimeoutMs', '--quick-timeout': 'quickTimeoutMs' }
   let stubLatency: number | null = null, stub = false
   const ms = (v: string | undefined) => v !== undefined && /^\d+$/.test(v.trim()) ? Number(v) : null
   for (let i = 0; i < argv.length; i++) {
@@ -401,12 +713,35 @@ export function parseReplayArgs(argv: string[]): ReplayArgs | { error: string } 
       const vs = (value() ?? '').split(',').map(x => ms(x))
       if (!vs.length || vs.some(v => v === null)) return { error: '--stale takes milliseconds, comma separated: --stale 0,2000,4000' }
       out.stale = [...new Set(vs as number[])]
-    } else if (numbers[flag]) { const v = ms(value()); if (v === null) return { error: `${flag} takes milliseconds` }; out.settings[numbers[flag]] = v }
+    } else if (numbers[flag]) { const v = ms(value()); if (v === null) return { error: `${flag} takes a whole number` }; out.settings[numbers[flag]] = v }
+    else if (flag === '--bench') {
+      const v = (value() ?? '').trim()
+      if (v === 'off') out.settings.benchTimeouts = 0
+      else if (v === 'keep') out.settings.benchKeepLastSearch = true
+      else { const n = /^\d+m$/.test(v) ? Number(v.slice(0, -1)) * 60_000 : ms(v); if (n === null) return { error: '--bench takes off, keep, or a time (300000 or 5m)' }; out.settings.benchMs = n }
+    } else if (flag === '--lookup-latency') { const v = value(); if (!v?.trim()) return { error: '--lookup-latency takes tool=p50:p95[,timeoutRate[,hit]] or @profile.json' }; out.latency.push(v.trim()) }
+    else if (flag === '--profile') {
+      const v = value() ?? '', eq = v.indexOf('=')
+      if (eq < 1 || !v.slice(eq + 1).trim()) return { error: '--profile takes name=<spec or @profile.json>' }
+      out.profiles[v.slice(0, eq).trim()] = v.slice(eq + 1).trim()
+    } else if (flag === '--seed') { const v = ms(value()); if (v === null) return { error: '--seed takes a whole number' }; out.seed = v }
+    else if (flag === '--lookup-hit') { const v = Number(value()); if (!Number.isFinite(v) || v < 0 || v > 1) return { error: '--lookup-hit takes a share from 0 to 1' }; out.hit = v }
+    else if (flag === '--store-hit') {
+      const vs = (value() ?? '').split(',').map(Number)
+      if (!vs.length || vs.some(v => !Number.isFinite(v) || v < 0 || v > 1)) return { error: '--store-hit takes shares from 0 to 1, one per fixture: --store-hit 0.9,0.3' }
+      out.storeHit = vs
+    } else if (flag === '--rewrite-latency') { const v = ms(value()); if (v === null) return { error: '--rewrite-latency takes milliseconds' }; out.rewriteMs = v }
+    else if (flag === '--bullets-only') out.proactive = false
+    else if (flag === '--grid') { const v = value(); if (!v?.trim()) return { error: '--grid takes a spec, or default' }; out.grid = v.trim() }
+    else if (flag === '--grid-top') { const v = ms(value()); if (!v) return { error: '--grid-top takes a number' }; out.gridTop = v }
+    else if (flag === '--compare') out.compare = APP_LOG
+    else if (flag === '--compare-log') { const v = value(); if (!v?.trim()) return { error: '--compare-log takes the log\'s path' }; out.compare = v.trim() }
     else return { error: `unknown flag ${flag}` }
   }
   if (stubLatency !== null) stub = true
   if (stub) out.stub = stubLatency ?? STUB_LATENCY_MS
   if (out.live && out.stub !== null) return { error: '--live and --stub: pick one' }
+  if (out.live && out.grid) return { error: '--grid runs the stub or the recorded replies, never --live' }
   if (!out.files.length) return { error: 'no fixture given' }
   return out
 }

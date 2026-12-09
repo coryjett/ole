@@ -241,6 +241,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   let pickToken = 0
   /** live bullets and Ask get the lookup-style tools only (#15), and no single-record lookups on a call with no matching record (#57) */
   const liveTools = () => { const live = tools.filter(isLiveTool); return hasMatchedRecord(prepared) ? live : generalTools(live) }
+  /** the tool names their server marked closed-world (#86), kept with the call for a replay (#198) */
+  const closedWorldOf = (list: OleTool[]) => list.filter(t => t.openWorld === false).map(t => t.name)
   /** a lookup tool that keeps timing out sits out the call's live turns for a while (toolBench.ts); Prepare never asks */
   const bench = createToolBench({ now: () => host.clock.now() })
   /** what a live turn, Ask and the finder may use: the live tools but the benched ones */
@@ -400,7 +402,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     after: (ms, fn) => host.clock.after(ms, fn),
     timeoutMs: () => liveTimeoutOf(host.settings.get()),
     recorder: () => latency,
-    onEvent: (name, event, ms) => { bench.outcome(name, event); speed?.event(tools.find(t => t.name === name)?.serverId ?? '', event, ms) },
+    onEvent: (name, event, ms) => { bench.outcome(name, event); speed?.event(tools.find(t => t.name === name)?.serverId ?? '', event, ms); recorder?.lookup(name, event, ms) },
   })
   /** the one lookup entry point by kind (#198, finder.ts): Go deeper today, proactive lookups later */
   /** names Ole knows for this call: never in a docs search, never looked up as someone new */
@@ -1004,8 +1006,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         name: name.replace(/\.json$/, ''), meetingTitle: m.title, attendees: m.attendees, segments: m.segments, anonymize, genericTitle: host.genericTitle,
         briefing: { text: briefing, meetingTitle: kept?.briefing ? kept.briefing.meetingTitle : m.title, focus: kept?.briefing?.focus ?? null },
         // a call from before turns were kept: the tools the servers offer now, as the app would offer them live
-        tools: kept ? kept.tools : tools.filter(isLiveTool).map(t => t.name),
-        turns: kept?.turns, lines: kept?.lines, endMs: kept?.endMs,
+        // every live tool the call could offer when it kept them (#198), so a replay picks as the call did
+        tools: kept ? (kept.allTools?.length ? kept.allTools : kept.tools) : tools.filter(isLiveTool).map(t => t.name),
+        turns: kept?.turns, lines: kept?.lines, endMs: kept?.endMs, lookups: kept?.lookups, endedAt: kept?.endedAt, closedWorld: kept?.closedWorld,
       })
       let status: OleExportResult['status']
       try { status = await host.saveExport(name, `${JSON.stringify(fixture, null, 2)}\n`) } catch (e) { host.log.warn('writing the replay file failed', e); status = 'failed' }
@@ -1112,7 +1115,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       // layer (#198): local first, short timeouts, measured
       live.newCall(); finder.newCall(); bench.newCall()
       early.reset(); earlyWaiting = []
-      recorder = !liveBlocked() ? createTurnRecorder({ chat, callTool: (name, argsJson, opts) => live.call(name, argsJson, opts) }) : null
+      recorder = !liveBlocked() ? createTurnRecorder({ chat, callTool: (name, argsJson, opts) => live.call(name, argsJson, opts), late: (name, argsJson) => live.late(name, argsJson) }) : null
       latency = recorder ? createLatencyRecorder() : null
       speed = recorder ? createSpeedTally() : null
       if (prepared?.local) latency?.prefetch(prepared.local.prefetch)
@@ -1318,7 +1321,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       answers = []
       if (recorder) {
         const turns: RecordedCall = { version: 1, ...(prepared ? { briefing: { meetingTitle: prepared.meetingTitle, focus: prepared.focus } } : {}), ...recorder.recorded(),
-          ...(callStartedAt !== null ? { endMs: Math.max(0, host.clock.now() - callStartedAt) } : {}) }
+          ...(callStartedAt !== null ? { endMs: Math.max(0, host.clock.now() - callStartedAt) } : {}), endedAt: host.clock.now(),
+          ...(closedWorldOf(liveTools()).length ? { closedWorld: closedWorldOf(liveTools()) } : {}), allTools: liveTools().map(t => t.name) }
         finishedTurns.set(id, turns)
         try { host.files.saveTurns?.(id, turns) } catch (e) { host.log.warn('saving the bullets turns failed', e) }
         recorder = null
