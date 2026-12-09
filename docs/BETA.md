@@ -118,7 +118,18 @@
 - **Ask:** **⌘J** asks Ole about the call.
 - **Hide Ole while sharing your screen:** Settings › Ole › Calls. Off by default. Applies only while a call records; Ole also can't be screenshotted then.
 
-## 7. Privacy and data
+## 7. Read your calls from other AI apps
+
+Ole has a built-in MCP server, so AI apps on your Mac (Claude Code, Claude Desktop or any MCP client) can read your meetings. Handy right after a call, before the recording reaches anything else.
+
+- **Turn it on:** Settings › AI apps › **Let AI apps read your meetings**. Off by default.
+- **Connect an app:** copy the **MCP command** shown there and add it as a local (stdio) MCP server in your AI app. For Claude Code: `claude mcp add ole -- "<the copied command>"`.
+- **What apps can use:** `list_meetings`, `get_meeting`, `get_transcript`, `search` (across titles, transcripts and notes) and `get_audio`.
+- **Example:** "List my meetings from today, then summarize the transcript of the last one."
+- **Who can connect:** only apps running as you on this Mac. Settings shows which apps are connected.
+- **Privacy:** what an app reads goes to that app's AI, if it uses an online one.
+
+## 8. Privacy and data
 
 - **Encrypted at rest:** the database (meetings, transcripts, notes, chats, people), call audio, briefings and Ole's per-meeting files.
 - **The data key** lives in your macOS keychain (**Ole Safe Storage**); so do your OpenAI and MCP keys.
@@ -131,14 +142,14 @@
 - **Retention:** **Settings › Ole › Local data › Keep account data for**, 90 days by default (1 to 365). Covers records fetched from your MCP servers, not your notes or transcripts.
 - **Recordings:** **Settings › General › Keep audio recordings after meetings** decides whether call audio is kept.
 
-## 8. Getting help and giving feedback
+## 9. Getting help and giving feedback
 
 - **Where:** a Slack DM to Cory Jett. Not GitHub issues: the repo is public.
 - **Include your Ole version:** Settings › Updates shows **Version …**; the menu bar menu shows it too.
 - **Helpful extras:** what you clicked, what you expected, and the time of the call.
 - **Never paste** customer transcripts or briefings into Slack or an issue.
 
-## 9. Known limits
+## 10. Known limits
 
 - **Mac only** for the beta. Windows and Linux builds exist but encrypted recording is untested with a real mic.
 - **Not notarized:** the Open Anyway step is needed once per install.
