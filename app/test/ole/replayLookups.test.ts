@@ -76,7 +76,8 @@ describe('the latency model (#198)', () => {
 describe('lookups on the replay clock (#198)', () => {
   it('the stub asks each recorded turn\'s lookup at its line; a slow search times out, its card fills in late, and the bench benches it after two', async () => {
     expect(stubPlans(call()).plans.map(p => p.anchor)).toEqual(QUESTIONS.map(q => q.replace('?', '')))
-    const r = await replayCall(call(), { stub: { lookups: true }, lookups: slow })
+    // the bench as before #198's keep: every slow tool sits out (the app now keeps a server's last record search, below)
+    const r = await replayCall(call(), { stub: { lookups: true }, lookups: slow, settings: { benchKeepLastSearch: false } })
     // three turns, each with its question: the search takes 3 s, past the live timeout, so each turn goes on at once
     expect(r.turns.total).toBe(3)
     // the first two time out; two timeouts bench the search for 5 min, so the third turn is not offered it
@@ -92,7 +93,8 @@ describe('lookups on the replay clock (#198)', () => {
   it('bench off keeps asking; keeping a server\'s last search tool does too; lookups at once never time out', async () => {
     const off = await replayCall(call(), { stub: { lookups: true }, lookups: slow, settings: { benchTimeouts: 0 } })
     expect(off.costs).toMatchObject({ attempted: 3, timedOut: 3, benchFired: 0, benched: 0, sourced: 3, unsourced: 0 })
-    const keep = await replayCall(call(), { stub: { lookups: true }, lookups: slow, settings: { benchKeepLastSearch: true } })
+    // the app's default: the only record search stays offered
+    const keep = await replayCall(call(), { stub: { lookups: true }, lookups: slow })
     expect(keep.costs).toMatchObject({ attempted: 3, timedOut: 3, benchFired: 1, benched: 0 })
     const quick = await replayCall(call(), { stub: { lookups: true } })
     expect(quick.costs).toMatchObject({ attempted: 3, timedOut: 0, sourced: 3, latency: 'none' })
@@ -186,6 +188,7 @@ describe('the grid (#198)', () => {
       ['tools', ['8', '16', 'all']], ['timeout', ['2500', '4000']]])
     const points = gridPoints(axes)
     expect(points).toHaveLength(4 * 2 * 4 * 3 * 2)
+    expect(points.find(p => p.label.includes('bench=2m'))?.settings).toMatchObject({ benchMs: 120_000, benchKeepLastSearch: false })
     expect(points[0]).toEqual({ label: 'stale=0 fastcap=10 bench=off tools=8 timeout=2500', settings: { staleMs: 0, fastEarlyPerMinute: 10, benchTimeouts: 0, toolsMax: 8, liveTimeoutMs: 2_500 }, profile: undefined })
     expect(points.find(p => p.label.includes('bench=keep'))?.settings).toMatchObject({ benchMs: 300_000, benchKeepLastSearch: true })
     const withProfile = parseGridSpec('stale=4000;profile=slow,fast;quick=1s')
@@ -213,7 +216,7 @@ describe('the grid (#198)', () => {
     expect(a).toMatchObject({ latency: ['search_calls=300:1900,0.4'], profiles: { slow: '@p.json' }, seed: 4, hit: 0.5, storeHit: [0.9, 0.3], grid: 'default', gridTop: 5,
       settings: { benchKeepLastSearch: true, toolsMax: 8, liveTimeoutMs: 4_000, fastEarlyPerMinute: 15 }, compare: '~/Library/Application Support/Ole/logs/main.log', proactive: true })
     expect(parseReplayArgs(['--bench', 'off', '--bullets-only', 'a.json'])).toMatchObject({ settings: { benchTimeouts: 0 }, proactive: false })
-    expect(parseReplayArgs(['--bench', '2m', 'a.json'])).toMatchObject({ settings: { benchMs: 120_000 } })
+    expect(parseReplayArgs(['--bench', '2m', 'a.json'])).toMatchObject({ settings: { benchMs: 120_000, benchKeepLastSearch: false } })
     expect(parseReplayArgs(['--store-hit', '2', 'a.json'])).toHaveProperty('error')
     expect(parseReplayArgs(['--live', '--grid', 'default', 'a.json'])).toHaveProperty('error')
     expect(parseReplayArgs(['--live', '--compare', 'a.json'])).toEqual({ error: '--compare runs the stub or the recorded replies, never --live' })

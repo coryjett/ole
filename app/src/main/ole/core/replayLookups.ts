@@ -260,7 +260,7 @@ const ALL_TOOLS = 400
 
 /**
  * The grid's spec read: stale (ms), fastcap (fast turns a minute while early lines flow; the 6 a minute without them
- * stays), bench (off, a time such as 2m or 300000, or keep: 5 min but never a server's last search tool), tools (a
+ * stays), bench (off; a time such as 2m or 300000, every slow tool benched; or keep: 5 min but never a server's last record search, the app's default), tools (a
  * number or all), timeout (the live timeout in ms; a quick lookup keeps min(1.5 s, it)), quick (the quick budget in
  * ms), profile (latency profiles by name, from --lookup-latency-file name=path; `cli` is --lookup-latency)
  */
@@ -282,7 +282,7 @@ export function parseGridSpec(spec: string): GridAxis[] | { error: string } {
       else if (key === 'bench') {
         if (v === 'off') s = { benchTimeouts: 0 }
         else if (v === 'keep') s = { benchMs: 5 * 60_000, benchKeepLastSearch: true }
-        else { const n = ms(v); s = n === null ? null : { benchMs: n } }
+        else { const n = ms(v); s = n === null ? null : { benchMs: n, benchKeepLastSearch: false } }
       } else if (key === 'tools') s = v === 'all' ? { toolsMax: ALL_TOOLS } : /^\d+$/.test(v) && Number(v) > 0 ? { toolsMax: Number(v) } : null
       else if (key === 'timeout') { const n = ms(v); s = n === null ? null : { liveTimeoutMs: n } }
       else if (key === 'quick') { const n = ms(v); s = n === null ? null : { quickTimeoutMs: n } }

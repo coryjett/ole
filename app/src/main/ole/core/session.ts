@@ -28,7 +28,7 @@ import { createTopicTracker, type TopicTracker } from './topics'
 import { buildReplayFixture, exportFileName } from './replayExport'
 import { cleanOrg, matchedOrg, titleWithOrg } from './orgTitle'
 import { createLiveLookup, liveTimeoutOf } from './liveLookup'
-import { createToolBench } from './toolBench'
+import { createToolBench, searchGroup } from './toolBench'
 import { createSpeedTally, saveCallSpeed, type SpeedTally } from './serverSpeed'
 import { createEarlyLines, type LiveReading } from './earlyLines'
 import { buildLocalStore, capturing, usable } from './prefetch'
@@ -243,8 +243,12 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   const liveTools = () => { const live = tools.filter(isLiveTool); return hasMatchedRecord(prepared) ? live : generalTools(live) }
   /** the tool names their server marked closed-world (#86), kept with the call for a replay (#198) */
   const closedWorldOf = (list: OleTool[]) => list.filter(t => t.openWorld === false).map(t => t.name)
-  /** a lookup tool that keeps timing out sits out the call's live turns for a while (toolBench.ts); Prepare never asks */
-  const bench = createToolBench({ now: () => host.clock.now() })
+  /**
+   * a lookup tool that keeps timing out sits out the call's live turns for a while (toolBench.ts); Prepare never asks.
+   * Never a server's last record search (searchGroup, #198: replays of alpha.60 calls kept more cards from a lookup
+   * this way than with every slow search benched)
+   */
+  const bench = createToolBench({ now: () => host.clock.now(), group: searchGroup })
   /** what a live turn, Ask and the finder may use: the live tools but the benched ones */
   const callTools = () => bench.usable(liveTools())
   /** the call's live lookups by server, kept for Settings when it ends (serverSpeed.ts); null between calls */

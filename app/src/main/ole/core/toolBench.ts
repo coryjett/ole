@@ -33,8 +33,8 @@ export type ToolBench = {
 
 /**
  * timeouts: how many bench a tool (Infinity: never). group: tools that stand in for each other (searchGroup: a server's
- * search tools); the last of a group is never left out, so one search stays offered while the others sit out. Today's
- * app passes neither; the replay harness tries them (#198)
+ * search tools); the last of a group is never left out, so one search stays offered while the others sit out. The app
+ * passes group: searchGroup (#198); the replay harness tries the others
  */
 export function createToolBench(o: { now: () => number; log?: (line: string) => void; timeouts?: number; benchMs?: number; group?: (name: string) => string | null }): ToolBench {
   const limit = Math.max(1, o.timeouts ?? BENCH_TIMEOUTS), benchMs = o.benchMs ?? BENCH_MS

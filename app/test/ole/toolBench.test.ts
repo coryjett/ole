@@ -106,4 +106,21 @@ describe('the tool bench', () => {
     twice(keepDocs, 'src__search_notes')
     expect(names(keepDocs.usable(mixed))).toEqual(['src__search_notes', 'src__search_docs'])
   })
+
+  it('as the app wires it (#198): a server whose two record searches both time out twice keeps one offered; another server\'s tools bench as before', () => {
+    const time = fakeTime(), log = vi.fn()
+    const at = (server: string, name: string): OleTool => ({ ...tool(name), name: `${server}__${name}`, serverId: server, serverName: server })
+    const tools = [at('a', 'search_calls'), at('a', 'search_accounts'), at('a', 'get_record'), at('b', 'search_tickets'), at('b', 'search_notes'), at('b', 'get_ticket')]
+    const bench = createToolBench({ now: time.now, log, group: searchGroup })
+    for (const name of ['a__search_calls', 'a__search_accounts', 'b__search_tickets', 'b__get_ticket']) { bench.outcome(name, 'timeout'); bench.outcome(name, 'timeout') }
+    const offered = names(bench.usable(tools))
+    // server a: both searches are benched, the first one (its cooldown ends first) stays offered
+    expect(offered.filter(n => /^a__search_/.test(n))).toEqual(['a__search_calls'])
+    expect(offered).toContain('a__get_record')
+    // server b: its slow search and its slow lookup sit out, its other search stays as any tool would
+    expect(offered).not.toContain('b__search_tickets')
+    expect(offered).not.toContain('b__get_ticket')
+    expect(offered).toContain('b__search_notes')
+    expect(log).toHaveBeenCalledTimes(4)
+  })
 })

@@ -354,7 +354,8 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
   // the bench as session.ts wires it (toolBench.ts), on the replay's clock; the grid's settings may change it
   const bench = createToolBench({ now: clock.now, log: line => { if (/ left out /.test(line)) benchFired++ },
     timeouts: settings.benchTimeouts === 0 ? Number.POSITIVE_INFINITY : settings.benchTimeouts, benchMs: settings.benchMs,
-    ...(settings.benchKeepLastSearch ? { group: searchGroup } : {}) })
+    // as the app (#198): a server's last record search stays, unless a setting turns that off
+    ...(settings.benchKeepLastSearch !== false ? { group: searchGroup } : {}) })
   const stubLatency = Math.max(0, opts.stub?.latencyMs ?? STUB_LATENCY_MS)
   const { plans, unanchored } = opts.stub?.lookups ? stubPlans(fixture) : { plans: [], unanchored: 0 }
   const stub = opts.chat ? null : opts.stub ? stubChat({ latencyMs: stubLatency, timers: clock.timers,
@@ -718,7 +719,7 @@ export function parseReplayArgs(argv: string[]): ReplayArgs | { error: string } 
       const v = (value() ?? '').trim()
       if (v === 'off') out.settings.benchTimeouts = 0
       else if (v === 'keep') out.settings.benchKeepLastSearch = true
-      else { const n = /^\d+m$/.test(v) ? Number(v.slice(0, -1)) * 60_000 : ms(v); if (n === null) return { error: '--bench takes off, keep, or a time (300000 or 5m)' }; out.settings.benchMs = n }
+      else { const n = /^\d+m$/.test(v) ? Number(v.slice(0, -1)) * 60_000 : ms(v); if (n === null) return { error: '--bench takes off, keep, or a time (300000 or 5m)' }; out.settings.benchMs = n; out.settings.benchKeepLastSearch = false }
     } else if (flag === '--lookup-latency') { const v = value(); if (!v?.trim()) return { error: '--lookup-latency takes tool=p50:p95[,timeoutRate[,hit]] or @profile.json' }; out.latency.push(v.trim()) }
     else if (flag === '--profile') {
       const v = value() ?? '', eq = v.indexOf('=')

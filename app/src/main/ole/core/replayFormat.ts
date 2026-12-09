@@ -29,7 +29,7 @@ export type ReplaySettings = { minIntervalMs?: number; fastMinMs?: number; fastE
   toolsMax?: number
   /** the live lookup's timeout and a quick lookup's (liveLookup.ts: the setting, 2.5 s, and QUICK_TIMEOUT_MS) */
   liveTimeoutMs?: number; quickTimeoutMs?: number
-  /** the tool bench (toolBench.ts): timeouts that bench a tool (0: never), how long, and whether a server's last search tool stays */
+  /** the tool bench (toolBench.ts): timeouts that bench a tool (0: never), how long, and whether a server's last record search stays (default, as the app; false benches it like any tool) */
   benchTimeouts?: number; benchMs?: number; benchKeepLastSearch?: boolean
   /** proactive lookups a minute (proactive.ts PROACTIVE_PER_MINUTE) and the finder's own cap (finder.ts LOOKUPS_PER_MINUTE) */
   proactivePerMinute?: number; finderPerMinute?: number }
