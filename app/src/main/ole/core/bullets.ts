@@ -630,6 +630,9 @@ export function createBulletsEngine(opts: {
   onTurn?: (t: TurnTiming) => void
   /** the most tools a turn offers (pickLiveTools); LIVE_TOOLS_MAX unless set */
   toolsMax?: number
+  /** fast turns a minute, and while early lines flow (#198); FAST_PER_MINUTE and FAST_EARLY_PER_MINUTE unless set (the replay's grid varies them) */
+  fastPerMinute?: number
+  fastEarlyPerMinute?: number
   /**
    * a moment in a line of the other side that the question and new-term rules miss (#198: a ticket or bug, a
    * competitor, a number with its unit), as a key: a key not seen before this call brings the next turn forward like a
@@ -718,7 +721,7 @@ export function createBulletsEngine(opts: {
       // early lines flowing (#198): a shorter floor and a higher cap
       const flowing = urgentFlowing || t - lastEarly <= EARLY_FLOW_MS
       const floor = flowing ? fastEarlyMinMs : fastMinMs
-      const cap = flowing ? FAST_EARLY_PER_MINUTE : FAST_PER_MINUTE
+      const cap = Math.max(1, flowing ? opts.fastEarlyPerMinute ?? FAST_EARLY_PER_MINUTE : opts.fastPerMinute ?? FAST_PER_MINUTE)
       // past the per-minute cap the trigger waits for the oldest fast turn to be a minute old (#198)
       const free = fastStarts.length >= cap ? fastStarts[fastStarts.length - cap] + 60_000 : -Infinity
       at = Math.min(at, Math.max(lastRun + floor, free))

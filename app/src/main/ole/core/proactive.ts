@@ -408,33 +408,38 @@ export function groundedRewrite(rewrite: string, o: { m: Moment; lines: readonly
   return card
 }
 
+/** the timer a rewrite's timeout waits on: the host's by default; the replay harness passes its virtual clock's */
+export type Timers = { set: (fn: () => void, ms: number) => unknown; clear: (handle: unknown) => void }
+const realTimers: Timers = { set: (fn, ms) => setTimeout(fn, ms), clear: h => clearTimeout(h as ReturnType<typeof setTimeout>) }
+
 /**
  * One cheap model call that turns a card's result line(s) into a short headline (at most about 20 words), grounded in
  * them only. null on no answer, a failure, the timeout, or a rewrite groundedRewrite refuses: the line is then shown as
  * it is. Sent: the result lines that already passed the card's checks (no other organization), the line said and the
  * moment's term, with no email, web address or domain; lines naming someone Ole knows are left out.
  */
-export async function rewriteCard(chat: ChatFn, o: { m: Moment; picked: Picked; names?: readonly string[]; shown?: readonly string[]; timeoutMs?: number }): Promise<string | null> {
+export async function rewriteCard(chat: ChatFn, o: { m: Moment; picked: Picked; names?: readonly string[]; shown?: readonly string[]; timeoutMs?: number; timers?: Timers }): Promise<string | null> {
   const known = (o.names ?? []).map(n => n.trim()).filter(n => n.length >= 2)
   const named = (s: string) => known.some(n => wordRe(n).test(s))
   // the card's own line goes into the next bullets turn's prompt anyway; the others only when they name no one Ole knows
   const lines = [o.picked.line, ...o.picked.others.filter(l => !named(l))].map(noAddress).filter(Boolean)
   if (!lines.length) return null
   const ctrl = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
+  const timers = o.timers ?? realTimers
+  let timer: unknown
   try {
     const reply = await Promise.race([
       chat({ messages: [
         { role: 'system', content: REWRITE_SYSTEM },
         { role: 'user', content: `Said on the call: ${noAddress(o.m.line.text)}\nAbout: ${noAddress(o.m.term)}\n\nResult lines:\n${lines.map(l => `- ${l}`).join('\n')}` },
       ], response_format: { type: 'json_object' }, signal: ctrl.signal, fast: true }),
-      new Promise<null>(resolve => { timer = setTimeout(() => { ctrl.abort(); resolve(null) }, o.timeoutMs ?? REWRITE_TIMEOUT_MS) }),
+      new Promise<null>(resolve => { timer = timers.set(() => { ctrl.abort(); resolve(null) }, o.timeoutMs ?? REWRITE_TIMEOUT_MS) }),
     ])
     if (!reply) return null
     const parsed = JSON.parse((reply.content ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) as { card?: unknown }
     if (typeof parsed?.card !== 'string') return null
     return groundedRewrite(parsed.card, { m: o.m, lines, shown: o.shown, rules: o.picked.rules })
-  } catch { return null } finally { if (timer !== undefined) clearTimeout(timer) }
+  } catch { return null } finally { if (timer !== undefined) timers.clear(timer) }
 }
 
 /**
@@ -516,6 +521,8 @@ export function createProactive(o: {
   /** the cheap model a card's rewrite goes to (the bullets' own provider); none: the line from the result as it is */
   chat?: ChatFn
   rewriteTimeoutMs?: number
+  /** the timer the rewrite's timeout waits on; the host's by default (the replay harness passes a virtual one) */
+  timers?: Timers
   recorder?: () => LatencyRecorder | null
   now?: () => number
   maxPerMinute?: number
@@ -571,7 +578,7 @@ export function createProactive(o: {
     const rewrite = o.chat && card.type !== 'next' && !m.unit && (wordCount(verbatim) > REWRITE_SKIP_WORDS || verbatim.length > BULLET_MAX)
     if (rewrite) {
       const started = now()
-      const text = await rewriteCard(o.chat!, { m, picked, names: o.names?.() ?? [], shown: o.shown().map(b => b.text), timeoutMs: o.rewriteTimeoutMs })
+      const text = await rewriteCard(o.chat!, { m, picked, names: o.names?.() ?? [], shown: o.shown().map(b => b.text), timeoutMs: o.rewriteTimeoutMs, ...(o.timers ? { timers: o.timers } : {}) })
       if (stopped) return
       if (text) { card = { ...card, text, quote: clip(verbatim, 160) }; count('rewrite', now() - started) }
       else count('verbatim', now() - started)

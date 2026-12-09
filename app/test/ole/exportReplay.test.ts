@@ -6,12 +6,14 @@ import { createTurnRecorder, EARLY_TEXT_MAX, LINES_MAX, parseRecordedCall, TURNS
 import { accountFromTitle, anonymizer, buildReplayFixture, exportFileName, type ExportSegment } from '../../src/main/ole/core/replayExport'
 import { replayCall, virtualClock } from '../../src/main/ole/core/replay'
 import { RESULT_CAP } from '../../src/main/ole/core/tools'
+import { SLOW_RESULT } from '../../src/main/ole/core/liveLookup'
 import type { OleBullet, OleTool, PreparedContext } from '../../src/main/ole/core/types'
 import { exportMessage, OleExportReplayView } from '../../src/renderer/src/ole/OleSavedBullets'
 
 const user = (content = 'Now: …'): ChatMessage[] => [{ role: 'system', content: 'sys' }, { role: 'user', content }]
 const tool = (name: string): OleTool => ({ name, serverId: name.split('__')[0], serverName: 'Docs', tool: name.split('__')[1], description: '', parameters: { type: 'object', properties: { query: { type: 'string' } } } })
 const offered = [{ type: 'function', function: { name: 'docs__search_docs' } }]
+const deferred = <T,>() => { let resolve!: (v: T) => void; const promise = new Promise<T>(r => { resolve = r }); return { promise, resolve } }
 
 describe('recording bullets turns (#70)', () => {
   it('keeps each turn: when it started, the replies, each lookup result and the latency', async () => {
@@ -33,10 +35,53 @@ describe('recording bullets turns (#70)', () => {
     expect(rec.recorded()).toEqual({
       tools: ['docs__search_docs'],
       turns: [{ atMs: 45_000, replies: [
-        { toolCalls: [{ name: 'docs__search_docs', arguments: { query: 'mtls' }, result: 'Certs rotate daily' }, { name: 'docs__search_docs', arguments: { query: 'again' } }], latencyMs: 250 },
+        // its time and size too (#198): the lookup answered at once, 18 characters
+        { toolCalls: [{ name: 'docs__search_docs', arguments: { query: 'mtls' }, result: 'Certs rotate daily', ms: 0, chars: 18 }, { name: 'docs__search_docs', arguments: { query: 'again' } }], latencyMs: 250 },
         { content: '{"bullets":[{"text":"x","source":"docs"}]}', latencyMs: 250 },
       ] }],
     })
+  })
+
+  it('keeps each lookup\'s time (#198): a slow one, when its own answer came, and every live lookup as numbers', async () => {
+    let t = 0
+    const late = deferred<string>()
+    const rec = createTurnRecorder({
+      startedAt: 0, now: () => t,
+      chat: async () => ({ content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'docs__search_docs', arguments: '{"query":"mtls"}' } }] }),
+      callTool: async () => { t += 1_500; return SLOW_RESULT },
+      late: () => late.promise,
+    })
+    await rec.chat({ messages: user(), tools: offered })
+    expect(await rec.callTool('docs__search_docs', '{"query":"mtls"}')).toBe(SLOW_RESULT)
+    t = 2_300
+    late.resolve('Certs rotate daily')
+    await late.promise
+    await Promise.resolve()
+    rec.lookup('docs__search_docs', 'timeout')
+    rec.lookup('docs__search_docs', 'ok', 2_300.4)
+    const kept = rec.recorded()
+    expect(kept.turns[0].replies[0].toolCalls?.[0]).toMatchObject({ ms: 1_500, slow: true, lateMs: 2_300, chars: 18 })
+    expect(kept.lookups).toEqual([{ atMs: 2_300, name: 'docs__search_docs', event: 'timeout' }, { atMs: 2_300, name: 'docs__search_docs', event: 'ok', ms: 2_300 }])
+    // read back, then exported: numbers and tool names only, each turn with when it started
+    const back = parseRecordedCall({ version: 1, ...kept, endedAt: 1_765_000_000_000, closedWorld: ['docs__search_docs', 7], allTools: ['docs__search_docs', 'docs__get_page'],
+      lookups: [...kept.lookups!, { atMs: 1, name: 'x', event: 'bogus' }] })!
+    expect(back.lookups).toHaveLength(2)
+    expect(back).toMatchObject({ endedAt: 1_765_000_000_000, closedWorld: ['docs__search_docs'], allTools: ['docs__search_docs', 'docs__get_page'] })
+    const f = buildReplayFixture({ name: 'x', meetingTitle: 'Weekly sync', segments: [{ track: 'them', text: 'hello', startMs: 0 }], briefing: { text: '' }, tools: back.tools,
+      turns: back.turns, lines: [{ atMs: 1_000, track: 'them', startMs: 0 }], lookups: back.lookups, endedAt: back.endedAt, closedWorld: back.closedWorld })
+    expect(f.turns[0]).toMatchObject({ atMs: 0, replies: [{ toolCalls: [{ ms: 1_500, slow: true, lateMs: 2_300, chars: 18 }] }] })
+    expect(f).toMatchObject({ lookups: back.lookups, endedAt: 1_765_000_000_000, closedWorld: ['docs__search_docs'] })
+    // anonymized: no absolute time, and every server name becomes the same neutral label throughout
+    const a = buildReplayFixture({ name: 'x', meetingTitle: 'Weekly sync', segments: [{ track: 'them', text: 'hello', startMs: 0 }], briefing: { text: '' },
+      tools: ['crm__search_calls', ...back.tools], turns: back.turns, lines: [{ atMs: 1_000, track: 'them', startMs: 0 }], lookups: back.lookups,
+      endedAt: back.endedAt, closedWorld: back.closedWorld, anonymize: true })
+    expect(a.endedAt).toBeUndefined()
+    expect(a.tools).toEqual(['server1__search_calls', 'server2__search_docs'])
+    expect(a.turns[0].replies[0].toolCalls?.[0].name).toBe('server2__search_docs')
+    expect(a.lookups?.map(l => l.name)).toEqual(['server2__search_docs', 'server2__search_docs'])
+    expect(a.closedWorld).toEqual(['server2__search_docs'])
+    const all = JSON.stringify(a)
+    for (const gone of ['crm', 'docs__', '1765000000000']) expect(all).not.toContain(gone)
   })
 
   it('a failed reply is kept as its kind, never its text, and still fails', async () => {

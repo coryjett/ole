@@ -210,4 +210,17 @@ describe('quick lookups (#198)', () => {
     time.advance(800)
     await vi.waitFor(() => expect(got).toBe(SLOW_RESULT))
   })
+
+  it('a replay may set the quick budget (#198 grid); never longer than the setting', async () => {
+    const time = fakeTime()
+    const live = createLiveLookup({ call: () => new Promise<string>(() => {}), tools: () => [tool('search_calls')], store: () => null, account: () => null,
+      now: time.now, after: time.after, quickTimeoutMs: 800, timeoutMs: () => 600 })
+    let quick: string | undefined
+    void live.call('src__search_calls', '{"query":"a"}', { quick: true }).then(r => { quick = r })
+    time.advance(599)
+    await Promise.resolve()
+    expect(quick).toBeUndefined()
+    time.advance(1)
+    await vi.waitFor(() => expect(quick).toBe(SLOW_RESULT))
+  })
 })

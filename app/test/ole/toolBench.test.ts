@@ -1,6 +1,6 @@
 // A lookup tool that keeps timing out during a call sits out the live turns for a while (#198), then comes back.
 import { describe, expect, it, vi } from 'vitest'
-import { BENCH_MS, BENCH_TIMEOUTS, createToolBench } from '../../src/main/ole/core/toolBench'
+import { BENCH_MS, BENCH_TIMEOUTS, createToolBench, searchGroup } from '../../src/main/ole/core/toolBench'
 import { createLiveLookup, LIVE_TIMEOUT_MS } from '../../src/main/ole/core/liveLookup'
 import type { OleTool } from '../../src/main/ole/core/types'
 
@@ -74,5 +74,53 @@ describe('the tool bench', () => {
       await p
     }
     expect(names(bench.usable(TOOLS))).toEqual(['src__get_note'])
+  })
+
+  it('options the replay grid tries (#198): never bench, a shorter bench, and never a server\'s last search tool', () => {
+    const time = fakeTime()
+    const twice = (b: ReturnType<typeof createToolBench>, name: string) => { b.outcome(name, 'timeout'); b.outcome(name, 'timeout') }
+    const never = createToolBench({ now: time.now, log: () => {}, timeouts: Number.POSITIVE_INFINITY })
+    twice(never, 'src__search_notes'); twice(never, 'src__search_notes')
+    expect(names(never.usable(TOOLS))).toHaveLength(2)
+    expect(never.benched('src__search_notes')).toBe(false)
+    const short = createToolBench({ now: time.now, log: () => {}, benchMs: 120_000 })
+    twice(short, 'src__search_notes')
+    expect(short.benched('src__search_notes')).toBe(true)
+    time.advance(120_000)
+    expect(names(short.usable(TOOLS))).toHaveLength(2)
+    // two search tools on one server: the first benched sits out, the second would leave none, so it stays offered
+    const searches = [tool('search_notes'), tool('search_calls'), tool('get_note')]
+    const keep = createToolBench({ now: time.now, log: () => {}, group: searchGroup })
+    twice(keep, 'src__search_notes')
+    expect(names(keep.usable(searches))).toEqual(['src__search_calls', 'src__get_note'])
+    time.advance(1_000)
+    twice(keep, 'src__search_calls')
+    // both are out; the one whose cooldown ends first is offered, and a lookup tool is never kept back
+    expect(names(keep.usable(searches))).toEqual(['src__search_notes', 'src__get_note'])
+    twice(keep, 'src__get_note')
+    expect(names(keep.usable(searches))).toEqual(['src__search_notes'])
+    expect([searchGroup('src__search_calls'), searchGroup('src__get_note'), searchGroup('find_x'), searchGroup('src__search_docs')]).toEqual(['src\0search', null, '\0search', 'src\0docs'])
+    // a docs search never stands in for a record search: with only docs searches left, the last record search stays
+    const mixed = [tool('search_notes'), tool('search_docs')]
+    const keepDocs = createToolBench({ now: time.now, log: () => {}, group: searchGroup })
+    twice(keepDocs, 'src__search_notes')
+    expect(names(keepDocs.usable(mixed))).toEqual(['src__search_notes', 'src__search_docs'])
+  })
+
+  it('as the app wires it (#198): a server whose two record searches both time out twice keeps one offered; another server\'s tools bench as before', () => {
+    const time = fakeTime(), log = vi.fn()
+    const at = (server: string, name: string): OleTool => ({ ...tool(name), name: `${server}__${name}`, serverId: server, serverName: server })
+    const tools = [at('a', 'search_calls'), at('a', 'search_accounts'), at('a', 'get_record'), at('b', 'search_tickets'), at('b', 'search_notes'), at('b', 'get_ticket')]
+    const bench = createToolBench({ now: time.now, log, group: searchGroup })
+    for (const name of ['a__search_calls', 'a__search_accounts', 'b__search_tickets', 'b__get_ticket']) { bench.outcome(name, 'timeout'); bench.outcome(name, 'timeout') }
+    const offered = names(bench.usable(tools))
+    // server a: both searches are benched, the first one (its cooldown ends first) stays offered
+    expect(offered.filter(n => /^a__search_/.test(n))).toEqual(['a__search_calls'])
+    expect(offered).toContain('a__get_record')
+    // server b: its slow search and its slow lookup sit out, its other search stays as any tool would
+    expect(offered).not.toContain('b__search_tickets')
+    expect(offered).not.toContain('b__get_ticket')
+    expect(offered).toContain('b__search_notes')
+    expect(log).toHaveBeenCalledTimes(4)
   })
 })
