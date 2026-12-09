@@ -113,7 +113,59 @@ export function toOpenAiTools(tools: OleTool[]): Array<{ type: 'function'; funct
   return tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))
 }
 
-const trimResult = (s: string) => s.length > RESULT_CAP ? `${s.slice(0, RESULT_CAP)}\n[truncated]` : s
+/**
+ * A result past RESULT_CAP, cut. JSON is cut whole (the last entries of its arrays and objects dropped until it fits) so
+ * it still parses: a cut mid-string left raw JSON that later read as text, and a card showed `","[label] ...` (#250)
+ */
+export function trimResult(s: string): string {
+  if (s.length <= RESULT_CAP) return s
+  const t = s.trim()
+  if (/^[[{]/.test(t)) {
+    let v: unknown
+    try { v = JSON.parse(t) } catch { v = undefined }
+    if (v !== undefined) {
+      const fit = shrinkJson(v, RESULT_CAP - 20)
+      if (fit !== null) return `${fit}\n[truncated]`
+    }
+  }
+  return `${s.slice(0, RESULT_CAP)}\n[truncated]`
+}
+
+/** v as JSON of at most max characters, dropping the last entry of its largest array or object until it fits; null when even {} or [] does not */
+function shrinkJson(v: unknown, max: number): string | null {
+  let cur = v
+  for (let i = 0; i < 2_000; i++) {
+    const out = JSON.stringify(cur)
+    if (out.length <= max) return out
+    const next = dropOne(cur)
+    if (next === null) return null
+    cur = next
+  }
+  return null
+}
+
+/** v with one entry fewer, from the largest container (by its JSON size); a long string is shortened at a word; null when nothing can go */
+function dropOne(v: unknown): unknown | null {
+  if (Array.isArray(v)) {
+    if (!v.length) return null
+    const sizes = v.map(x => JSON.stringify(x)?.length ?? 0)
+    const big = sizes.indexOf(Math.max(...sizes.slice(0, 500)))
+    const inner = typeof v[big] === 'object' && v[big] !== null ? dropOne(v[big]) : null
+    return inner !== null && sizes[big] > 400 ? v.map((x, i) => i === big ? inner : x) : v.slice(0, -1)
+  }
+  if (v && typeof v === 'object') {
+    const entries = Object.entries(v as Record<string, unknown>)
+    if (!entries.length) return null
+    const sizes = entries.map(([, x]) => JSON.stringify(x)?.length ?? 0)
+    const big = sizes.indexOf(Math.max(...sizes.slice(0, 500)))
+    const x = entries[big][1]
+    const inner = typeof x === 'object' && x !== null ? dropOne(x) : null
+    if (inner !== null && sizes[big] > 400) return Object.fromEntries(entries.map(([k, y], i) => [k, i === big ? inner : y]))
+    return Object.fromEntries(entries.slice(0, -1))
+  }
+  if (typeof v === 'string' && v.length > 200) return v.slice(0, Math.floor(v.length / 2)).replace(/\s+\S*$/, '')
+  return null
+}
 
 /** runs a model's tool call against its server; every failure comes back as text the model can read */
 export function createToolRunner(servers: ToolServer[], tools: OleTool[]): ToolRunner {

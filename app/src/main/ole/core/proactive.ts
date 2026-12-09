@@ -87,6 +87,24 @@ const STOP = new Set(('a an the and or but nor so of to in on at by for with fro
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const wordRe = (term: string) => new RegExp(`(?<![\\p{L}\\p{N}])${term.trim().split(/\s+/).map(escapeRe).join('\\s+')}(?![\\p{L}\\p{N}])`, 'iu')
 const strip = (tok: string) => tok.replace(/^[^\p{L}\p{N}#]+|[^\p{L}\p{N}+#]+$/gu, '').replace(/['’]s$/, '')
+/**
+ * A card's line within n characters (#250: a card shows its whole line): the longest whole sentence or clause that fits,
+ * else whole words with an ellipsis; never half a word
+ */
+export function fitLine(s: string, n: number): string {
+  const t = s.replace(/\s+/g, ' ').trim()
+  if (t.length <= n) return t
+  const head = t.slice(0, n + 1)
+  // a sentence end first, then a semicolon, colon or dash, then a comma: the last of the first kind found in reach
+  let at = -1
+  // (a whole sentence may be shorter than a clause: at least 30% of n, a clause 45%)
+  for (const [re, min] of [[/[.!?](?=\s)/g, 0.3], [/[;:](?=\s)|\s[-–]\s/g, 0.45], [/,(?=\s)/g, 0.45]] as const) {
+    for (const m of head.matchAll(re)) if (m.index! >= n * min && m.index! < n) at = m.index!
+    if (at > 0) break
+  }
+  if (at > 0) return t.slice(0, at).replace(/[\s,;:–-]+$/, '') + (/[.!?]/.test(t[at]) ? t[at] : '')
+  return clip(t, n)
+}
 const clip = (s: string, n: number) => {
   if (s.length <= n) return s
   const cut = s.slice(0, n - 1)
@@ -199,6 +217,17 @@ export function momentsIn(line: TranscriptLine, o: { own?: boolean; productTerms
 }
 
 /** a result's text as short pieces a card can be: lines and sentences, and per JSON object its short fields together */
+/**
+ * An excerpt as a line can show it: a leading [label] dropped, and an ellipsis cut ("...n exchange, policy...") trimmed
+ * to whole words, its half words gone (#250)
+ */
+export function excerptOf(s: string): string {
+  let t = s.replace(/^\s*\[[^\]\n]{1,40}\]\s*/, '')
+  if (/^\s*(?:\.{3}|…)/.test(t)) t = t.replace(/^\s*(?:\.{3}|…)\S*\s*/, '')
+  if (/(?:\.{3}|…)\s*$/.test(t)) t = t.replace(/\s*\S*(?:\.{3}|…)\s*$/, '')
+  return t.trim()
+}
+
 export function segmentsOf(result: string): string[] {
   const out: string[] = []
   const t = result.trim()
@@ -218,8 +247,11 @@ export function segmentsOf(result: string): string[] {
       }
     }
     walk(json, 0)
+  } else if (/^[[{]/.test(t)) {
+    // JSON cut short (another server's own limit, or an older cut): its complete string values, never the raw text
+    for (const m of t.matchAll(/"((?:[^"\\]|\\.)*)"/g)) { let s: string; try { s = JSON.parse(`"${m[1]}"`) as string } catch { continue } if (s.length >= 12) texts.push(s) }
   } else texts.push(t)
-  for (const x of texts) {
+  for (const x of texts.map(excerptOf)) {
     for (const piece of x.split(/\n+|(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“])/u)) {
       const s = piece.replace(/^\s*(?:[>*#•-]+|\d+[.)])\s+/u, '').replace(/[`*_]{1,3}/g, '').replace(/\s+/g, ' ').trim()
       if (s.length >= 12 && s.length <= 400 && !out.includes(s)) out.push(s)
@@ -305,7 +337,7 @@ export function pickCard(m: Moment, hits: readonly FoundHit[], o: { context?: Pr
   if (m.kind === 'ticket' && FIXED.test(text)) type = 'say'
   if (m.unit) text = `On file: ${text}`
   else if ((m.kind === 'competitor' || m.kind === 'ticket' || m.kind === 'person') && !wordRe(m.term).test(text.slice(0, m.term.length + 2))) text = `${m.term}: ${text}`
-  text = clip(text, BULLET_MAX)
+  text = fitLine(text, BULLET_MAX)
   // a card that only restates the line, or one already on screen, is no card (an answer shares a question's words, so
   // for a question the new words it adds, checked above, are the test)
   if ((m.kind !== 'question' && nearDuplicate(text, [m.line.text])) || nearDuplicate(text, [...(o.shown ?? [])])) return null
@@ -370,7 +402,7 @@ export function groundedRewrite(rewrite: string, o: { m: Moment; lines: readonly
   } else if (!wordRe(o.m.term).test(text)) return null
   const said = contentWords(o.m.line.text)
   if (words.filter(w => !said.has(w)).length < 2) return null
-  const card = clip(text, BULLET_MAX)
+  const card = fitLine(text, BULLET_MAX)
   if (nearDuplicate(card, [...(o.shown ?? [])])) return null
   if (o.rules && anonymizeSource(card, o.rules) !== card) return null
   return card
