@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { OleHost, OleSettings } from '../../src/main/ole/core/host'
 import type { SecretName } from '../../src/main/ole/core/types'
 
-const own = { setUserAgent: vi.fn(), fetch: vi.fn(async () => new Response('{}')) }
+const own = { setUserAgent: vi.fn(), fetch: vi.fn(async (_u: string, _i?: RequestInit) => new Response('{}')) }
 const fromPartition = vi.fn(() => own)
 vi.mock('electron', () => ({ session: { fromPartition } }))
 
@@ -60,9 +60,21 @@ describe("the host's fetch for MCP requests", () => {
     expect(fromPartition).toHaveBeenCalledWith(MCP_PARTITION, { cache: false })
     expect(own.setUserAgent).toHaveBeenCalledWith(OLE_USER_AGENT)
     expect(own.fetch.mock.calls).toEqual([
-      ['https://crm.example/mcp', { method: 'POST', headers, body: '{}', credentials: 'omit' }],
-      ['https://crm.example/mcp', { method: 'POST', headers, body: '{}', credentials: 'omit' }],
+      ['https://crm.example/mcp', { method: 'POST', headers, body: '{}', credentials: 'omit', redirect: 'error' }],
+      ['https://crm.example/mcp', { method: 'POST', headers, body: '{}', credentials: 'omit', redirect: 'error' }],
     ])
+  })
+
+  it('Yogurt: a redirect is never followed, and only an address Settings accepts is fetched', async () => {
+    const { mcpFetch } = await import('../../src/main/ole/yogurt/mcpFetch')
+    own.fetch.mockClear()
+    // the caller's own redirect choice can't turn following back on
+    await mcpFetch('https://crm.example/mcp', { method: 'POST', redirect: 'follow', headers: { Authorization: 'Bearer k' } })
+    expect(own.fetch.mock.calls[0][1]).toMatchObject({ redirect: 'error', credentials: 'omit' })
+    for (const bad of ['http://crm.example/mcp', 'http://localhost:8080/mcp', 'file:///etc/hosts', 'https://u:p@crm.example/mcp', 'not a url']) {
+      await expect(mcpFetch(bad, { method: 'POST', headers: { Authorization: 'Bearer k' } })).rejects.toThrow(TypeError)
+    }
+    expect(own.fetch).toHaveBeenCalledTimes(1)
   })
 
   it("Yogurt: Settings' Test button goes the same way", async () => {

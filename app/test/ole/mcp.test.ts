@@ -195,7 +195,7 @@ describe('errors', () => {
     warn.mockRestore(); error.mockRestore()
   })
 
-  it('a tool call that fails twice is unreachable, without the key in the error', async () => {
+  it('a tool call is never sent again: it may have reached the server', async () => {
     let n = 0
     const s = server({ 'tools/call': () => text('ok') })
     const fetch = vi.fn(async (u: string, init?: RequestInit) => {
@@ -203,6 +203,23 @@ describe('errors', () => {
       return s.fetch(u, init)
     })
     const err = await fail(createMcpClient({ key, url, fetch: fetch as unknown as typeof globalThis.fetch }).callTool('x'))
+    expect(err.kind).toBe('unreachable')
+    expect(n).toBe(1)
+    expect(`${err.message} ${String(err.stack)}`).not.toContain(key)
+  })
+
+  it('tools/list is sent once more, then given up, without the key in the error', async () => {
+    let n = 0, failing = 1
+    const s = server({ 'tools/list': () => ({ tools: [{ name: 'a' }] }) })
+    const fetch = vi.fn(async (u: string, init?: RequestInit) => {
+      if (JSON.parse(String(init?.body)).method === 'tools/list' && n++ < failing) throw new TypeError('fetch failed')
+      return s.fetch(u, init)
+    })
+    const client = createMcpClient({ key, url, fetch: fetch as unknown as typeof globalThis.fetch })
+    expect(await client.listTools()).toEqual([{ name: 'a' }])
+    expect(n).toBe(2)
+    n = 0; failing = 2
+    const err = await fail(client.listTools())
     expect(err.kind).toBe('unreachable')
     expect(n).toBe(2)
     expect(`${err.message} ${String(err.stack)}`).not.toContain(key)
