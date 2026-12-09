@@ -74,10 +74,16 @@ export function createMcpClient({ key, url, version = '0.0.0', fetch = globalThi
     if (sentSession) headers['Mcp-Session-Id'] = sentSession
     if (payload.method !== 'initialize') headers['MCP-Protocol-Version'] = PROTOCOL_VERSION
     let res: Response
-    try {
-      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...payload }), signal })
-    } catch {
-      throw aborted() ?? new McpError('MCP server unreachable', 'unreachable')
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...payload }), signal })
+        break
+      } catch {
+        // a kept-alive connection the server or something on the way closed while idle fails before any reply. Sent
+        // once more, on a new connection: safe, since Ole only calls read-only tools and the handshake can repeat
+        const err = aborted()
+        if (err || attempt > 0) throw err ?? new McpError('MCP server unreachable', 'unreachable')
+      }
     }
     if (res.status === 401 || res.status === 403) throw new McpError('The MCP server rejected the key', 'auth')
     if (res.status === 404 && sentSession) throw new StaleSession()
