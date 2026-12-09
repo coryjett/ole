@@ -103,11 +103,27 @@ export function anonymizer(o: { meetingTitle: string; briefingTitle?: string | n
   }
 }
 
+/**
+ * Anonymized, a tool's server prefix (`<server>__<tool>`) becomes server1, server2… in order of first appearance, the
+ * same everywhere in the fixture (tools, lookups asked, the call's lookups, closed-world marks), so a replay still
+ * matches them; the tool's own name is kept. Not anonymized, names stay as they are.
+ */
+export function serverLabels(): (name: string) => string {
+  const labels = new Map<string, string>()
+  return name => {
+    const at = name.indexOf('__')
+    if (at < 1) return name
+    const server = name.slice(0, at)
+    if (!labels.has(server)) labels.set(server, `server${labels.size + 1}`)
+    return `${labels.get(server)}${name.slice(at)}`
+  }
+}
+
 /** a recorded turn as the harness reads it: the replies in order, each with its own latency */
-const toReply = (r: RecordedTurn['replies'][number], text: (s: string) => string): ReplayReply => ({
+const toReply = (r: RecordedTurn['replies'][number], text: (s: string) => string, tool: (name: string) => string = n => n): ReplayReply => ({
   ...(r.content !== undefined ? { content: r.content === null ? null : text(r.content) } : {}),
   ...(r.toolCalls?.length ? { toolCalls: r.toolCalls.map((c): ReplayToolCall => ({
-    name: c.name,
+    name: tool(c.name),
     ...(c.arguments ? { arguments: mapStrings(c.arguments, text) as Record<string, unknown> } : {}),
     ...(c.result !== undefined ? { result: text(c.result) } : {}),
     // its time (#198): numbers only
@@ -132,6 +148,9 @@ export function buildReplayFixture(i: ExportInput): ReplayFixture {
   const speakers = [...new Set([...lines.map(lineSpeaker), ...earlyRecorded.map(l => l.speaker?.trim() || 'Them')])]
   const anon = i.anonymize ? anonymizer({ meetingTitle: i.meetingTitle, briefingTitle: i.briefing.meetingTitle, speakers, attendees: (i.attendees ?? []).map(a => a.name), genericTitle: i.genericTitle }) : null
   const text = anon ? anon.text : (s: string) => s
+  // a tool's server, anonymized as server1, server2… (the tools first, so they number the same in every export of a call)
+  const tool = anon ? serverLabels() : (n: string) => n
+  const tools = i.tools.map(tool)
   // arrival times (#198): each saved line gets its final's, matched by track and start; the early lines in arrival order
   const early: ReplayEarlyLine[] = []
   const earlyIndex = new Map<number, number>()
@@ -160,17 +179,19 @@ export function buildReplayFixture(i: ExportInput): ReplayFixture {
       focus: i.briefing.focus == null ? null : text(i.briefing.focus),
       text: text(i.briefing.text),
     },
-    tools: [...i.tools],
+    tools,
     transcript: lines.map(s => ({ speaker: anon ? anon.speaker(lineSpeaker(s)) : lineSpeaker(s), text: text(s.text), startMs: s.startMs, ...(timed ? arrivalOf(s) : {}) })),
     ...(early.length ? { early } : {}),
-    turns: (i.turns ?? []).map(t => ({ replies: t.replies.map(r => toReply(r, text)), ...(timed ? { atMs: t.atMs } : {}) })),
+    turns: (i.turns ?? []).map(t => ({ replies: t.replies.map(r => toReply(r, text, tool)), ...(timed ? { atMs: t.atMs } : {}) })),
     ...(endMs !== undefined && endMs > 0 ? { endMs } : {}),
     // a call with its lines kept ran with the waiting trigger (#241): the replay runs with it too
     ...(timed ? { settings: { staleMs: STALE_LINE_MS } } : {}),
     // the call's lookups with their time and the tools' closed-world marks (#198): numbers and tool names only
-    ...(i.lookups?.length ? { lookups: i.lookups.map(l => ({ ...l })) } : {}),
-    ...(i.endedAt !== undefined ? { endedAt: i.endedAt } : {}),
-    ...(i.closedWorld?.length ? { closedWorld: [...i.closedWorld] } : {}),
+    ...(i.lookups?.length ? { lookups: i.lookups.map(l => ({ ...l, name: tool(l.name) })) } : {}),
+    // when the call ended is an absolute time: an anonymized export leaves it out (a replay then finds the call's
+    // timing line by its line counts)
+    ...(i.endedAt !== undefined && !anon ? { endedAt: i.endedAt } : {}),
+    ...(i.closedWorld?.length ? { closedWorld: i.closedWorld.map(tool) } : {}),
   }
 }
 

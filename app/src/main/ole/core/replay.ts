@@ -742,6 +742,7 @@ export function parseReplayArgs(argv: string[]): ReplayArgs | { error: string } 
   if (stub) out.stub = stubLatency ?? STUB_LATENCY_MS
   if (out.live && out.stub !== null) return { error: '--live and --stub: pick one' }
   if (out.live && out.grid) return { error: '--grid runs the stub or the recorded replies, never --live' }
+  if (out.live && out.compare) return { error: '--compare runs the stub or the recorded replies, never --live' }
   if (!out.files.length) return { error: 'no fixture given' }
   return out
 }

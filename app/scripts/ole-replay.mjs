@@ -96,8 +96,8 @@ if (args.compare) {
   for (const { fixture } of fixtures) {
     const found = liveLineFor(fixture, logged)
     const report = await replayCall(fixture, opts(fixture, withStale(args.stale?.[0])))
-    if (!found) { console.log(`${fixture.name}: no timing line in the log matches this call (by its end time, or its early and final line counts)\n`); continue }
-    console.log(`${faithfulnessTable(fixture.name, found.numbers, parseTimingLine(timingLine(report.timing)))}\n${costsLine(report.costs)}\n`)
+    if (!found) { console.log(scrub(`${fixture.name}: no timing line in the log matches this call (by its end time, or its early and final line counts)\n`, [liveKey])); continue }
+    console.log(scrub(`${faithfulnessTable(fixture.name, found.numbers, parseTimingLine(timingLine(report.timing)))}\n${costsLine(report.costs)}\n`, [liveKey]))
   }
   process.exit(0)
 }
@@ -118,8 +118,8 @@ if (args.grid) {
       runs.push({ label: p.label, score })
       byLabel.set(p.label, [...(byLabel.get(p.label) ?? []), score])
     }
-    if (args.json) console.log(JSON.stringify({ call: fixture.name, runs }))
-    else console.log(`${gridTable(title(fixture.name), runs, args.gridTop).text}\n`)
+    if (args.json) console.log(scrub(JSON.stringify({ call: fixture.name, runs }), [liveKey]))
+    else console.log(scrub(`${gridTable(title(fixture.name), runs, args.gridTop).text}\n`, [liveKey]))
   }
   if (fixtures.length > 1) {
     // across calls: counts added up, card times and requests a minute averaged
@@ -128,8 +128,8 @@ if (args.grid) {
       return { label, score: { cards: sum('cards'), p50Ms: avg('p50Ms'), p95Ms: avg('p95Ms'), within: sum('within'), sourced: sum('sourced'), unsourced: sum('unsourced'), proactiveShown: sum('proactiveShown'),
         lookupsAttempted: sum('lookupsAttempted'), lookupsBenched: sum('lookupsBenched'), lookupsTimedOut: sum('lookupsTimedOut'), callsPerMin: avg('callsPerMin'), benchFired: sum('benchFired') } }
     })
-    if (args.json) console.log(JSON.stringify({ call: 'all', runs: agg }))
-    else console.log(gridTable(`all ${fixtures.length} calls: counts added up, p50, p95 and requests a minute averaged`, agg, args.gridTop).text)
+    if (args.json) console.log(scrub(JSON.stringify({ call: 'all', runs: agg }), [liveKey]))
+    else console.log(scrub(gridTable(`all ${fixtures.length} calls: counts added up, p50, p95 and requests a minute averaged`, agg, args.gridTop).text, [liveKey]))
   }
   process.exit(0)
 }

@@ -71,6 +71,17 @@ describe('recording bullets turns (#70)', () => {
       turns: back.turns, lines: [{ atMs: 1_000, track: 'them', startMs: 0 }], lookups: back.lookups, endedAt: back.endedAt, closedWorld: back.closedWorld })
     expect(f.turns[0]).toMatchObject({ atMs: 0, replies: [{ toolCalls: [{ ms: 1_500, slow: true, lateMs: 2_300, chars: 18 }] }] })
     expect(f).toMatchObject({ lookups: back.lookups, endedAt: 1_765_000_000_000, closedWorld: ['docs__search_docs'] })
+    // anonymized: no absolute time, and every server name becomes the same neutral label throughout
+    const a = buildReplayFixture({ name: 'x', meetingTitle: 'Weekly sync', segments: [{ track: 'them', text: 'hello', startMs: 0 }], briefing: { text: '' },
+      tools: ['crm__search_calls', ...back.tools], turns: back.turns, lines: [{ atMs: 1_000, track: 'them', startMs: 0 }], lookups: back.lookups,
+      endedAt: back.endedAt, closedWorld: back.closedWorld, anonymize: true })
+    expect(a.endedAt).toBeUndefined()
+    expect(a.tools).toEqual(['server1__search_calls', 'server2__search_docs'])
+    expect(a.turns[0].replies[0].toolCalls?.[0].name).toBe('server2__search_docs')
+    expect(a.lookups?.map(l => l.name)).toEqual(['server2__search_docs', 'server2__search_docs'])
+    expect(a.closedWorld).toEqual(['server2__search_docs'])
+    const all = JSON.stringify(a)
+    for (const gone of ['crm', 'docs__', '1765000000000']) expect(all).not.toContain(gone)
   })
 
   it('a failed reply is kept as its kind, never its text, and still fails', async () => {

@@ -216,5 +216,7 @@ describe('the grid (#198)', () => {
     expect(parseReplayArgs(['--bench', '2m', 'a.json'])).toMatchObject({ settings: { benchMs: 120_000 } })
     expect(parseReplayArgs(['--store-hit', '2', 'a.json'])).toHaveProperty('error')
     expect(parseReplayArgs(['--live', '--grid', 'default', 'a.json'])).toHaveProperty('error')
+    expect(parseReplayArgs(['--live', '--compare', 'a.json'])).toEqual({ error: '--compare runs the stub or the recorded replies, never --live' })
+    expect(parseReplayArgs(['--compare-log', 'x.log', '--live', 'a.json'])).toHaveProperty('error')
   })
 })
