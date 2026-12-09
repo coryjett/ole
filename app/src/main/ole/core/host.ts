@@ -110,6 +110,11 @@ export type OleHost = {
   clock: { now(): number; after(ms: number, fn: () => void): void; every(ms: number, fn: () => void): void }
   log: { warn(message: string, error?: unknown): void }
   /**
+   * the fetch MCP requests go through (Yogurt: Chromium's network stack, which keeps connections open between a
+   * call's lookups and speaks HTTP/2); absent: the runtime's own fetch
+   */
+  fetch?: typeof globalThis.fetch
+  /**
    * Ole's own database for prefetched records and the docs index (#198, contextDb.ts); absent: nothing is kept
    * beyond the call. The host's opener decides whether it may write to disk (only while the run is encrypted, #201).
    */

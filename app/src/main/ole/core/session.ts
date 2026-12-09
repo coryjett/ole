@@ -358,7 +358,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   const chat: ChatFn = (req) => openaiChat({ ...endpoint('live'), ...req })
   // the briefing picks tools and writes, so on OpenAI it gets its own (larger) model
   const prepareChat: ChatFn = (req) => openaiChat({ ...endpoint('prepare'), ...req })
-  const clientOf = (s: McpServerConfig) => createMcpClient({ key: host.secrets.read(`mcp:${s.id}`) ?? undefined, url: s.url })
+  const clientOf = (s: McpServerConfig) => createMcpClient({ key: host.secrets.read(`mcp:${s.id}`) ?? undefined, url: s.url, ...(host.fetch ? { fetch: host.fetch } : {}) })
 
   /** the enabled servers' read-only tools, gathered again on each prepare and meeting start */
   const enabledServers = () => serversOf(host.settings.get()).filter(s => s.enabled).map(config => ({ config, client: clientOf(config) }))

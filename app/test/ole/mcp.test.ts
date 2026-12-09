@@ -170,6 +170,69 @@ describe('errors', () => {
     const err = await fail(createMcpClient({ key, url, fetch: fetch as unknown as typeof globalThis.fetch }).callTool('x'))
     expect(err.kind).toBe('unreachable')
     expect(err.message).toBe('MCP server unreachable')
+    // the handshake's initialize was tried twice, then given up
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('sends a request once more when the connection fails before any reply, with the key both times', async () => {
+    const s = server({ 'tools/call': () => text('ok') })
+    let dropped = 0
+    const fetch = vi.fn(async (u: string, init?: RequestInit) => {
+      // the first request out finds its kept-alive connection already closed
+      if (!dropped++) throw new TypeError('fetch failed', { cause: new Error('other side closed') })
+      return s.fetch(u, init)
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await createMcpClient({ key, url, fetch: fetch as unknown as typeof globalThis.fetch }).callTool('x')).toBe('ok')
+    expect(fetch).toHaveBeenCalledTimes(4)
+    const auth = fetch.mock.calls.map(([, init]) => (init?.headers as Record<string, string>).Authorization)
+    expect(auth).toEqual(Array(4).fill(`Bearer ${key}`))
+    expect(s.requests.map(r => r.method)).toEqual(['initialize', 'notifications/initialized', 'tools/call'])
+    // nothing about the request is written out, the key least of all
+    expect(warn).not.toHaveBeenCalled()
+    expect(error).not.toHaveBeenCalled()
+    warn.mockRestore(); error.mockRestore()
+  })
+
+  it('a tool call is never sent again: it may have reached the server', async () => {
+    let n = 0
+    const s = server({ 'tools/call': () => text('ok') })
+    const fetch = vi.fn(async (u: string, init?: RequestInit) => {
+      if (JSON.parse(String(init?.body)).method === 'tools/call') { n++; throw new TypeError('fetch failed') }
+      return s.fetch(u, init)
+    })
+    const err = await fail(createMcpClient({ key, url, fetch: fetch as unknown as typeof globalThis.fetch }).callTool('x'))
+    expect(err.kind).toBe('unreachable')
+    expect(n).toBe(1)
+    expect(`${err.message} ${String(err.stack)}`).not.toContain(key)
+  })
+
+  it('tools/list is sent once more, then given up, without the key in the error', async () => {
+    let n = 0, failing = 1
+    const s = server({ 'tools/list': () => ({ tools: [{ name: 'a' }] }) })
+    const fetch = vi.fn(async (u: string, init?: RequestInit) => {
+      if (JSON.parse(String(init?.body)).method === 'tools/list' && n++ < failing) throw new TypeError('fetch failed')
+      return s.fetch(u, init)
+    })
+    const client = createMcpClient({ key, url, fetch: fetch as unknown as typeof globalThis.fetch })
+    expect(await client.listTools()).toEqual([{ name: 'a' }])
+    expect(n).toBe(2)
+    n = 0; failing = 2
+    const err = await fail(client.listTools())
+    expect(err.kind).toBe('unreachable')
+    expect(n).toBe(2)
+    expect(`${err.message} ${String(err.stack)}`).not.toContain(key)
+  })
+
+  it('a request that timed out is not sent again', async () => {
+    const fetch = vi.fn((_u: string, init?: RequestInit) => new Promise<Response>((_r, reject) => {
+      const signal = init?.signal as AbortSignal
+      signal.addEventListener('abort', () => reject(new TypeError('fetch failed')))
+    }))
+    const err = await fail(createMcpClient({ key, url, fetch: fetch as unknown as typeof globalThis.fetch }).callTool('x', {}, { timeoutMs: 20 }))
+    expect(err.kind).toBe('timeout')
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('isError result throws tool error with text', async () => {

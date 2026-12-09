@@ -38,6 +38,8 @@ export const PROMPT_CAP = 8000
 const METHOD_NOT_FOUND = -32601
 const MAX_PAGES = 20
 const DEFAULT_TIMEOUT_MS = 30_000
+/** requests that change nothing on the server, so a second send is harmless */
+const RESENDABLE = new Set(['initialize', 'notifications/initialized', 'tools/list', 'ping'])
 
 // SSE body: events split on blank lines, each event's data lines joined by newlines
 export function parseSse(body: string): unknown[] {
@@ -74,10 +76,17 @@ export function createMcpClient({ key, url, version = '0.0.0', fetch = globalThi
     if (sentSession) headers['Mcp-Session-Id'] = sentSession
     if (payload.method !== 'initialize') headers['MCP-Protocol-Version'] = PROTOCOL_VERSION
     let res: Response
-    try {
-      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...payload }), signal })
-    } catch {
-      throw aborted() ?? new McpError('MCP server unreachable', 'unreachable')
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...payload }), signal })
+        break
+      } catch {
+        // a kept-alive connection the server or something on the way closed while idle fails before any reply. The
+        // handshake and listing are sent once more, on a new connection; a tool call never is, since it may have
+        // reached the server (Chromium already resends one whose reused connection closed before it went out)
+        const err = aborted()
+        if (err || attempt > 0 || !RESENDABLE.has(String(payload.method))) throw err ?? new McpError('MCP server unreachable', 'unreachable')
+      }
     }
     if (res.status === 401 || res.status === 403) throw new McpError('The MCP server rejected the key', 'auth')
     if (res.status === 404 && sentSession) throw new StaleSession()
