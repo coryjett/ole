@@ -3,11 +3,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { own } from './updatesSender'
 
 const handlers = new Map<string, (...a: unknown[]) => unknown>()
 vi.mock('electron', () => ({
   app: { getVersion: () => '0.3.6', quit: () => {} },
-  BrowserWindow: { getAllWindows: () => [] },
+  BrowserWindow: { getAllWindows: () => [], fromWebContents: (w: { ours?: boolean }) => (w?.ours ? {} : null) },
   ipcMain: { handle: (name: string, fn: (...a: unknown[]) => unknown) => handlers.set(name, fn) },
   Notification: { isSupported: () => false },
   powerMonitor: { on: () => {} },
@@ -22,9 +23,9 @@ it('updates are on by default, and turning them off also keeps a downloaded vers
   await hookUpdates({ file, available: true, recording: () => false })
   expect((handlers.get('updates:status')!() as { on: boolean }).on).toBe(true)
   expect(updater.autoInstallOnAppQuit).toBe(true)
-  handlers.get('updates:set')!({}, false)
+  handlers.get('updates:set')!(own, false)
   expect(updater.autoInstallOnAppQuit).toBe(false)
-  handlers.get('updates:set')!({}, true)
+  handlers.get('updates:set')!(own, true)
   expect(updater.autoInstallOnAppQuit).toBe(true)
   vi.useRealTimers()
 })
@@ -37,18 +38,18 @@ it('Later hides only this version for this app session without changing installa
     const file = join(mkdtempSync(join(tmpdir(), 'yogurt-updates-')), 'settings.json')
     await hookUpdates({ file, available: true, recording: () => false })
     const status = () => handlers.get('updates:status')!() as import('../src/shared/types').UpdateStatus
-    handlers.get('updates:later')!()
+    handlers.get('updates:later')!(own)
     updater.emit('update-downloaded', { version: '0.3.7' })
     expect(status()).toMatchObject({ state: 'ready', next: '0.3.7', dismissed: false })
-    handlers.get('updates:later')!()
+    handlers.get('updates:later')!(own)
     expect(status()).toMatchObject({ state: 'ready', next: '0.3.7', dismissed: true, on: true })
     expect(updater.autoInstallOnAppQuit).toBe(true)
-    expect(handlers.get('updates:restart')!()).toBe(true)
+    expect(handlers.get('updates:restart')!(own)).toBe(true)
     updater.emit('update-downloaded', { version: '0.3.7' })
     expect(status().dismissed).toBe(true)
     updater.emit('update-downloaded', { version: '0.3.8' })
     expect(status()).toMatchObject({ state: 'ready', next: '0.3.8', dismissed: false })
-    handlers.get('updates:later')!()
+    handlers.get('updates:later')!(own)
     expect(status().dismissed).toBe(true)
     updater.removeAllListeners()
     await hookUpdates({ file, available: true, recording: () => false })

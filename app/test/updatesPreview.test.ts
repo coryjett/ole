@@ -6,12 +6,13 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import type { UpdateStatus } from '../src/shared/types'
+import { ipcEvent, own, OWN_PAGE } from './updatesSender'
 
 const handlers = new Map<string, (...a: unknown[]) => unknown>()
 let version = '0.1.1'
 vi.mock('electron', () => ({
   app: { getVersion: () => version, quit: () => {} },
-  BrowserWindow: { getAllWindows: () => [] },
+  BrowserWindow: { getAllWindows: () => [], fromWebContents: (w: { ours?: boolean }) => (w?.ours ? {} : null) },
   ipcMain: { handle: (name: string, fn: (...a: unknown[]) => unknown) => handlers.set(name, fn) },
   Notification: { isSupported: () => false },
   powerMonitor: { on: () => {} },
@@ -49,22 +50,22 @@ it('Get preview builds is off by default, persists, checks right away when turne
     expect(updater.allowDowngrade).toBe(false)
 
     // on: saved, and a check right away that includes pre-releases
-    expect((handlers.get('updates:preview')!({}, true) as UpdateStatus).preview).toBe(true)
+    expect((handlers.get('updates:preview')!(own, true) as UpdateStatus).preview).toBe(true)
     expect(loadSettings(file).previewBuilds).toBe(true)
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(2)
     expect(updater.allowPrerelease).toBe(true)
     expect(updater.allowDowngrade).toBe(false)
 
     // off: saved, no check of its own, and the next check leaves pre-releases out without going back a version
-    expect((handlers.get('updates:preview')!({}, false) as UpdateStatus).preview).toBe(false)
+    expect((handlers.get('updates:preview')!(own, false) as UpdateStatus).preview).toBe(false)
     expect(loadSettings(file).previewBuilds).toBeUndefined()
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(2)
-    handlers.get('updates:check')!()
+    handlers.get('updates:check')!(own)
     expect(updater.allowPrerelease).toBe(false)
     expect(updater.allowDowngrade).toBe(false)
 
     // anything but a boolean changes nothing
-    handlers.get('updates:preview')!({}, 'yes')
+    handlers.get('updates:preview')!(own, 'yes')
     expect(loadSettings(file).previewBuilds).toBeUndefined()
   } finally { vi.clearAllTimers(); vi.useRealTimers() }
 })
@@ -77,10 +78,47 @@ it('a running pre-release keeps checking for pre-releases with the setting off, 
     const { hookUpdates } = await import('../src/main/updates')
     const file = join(mkdtempSync(join(tmpdir(), 'yogurt-updates-')), 'settings.json')
     await hookUpdates({ file, available: true, recording: () => false })
-    handlers.get('updates:check')!()
+    handlers.get('updates:check')!(own)
     expect(updater.allowPrerelease).toBe(true)
     expect(updater.allowDowngrade).toBe(false)
   } finally { version = '0.1.1'; vi.clearAllTimers(); vi.useRealTimers() }
+})
+
+it('only the app page in the main frame of an app window can change updates; anything else gets the status unchanged', async () => {
+  vi.useFakeTimers()
+  try {
+    version = '0.1.1'
+    updater.removeAllListeners()
+    const { hookUpdates, isOwnPage } = await import('../src/main/updates')
+    const { loadSettings } = await import('../src/main/settings')
+    const file = join(mkdtempSync(join(tmpdir(), 'yogurt-updates-')), 'settings.json')
+    await hookUpdates({ file, available: true, recording: () => false })
+    updater.emit('update-downloaded', { version: '0.1.2' })
+    updater.checkForUpdates.mockClear()
+    for (const e of [
+      ipcEvent({ url: 'https://example.com/' }), // a page that navigated away
+      ipcEvent({ subframe: true }), // an iframe in the app's window
+      ipcEvent({ ours: false }), // web contents that no app window holds
+      { sender: { ours: true, mainFrame: null }, senderFrame: null }, // a frame already gone
+    ]) {
+      expect(handlers.get('updates:preview')!(e, true)).toMatchObject({ preview: false })
+      expect(handlers.get('updates:set')!(e, false)).toMatchObject({ on: true })
+      handlers.get('updates:check')!(e)
+      handlers.get('updates:later')!(e)
+      expect(handlers.get('updates:restart')!(e)).toBe(false)
+    }
+    expect(loadSettings(file)).toEqual({})
+    expect(updater.checkForUpdates).not.toHaveBeenCalled()
+    expect(status()).toMatchObject({ state: 'ready', dismissed: false })
+    expect((handlers.get('updates:preview')!(own, true) as UpdateStatus).preview).toBe(true)
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1)
+
+    expect(isOwnPage(`${OWN_PAGE}#prompt`)).toBe(true)
+    expect(isOwnPage('file:///tmp/index.html')).toBe(false)
+    expect(isOwnPage('http://localhost:5173/#widget', 'http://localhost:5173')).toBe(true)
+    expect(isOwnPage('http://localhost:51730/', 'http://localhost:5173')).toBe(false)
+    expect(isOwnPage('not a url')).toBe(false)
+  } finally { vi.clearAllTimers(); vi.useRealTimers() }
 })
 
 it('Settings shows the Get preview builds switch with its description, and names a running preview build', async () => {

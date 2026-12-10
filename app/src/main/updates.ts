@@ -1,4 +1,6 @@
-import { app, BrowserWindow, ipcMain, Notification, powerMonitor } from 'electron'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { app, BrowserWindow, ipcMain, Notification, powerMonitor, type IpcMainInvokeEvent } from 'electron'
 import type { AppUpdater } from 'electron-updater'
 import { t } from '../shared/i18n'
 import type { UpdateStatus } from '../shared/types'
@@ -26,6 +28,21 @@ export function updatesOn(o: { packaged: boolean; fake: boolean; profile: boolea
  * 0.1.3-rc.1). Turning the setting off never goes back a version: allowDowngrade stays false.
  */
 export const allowsPrerelease = (previewBuilds: boolean, version: string): boolean => previewBuilds || /-/.test(version)
+
+/** Ole: the app's own page, ignoring its #hash: the dev server's origin while developing, the packaged index.html otherwise */
+export function isOwnPage(url: string, devUrl = process.env.ELECTRON_RENDERER_URL, file = pathToFileURL(join(__dirname, '../renderer/index.html')).toString()): boolean {
+  try {
+    const page = new URL(url)
+    page.hash = ''
+    return devUrl ? page.origin === new URL(devUrl).origin : page.toString() === file
+  } catch { return false }
+}
+
+/** Ole: only the main frame of a window the app made, showing the app's own page, may drive the updater */
+export function fromOwnPage(e: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>): boolean {
+  const frame = e.senderFrame
+  return !!frame && frame === e.sender.mainFrame && !!BrowserWindow.fromWebContents(e.sender) && isOwnPage(frame.url)
+}
 
 /** preview.yml marks a build made by hand (not for a release) in the packaged package.json */
 export const isPreviewBuild = (packageJson: string): boolean => {
@@ -74,9 +91,10 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
     for (const fn of statusListeners) fn(status())
   }
 
+  // Ole: anything else that asks gets the status unchanged (or nothing, or false) and changes nothing
   ipcMain.handle('updates:status', status)
-  ipcMain.handle('updates:set', (_e, on: unknown) => {
-    if (typeof on !== 'boolean') return status()
+  ipcMain.handle('updates:set', (e, on: unknown) => {
+    if (!fromOwnPage(e) || typeof on !== 'boolean') return status()
     updateSettings(d.file, { autoUpdate: on ? undefined : false })
     // off means off: a version that already downloaded doesn't install on quit either (Restart Yogurt still can)
     if (updater) updater.autoInstallOnAppQuit = on
@@ -84,16 +102,16 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
     return status()
   })
   // Ole: Get preview builds; on checks right away, off keeps the version that's installed
-  ipcMain.handle('updates:preview', (_e, on: unknown) => {
-    if (typeof on !== 'boolean') return status()
+  ipcMain.handle('updates:preview', (e, on: unknown) => {
+    if (!fromOwnPage(e) || typeof on !== 'boolean') return status()
     updateSettings(d.file, { previewBuilds: on ? true : undefined })
     set(state)
     if (on) check()
     return status()
   })
-  ipcMain.handle('updates:check', () => { check() })
-  ipcMain.handle('updates:later', () => {
-    if (state !== 'ready' || !next) return
+  ipcMain.handle('updates:check', (e) => { if (fromOwnPage(e)) check() })
+  ipcMain.handle('updates:later', (e) => {
+    if (!fromOwnPage(e) || state !== 'ready' || !next) return
     dismissedVersion = next
     set(state)
   })
@@ -105,7 +123,7 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
     app.quit()
     return true
   }
-  ipcMain.handle('updates:restart', restart)
+  ipcMain.handle('updates:restart', (e) => fromOwnPage(e) && restart())
   // Ole: keeps checking after a version is ready, so a newer release replaces the one waiting (#101)
   // Ole: pre-releases as the setting and the running version say, read before every check; never a downgrade
   const check = () => {
