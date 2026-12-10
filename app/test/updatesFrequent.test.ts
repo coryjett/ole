@@ -21,6 +21,7 @@ const state = () => handlers.get('updates:status')!() as { state: string; next?:
 it('pre-release builds check every 15 minutes; releases every 4 hours (#101)', async () => {
   const { checkEveryMs } = await import('../src/main/updates')
   expect(checkEveryMs('0.1.0-alpha.27')).toBe(15 * 60_000)
+  expect(checkEveryMs('0.1.1')).toBe(15 * 60_000)
   expect(checkEveryMs('1.2.0')).toBe(4 * 60 * 60_000)
 })
 

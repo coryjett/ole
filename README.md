@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/coryjett/ole/releases"><b>Download for Mac</b></a> · alpha
+  <a href="https://github.com/coryjett/ole/releases"><b>Download for Mac</b></a> · beta
 </p>
 
 <p align="center">
@@ -71,12 +71,12 @@ Ole brings the right context to a call, from whatever systems know your world. Y
 
 ## Install
 
-1. Download `Ole-mac-arm64.dmg` from the latest pre-release on the [Releases page](https://github.com/coryjett/ole/releases).
+1. Download `Ole-mac-arm64.dmg` from the latest release on the [Releases page](https://github.com/coryjett/ole/releases).
 2. Drag Ole to Applications.
-3. The alpha is not notarized by Apple, so the first open is blocked: open **System Settings > Privacy & Security** and click **Open Anyway** next to Ole.
+3. Ole is not notarized by Apple, so the first open is blocked: open **System Settings > Privacy & Security** and click **Open Anyway** next to Ole.
 4. Allow the microphone, call audio and Accessibility when asked. Accessibility is how Ole reads speaker names from Zoom and Teams.
 
-Ole updates itself: new versions download in the background (alpha builds check every 15 minutes and when the Mac wakes), and a purple **Update ready** pill appears. Click it to restart into the new version, or use **Settings > Updates**. Never while you are recording: during a call the pill offers **After the call** and stays put.
+Ole updates itself: new versions download in the background (versions before 1.0 check every 15 minutes, and when the Mac wakes), and a purple **Update ready** pill appears. Click it to restart into the new version, or use **Settings > Updates**. Never while you are recording: during a call the pill offers **After the call** and stays put.
 
 ## Set up
 
@@ -104,13 +104,13 @@ Keys are encrypted with the macOS Keychain and only ever shown masked.
 
 **Does it work without an MCP server?** Recording, transcripts, summaries and the library work without one (that part is Yogurt). The prepared context and bullets need it.
 
-**Does it work without OpenAI?** Yes, with local models for transcription and summaries. The briefing and live bullets need an OpenAI key in the alpha.
+**Does it work without OpenAI?** Yes, with local models for transcription and summaries. The briefing and live bullets need an OpenAI key for now.
 
 **How does Ole decide a tool only reads?** The server marks it read-only, or its name starts with get_, list_, search_, find_, read_, query_, fetch_, lookup_ or describe_ and it isn't marked destructive.
 
-**Why does macOS warn me when I open it?** The alpha is signed with Ole's own certificate, not an Apple Developer ID, so Apple hasn't checked it. Updates are signed with the same certificate.
+**Why does macOS warn me when I open it?** Ole is signed with its own certificate, not an Apple Developer ID, so Apple hasn't checked it. Updates are signed with the same certificate.
 
-**Windows or Linux?** Not in the alpha.
+**Windows or Linux?** Not yet.
 
 </details>
 

@@ -5,10 +5,11 @@ import type { UpdateStatus } from '../shared/types'
 import { autoUpdateOn, loadSettings, updateSettings } from './settings'
 
 /**
- * Checking again while the app stays open for days. Ole: a pre-release build (a version like 0.1.0-alpha.27) checks
- * every 15 minutes while it is under heavy development; a release build every 4 hours (#101).
+ * Checking again while the app stays open for days. Ole: a pre-release build (a version like 0.1.0-alpha.27) or any
+ * 0.x release (0.1.1) checks every 15 minutes while it is under heavy development; a 1.0 or later release every 4 hours
+ * (#101)
  */
-export const checkEveryMs = (version: string): number => (/-/.test(version) ? 15 * 60_000 : 4 * 60 * 60 * 1000)
+export const checkEveryMs = (version: string): number => (/-/.test(version) || /^0\./.test(version) ? 15 * 60_000 : 4 * 60 * 60 * 1000)
 
 /**
  * Installed copies update themselves from GitHub Releases (latest-mac.yml, latest.yml for the Windows installer,
