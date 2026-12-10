@@ -1,0 +1,170 @@
+# XcodeGen spec for the iPhone app: `xcodegen --spec ios/project.yml` regenerates ios/Yogurt.xcodeproj.
+name: Yogurt
+options:
+  bundleIdPrefix: so.yogurt
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+packages:
+  WatchTransfer:
+    path: WatchTransfer
+  YogurtKit:
+    path: YogurtKit
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: 2JNSQVN3N8
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "20"
+targets:
+  Yogurt:
+    type: application
+    platform: iOS
+    sources:
+      - path: Yogurt
+      - path: RecordingShared
+      - path: RecordingAssets.xcassets
+    dependencies:
+      - package: YogurtKit
+      - package: WatchTransfer
+      - target: YogurtRecording
+        embed: true
+      - target: YogurtWatch
+        embed: true
+        link: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: so.yogurt.ios
+        PRODUCT_NAME: Yogurt
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Yogurt/Info.plist
+        ENABLE_PREVIEWS: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) RECORDING_APP"
+        SWIFT_STRICT_CONCURRENCY: complete
+    info:
+      path: Yogurt/Info.plist
+      properties:
+        CFBundleDisplayName: Yogurt
+        NSSupportsLiveActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLName: so.yogurt.ios.recording
+            CFBundleURLSchemes: [yogurt]
+        # the languages Localizable.xcstrings has, the same as desktop Yogurt's: iOS shows its per-app Language picker
+        CFBundleLocalizations:
+          - en
+          - ar
+          - bn
+          - cs
+          - da
+          - de
+          - el
+          - es
+          - fi
+          - fil
+          - fr
+          - he
+          - hi
+          - hu
+          - id
+          - it
+          - ja
+          - ko
+          - ms
+          - nb
+          - nl
+          - pl
+          - pt-BR
+          - ro
+          - ru
+          - sv
+          - th
+          - tr
+          - uk
+          - vi
+          - zh-Hans
+          - zh-Hant
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        UILaunchStoryboardName: LaunchGradient
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSLocalNetworkUsageDescription: Yogurt finds your computer on this Wi-Fi to keep your meetings in sync. Nothing goes through the internet.
+        NSBonjourServices:
+          - _yogurt._tcp
+        NSMicrophoneUsageDescription: Yogurt records your meetings so it can write the transcript and notes.
+        NSSpeechRecognitionUsageDescription: Yogurt turns your recordings into a transcript on this iPhone.
+        NSFaceIDUsageDescription: Yogurt can ask for Face ID before showing your meetings.
+        UIBackgroundModes:
+          - audio
+
+  YogurtRecording:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: RecordingShared
+        excludes:
+          - RecordingActivityLifecycle.swift
+      - path: RecordingWidgets
+        excludes:
+          - Info.plist
+      - path: RecordingAssets.xcassets
+      - path: Yogurt/Localizable.xcstrings
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: so.yogurt.ios.liveactivity
+        PRODUCT_NAME: YogurtRecording
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: RecordingWidgets/Info.plist
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+
+
+  YogurtWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: YogurtWatch
+    dependencies:
+      - package: WatchTransfer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: so.yogurt.ios.watchkitapp
+        PRODUCT_NAME: YogurtWatch
+        TARGETED_DEVICE_FAMILY: "4"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: YogurtWatch/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SDKROOT: watchos
+        SWIFT_STRICT_CONCURRENCY: complete
+        SKIP_INSTALL: YES
+    info:
+      path: YogurtWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Yogurt
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: so.yogurt.ios
+        WKRunsIndependentlyOfCompanionApp: false
+        NSMicrophoneUsageDescription: Yogurt records audio on your watch and sends it to your iPhone.
+        UIBackgroundModes:
+          - audio
+schemes:
+  Yogurt:
+    build:
+      targets:
+        Yogurt: all
+  YogurtWatch:
+    build:
+      targets:
+        YogurtWatch: all

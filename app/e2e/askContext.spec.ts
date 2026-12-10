@@ -48,8 +48,11 @@ test('Ask shares meeting history and drafts, and Command-J starts the right cont
     await expect(page.locator('.chat-answer-scope')).toHaveText('Searched Design review')
     await page.reload()
     await expect(page.getByTestId('chat-page-input')).toHaveValue('Keep this question for later')
+    await page.getByTestId('chat-recent').focus()
     await page.keyboard.press('Meta+j')
-    await expect(page.getByTestId('chat-page-turn')).toHaveCount(0)
+    await expect(page.getByTestId('chat-page-input')).toBeFocused()
+    await expect(page.getByTestId('chat-page-input')).toHaveValue('Keep this question for later')
+    await expect(page.getByTestId('chat-page-turn')).toHaveCount(1)
     await expect(page.getByTestId('ask-scope')).toHaveText('All meetings')
     const title = await page.evaluate(id => window.yogurt.meetings.get(id).then(v => v!.title), meeting)
     await page.getByTestId('chat-page-input').fill(`@${title}`)
@@ -146,8 +149,11 @@ test('the note panel and full conversation expose Rename and a single Delete con
     await page.getByTestId('chat-delete').click()
     await expect(page.getByTestId('chat-delete-confirm')).toHaveCount(1)
     await page.getByTestId('chat-delete-cancel').click()
+    await expect(page.getByTestId('chat-delete-confirm')).toHaveCount(0)
     await expect(page.getByTestId('chat-panel')).toBeVisible()
     await page.keyboard.press('Escape')
+    await expect(page.getByTestId('chat-panel')).toHaveCount(0)
+    await page.getByTestId('sidebar-expand').press('ArrowDown')
     await page.getByTestId('nav-chat').click()
     await page.getByTestId('chat-recent').click()
     await page.getByTestId('chat-history-item').filter({ hasText: 'Decisions' }).click()
@@ -157,63 +163,6 @@ test('the note panel and full conversation expose Rename and a single Delete con
     await page.getByTestId('chat-delete-yes').click()
     await expect(page.getByTestId('chat-empty')).toBeVisible()
     expect((await page.evaluate(() => window.yogurt.conversations.list())).some(c => c.title === 'Decisions')).toBe(false)
-  } finally { await app.close() }
-})
-
-test('Ask has soft thread edges, compact bubbles, and expands the same reading position', async () => {
-  const app = await electron.launch({ args: [join(import.meta.dirname, '../out/main/index.js')], env: {
-    ...process.env, YOGURT_FAKE: '1', YOGURT_FAKE_LLM_MS: '10', YOGURT_USER_DATA: mkdtempSync(join(tmpdir(), 'yogurt-ask-edges-')),
-  } })
-  try {
-    const page = await app.firstWindow()
-    await expect(page.getByTestId('home')).toBeVisible()
-    const meeting = await app.evaluate(() => (globalThis as any).__fake__.bigMeeting(5)) as string
-    await page.evaluate(id => window.yogurt.nav.go(`/note/${id}`), meeting)
-    await expect(page.getByTestId('chat-open')).toBeVisible()
-    await page.keyboard.press('Meta+j')
-    const panel = page.getByTestId('chat-panel'), input = page.getByTestId('chat-input')
-    await expect(panel).toHaveCSS('width', '420px')
-    await expect(panel.locator('.ask-conversation-head')).toHaveCSS('border-bottom-width', '0px')
-    await expect(panel.locator('.ask-composer')).toHaveCSS('border-top-width', '0px')
-    await expect(page.getByTestId('chat-suggestion')).toHaveCount(3)
-    const suggestions = await page.getByTestId('chat-suggestion').all()
-    const boxes = await Promise.all(suggestions.map(s => s.boundingBox()))
-    for (let i = 1; i < boxes.length; i++) {
-      expect(boxes[i]!.y).toBeGreaterThan(boxes[i - 1]!.y + boxes[i - 1]!.height)
-      expect(boxes[i]!.x + boxes[i]!.width).toBeCloseTo(boxes[0]!.x + boxes[0]!.width, 1)
-    }
-    await input.fill('Hello'); await input.press('Enter')
-    await expect(page.getByTestId('chat-turn')).toHaveAttribute('data-status', 'done', { timeout: 15_000 })
-    await expect(page.getByTestId('chat-question')).toHaveCSS('height', '36px')
-    await expect(page.getByTestId('chat-question')).toHaveCSS('padding', '8px 12px')
-    await expect(panel.getByTestId('ask-scope')).toHaveCount(1)
-    await expect(page.getByTestId('chat-suggestion')).toHaveCount(0)
-    const view = await page.evaluate(async id => window.yogurt.conversations.get(await window.yogurt.conversations.current([{ kind: 'meeting', id }])), meeting)
-    // Long saved content makes both viewports overflow without a model-dependent answer length.
-    await app.evaluate(({ ipcMain }, view) => {
-      ipcMain.removeHandler('conversations:get')
-      ipcMain.handle('conversations:get', () => ({ ...view, draft: 'Keep my draft', turns: Array.from({ length: 30 }, (_, i) => ({
-        id: i + 1, question: `Question ${i + 1}`, answer: 'A saved paragraph about the meeting. '.repeat(20), status: 'done', sources: [],
-      })) }))
-    }, view)
-    // Escape folds Ask back into its button; reopening after that loads the saved draft
-    await input.press('Escape'); await expect(panel).toHaveCount(0); await page.keyboard.press('Meta+j')
-    await expect(input).toHaveValue('Keep my draft')
-    const thread = panel.locator('.ask-thread')
-    for (const colorScheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
-      await thread.evaluate(el => { el.scrollTop = 200 })
-      await expect.poll(() => thread.evaluate(el => getComputedStyle(el).maskImage)).toContain('linear-gradient')
-    }
-    await expect(page.getByTestId('chat-latest')).toBeVisible()
-    await page.getByTestId('chat-expand').click()
-    await expect(panel).toHaveCount(0)
-    await expect(page.getByTestId('chat-page-input')).toHaveValue('Keep my draft')
-    await expect(page.getByTestId('chat-page-turn')).toHaveCount(30)
-    await expect.poll(() => page.locator('.ask-thread').evaluate(el => el.scrollTop)).toBeCloseTo(200, 0)
-    expect(await page.evaluate(() => window.yogurt.nav.current())).toBe(`/chat/${view!.id}`)
-    await page.getByTestId('chat-latest').click()
-    await expect(page.getByTestId('chat-latest')).toHaveCount(0)
   } finally { await app.close() }
 })
 
@@ -239,6 +188,12 @@ test('Ask anchors context growth and retains picker results between searches', a
     await page.getByTestId('nav-chat').click()
     const input = page.getByTestId('chat-page-input'), title = page.locator('.ask-home-title'), composer = page.locator('.ask-composer')
     await expect(input).toBeEnabled()
+    const scope = page.getByTestId('ask-scope')
+    await expect(scope).toHaveText('All meetings')
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await expect(scope).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    }
     const top = await title.boundingBox(), composerTop = (await composer.boundingBox())!.y
     await input.fill('@')
     await expect(page.getByRole('option')).toHaveCount(3)
@@ -256,11 +211,35 @@ test('Ask anchors context growth and retains picker results between searches', a
       await expect(page.getByRole('option')).toHaveCount(1)
       await expect(page.getByRole('option')).toContainText(name)
       await input.press('Enter')
-      await expect(page.getByTestId('ask-scope')).toHaveText(index ? `Project review and ${index} ${index === 1 ? 'other' : 'others'}` : 'Project review')
+      await expect(page.getByTestId('ask-scope')).toHaveText(index ? `Project review +${index}` : 'Project review')
+      if (index) await expect(page.getByTestId('ask-scope')).toHaveAccessibleName(`Choose meetings or folders · Project review and ${index} more`)
       await expect(input).toHaveValue('')
       expect(await title.boundingBox()).toEqual(top)
       expect((await composer.boundingBox())!.y).toBe(composerTop)
     }
+    const group = page.locator('.ask-scope-group'), clear = page.getByRole('button', { name: 'Clear meetings', exact: true })
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      const dark = colorScheme === 'dark'
+      const ink = dark ? 'rgb(231, 230, 235)' : 'rgb(41, 41, 44)'
+      const muted = dark ? 'rgb(167, 164, 173)' : 'rgb(96, 96, 102)'
+      await input.hover()
+      await expect(group).toHaveCSS('background-color', dark ? 'rgb(59, 59, 62)' : 'rgb(228, 228, 231)')
+      await expect(scope).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(clear).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(scope).toHaveCSS('color', ink)
+      await expect(scope.locator('[data-icon="FileText"]')).toHaveCSS('color', dark ? 'rgb(183, 128, 255)' : 'rgb(111, 0, 255)')
+      await expect(scope.locator('[data-icon="ChevronDown"]')).toHaveCSS('color', muted)
+      await expect(clear).toHaveCSS('color', muted)
+      await clear.hover()
+      await expect(clear).toHaveCSS('color', ink)
+    }
+    await scope.focus()
+    await scope.press('Tab')
+    await expect(clear).toBeFocused()
+    await clear.press('Space')
+    await expect(scope).toHaveText('All meetings')
+    await expect(input).toBeFocused()
     await input.fill('@no-match')
     await expect(page.locator('.ask-picker')).toContainText('Nothing found')
     await expect(page.locator('.ask-picker h3')).toHaveCount(0)

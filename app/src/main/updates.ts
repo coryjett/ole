@@ -9,6 +9,31 @@ import { autoUpdateOn, loadSettings, updateSettings } from './settings'
  * every 15 minutes while it is under heavy development; a release build every 4 hours (#101).
  */
 export const checkEveryMs = (version: string): number => (/-/.test(version) ? 15 * 60_000 : 4 * 60 * 60 * 1000)
+const HOUR_MS = 60 * 60 * 1000
+const DAY_MS = 24 * HOUR_MS
+
+/**
+ * Each copy fetches latest*.yml about once per UTC day, so the release feed's daily downloads roughly count the copies
+ * in use (no telemetry). Due when it never checked, on a later UTC day (once this copy's jitter, under an hour, has
+ * passed, so copies don't all ask GitHub at midnight), after more than 24 h, or when the saved time is in the future
+ * (the clock went back: that time can't be trusted, and waiting for it could mean weeks without updates).
+ */
+export function updateCheckDue(o: { now: number; last: number | undefined; jitterMs: number; on: boolean }): boolean {
+  if (!o.on) return false
+  const last = o.last
+  if (typeof last !== 'number' || !Number.isFinite(last) || last > o.now || o.now - last >= DAY_MS) return true
+  const today = Math.floor(o.now / DAY_MS) * DAY_MS
+  return last < today && o.now >= today + Math.min(Math.max(o.jitterMs, 0), HOUR_MS - 1)
+}
+
+/** The feed file electron-updater reads on each platform: latest-mac.yml, latest.yml (Windows) or latest-linux.yml. */
+export function feedFile(platform: string): string {
+  return platform === 'darwin' ? 'latest-mac.yml' : platform === 'win32' ? 'latest.yml' : 'latest-linux.yml'
+}
+
+/** The newest release's feed, as GitHub serves it: the same file, and the same download count, as the updater's own check. */
+// Ole: its own feed (coryjett/ole), never Yogurt's
+export const feedUrl = (platform: string): string => `https://github.com/coryjett/ole/releases/latest/download/${feedFile(platform)}`
 
 /**
  * Installed copies update themselves from GitHub Releases (latest-mac.yml, latest.yml for the Windows installer,
@@ -49,12 +74,14 @@ export function finishQuit(): void {
  * available: false in a build that never updates (see updatesOn); Settings then shows only the version.
  * DOES NOT WORK WHILE RECORDING.
  */
-export async function hookUpdates(d: { file: string; available: boolean; recording(): boolean; /** fake mode: a version already downloaded */ fake?: { version: string; restarted(): void } }): Promise<void> {
+export async function hookUpdates(d: { file: string; available: boolean; recording(): boolean; /** started by an AI app and not opened yet: no notification (#147) */ quiet?(): boolean; /** fake mode: a version already downloaded */ fake?: { version: string; restarted(): void }; /** tests */ now?(): number }): Promise<void> {
+  const now = d.now ?? Date.now
+  let runningVersion = app.getVersion()
   let state: UpdateStatus['state'] = 'idle'
   let next: string | undefined, dismissedVersion: string | undefined
   const status = (): UpdateStatus => {
     const on = autoUpdateOn(loadSettings(d.file))
-    return { version: app.getVersion(), available: d.available || !!d.fake, on, state, next, dismissed: !!next && next === dismissedVersion }
+    return { version: runningVersion, available: d.available || !!d.fake, on, state, next, dismissed: !!next && next === dismissedVersion }
   }
   const set = (s: UpdateStatus['state'], version?: string, o: { restarted?: boolean } = {}) => {
     // Ole: once a version is ready, checking, "nothing newer", a failed check or a newer one downloading never hides it;
@@ -84,7 +111,13 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
   const restart = () => {
     if (state !== 'ready' || d.recording()) return false
     // fake mode: as if Yogurt came back on the new version
-    if (d.fake) { d.fake.restarted(); set('latest', undefined, { restarted: true }); return true }
+    if (d.fake) {
+      d.fake.restarted()
+      runningVersion = d.fake.version
+      next = undefined
+      set('latest', undefined, { restarted: true })
+      return true
+    }
     installOnQuit = true
     app.quit()
     return true
@@ -93,6 +126,8 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
   // Ole: keeps checking after a version is ready, so a newer release replaces the one waiting (#101)
   const check = () => { if (!d.fake && updater && autoUpdateOn(loadSettings(d.file))) updater.checkForUpdates().catch(() => {}) }
   controls = { status, check, restart }
+  // any feed that arrived counts as a check (Yogurt's daily count; Ole keeps its own cadence below)
+  const checked = () => updateSettings(d.file, { lastUpdateCheck: now() })
   if (d.fake) { set('ready', d.fake.version); return }
   if (!d.available) return
 
@@ -102,17 +137,18 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
   updater.autoInstallOnAppQuit = autoUpdateOn(loadSettings(d.file))
   updater.logger = null
   updater.on('checking-for-update', () => set('checking'))
-  updater.on('update-not-available', () => set('latest'))
-  updater.on('update-available', (info) => set('downloading', info.version))
+  updater.on('update-not-available', () => { checked(); set('latest') })
+  updater.on('update-available', (info) => { checked(); set('downloading', info.version) })
   updater.on('update-downloaded', (info) => {
     set('ready', info.version)
-    if (!Notification.isSupported()) return
+    if (!Notification.isSupported() || d.quiet?.()) return
     new Notification({ title: t('Yogurt {version} is ready', { version: info.version }), body: t('It installs the next time you quit Yogurt.') }).show()
   })
   updater.on('error', (err) => {
     console.warn('checking for a new version failed', err.message)
     set('error')
   })
+  // Ole: its own cadence instead of Yogurt's once a day (checkEveryMs: 15 minutes for a pre-release, #101)
   setTimeout(check, 30_000)
   setInterval(check, checkEveryMs(app.getVersion()))
   // Ole: a Mac that slept may have missed a release (#101)

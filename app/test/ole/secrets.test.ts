@@ -58,7 +58,7 @@ it('status is masked and never holds the key', () => {
 
 it('settings:get never includes a sealed or plain key', () => {
   set('openai', 'sk-test-123456')
-  hookPreferences({ file, permissions: {} as Parameters<typeof hookPreferences>[0]['permissions'], ask: false, setLogin() {}, loginOn: () => false, macName: () => '', relaunch: () => false, setTrayVisible() {}, setDockVisible() {} })
+  hookPreferences({ file, permissions: {} as Parameters<typeof hookPreferences>[0]['permissions'], ask: false, setLogin() {}, loginOn: () => false, macName: () => '', relaunch: () => false, setTrayVisible() {}, setShowNextMeeting() {}, setDockVisible() {} })
   const got = JSON.stringify(handlers.get('settings:get')!())
   expect(got).not.toContain('oleSecrets')
   expect(got).not.toContain('k:')

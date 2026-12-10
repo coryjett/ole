@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Toast } from '@animate-ui/react/primitives/base-ui/toast'
-import { X } from 'lucide-react'
+import { X } from './Icons'
 import { t } from '../../../shared/i18n'
 import type { SetupState } from '../../../shared/types'
 import { motion, useReducedMotion } from '../motion'
@@ -9,14 +9,37 @@ import { changeMeetingRows } from '../meetingRowMotion'
 import { trashMeetings, restoreMeetings } from '../trashMeetings'
 
 let toastHost: HTMLDivElement | undefined
-// Keep Undo reachable when Ask uses the native modal top layer on smaller windows.
-export function setToastDialog(dialog: HTMLDialogElement | null) {
-  if (toastHost) (dialog ?? document.body).append(toastHost)
+// Keep one live stack as Ask opens, including in the native modal top layer.
+export function setToastDialog(dialog: HTMLDialogElement | null, beside = false, animate = false) {
+  const host = toastHost
+  if (!host) return
+  const parent = dialog ?? document.body
+  const changedSide = host.hasAttribute('data-beside-ask') !== beside
+  // CSS anchors must precede the stack, including a newly portaled corner Ask.
+  if (!changedSide && host.parentElement === parent && (dialog || host === parent.lastElementChild)) return
+  const viewport = host.querySelector<HTMLElement>('.app-toast-viewport')
+  const from = changedSide && animate && viewport?.querySelector('.app-toast') &&
+    !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? viewport.getBoundingClientRect() : null
+  if (changedSide) viewport?.getAnimations().forEach(animation => animation.cancel())
+  if (host.parentElement !== parent || !dialog) parent.append(host)
+  host.toggleAttribute('data-beside-ask', beside)
+  if (from && viewport) {
+    const to = viewport.getBoundingClientRect()
+    viewport.animate([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: 'none' }],
+      { duration: motion.surface, easing: motion.ease })
+  }
 }
 
 type Shown = { ids: string[]; bulk?: boolean; error?: string; /** the note it was moved from: Undo opens it again */ from?: string }
 let show: ((s: Shown) => void) | undefined
 export const toasts = Toast.createToastManager<{ testId?: string; actionTestId?: string }>()
+
+/** A failed action can be retried or dismissed without obscuring the working screen. */
+export function retryToast(id: string, title: string, actionTestId: string, retry: () => Promise<void>, testId = id) {
+  toasts.add({ id, title, timeout: 0, data: { testId, actionTestId },
+    actionProps: { children: t('Try again'), onClick: retry },
+  })
+}
 
 /** Confirm manual audio deletion without changing the retention preference. */
 export async function recordingDeletedToast() {
@@ -115,12 +138,13 @@ export function TrashToast({ go }: { go: (route: string) => void }) {
 function ToastList() {
   const reduced = useReducedMotion()
   const { toasts: shown } = Toast.useToastManager<{ testId?: string; actionTestId?: string }>()
+  const front = shown.find(item => item.transitionStatus !== 'ending')
   return shown.map(item => <Toast.Root key={item.id} toast={item} className="app-toast" transition={{ duration: (reduced ? motion.micro : motion.surface) / 1000, ease: motion.softCurve }} exitTransition={{ duration: (reduced ? motion.micro : motion.base) / 1000, ease: motion.out }} swipeDirection={['down', 'right']}
     data-kind={item.data?.testId} data-testid={item.transitionStatus === 'ending' ? undefined : item.data?.testId ?? 'app-toast'}>
     <Toast.Content className="app-toast-content" transition={{ duration: motion.micro / 1000, ease: motion.out }}>
       <Toast.Title className="app-toast-title" />
       {item.actionProps && <Toast.Action className="workspace-button" data-testid={item.data?.actionTestId} />}
-      <Toast.Close className="ghost-btn workspace-icon" aria-label={t('Close')}><X size={14} aria-hidden="true" /></Toast.Close>
+      <Toast.Close {...(item === front && { 'aria-hidden': false })} className="ghost-btn workspace-icon" aria-label={t('Close')}><X size={14} aria-hidden="true" /></Toast.Close>
     </Toast.Content>
   </Toast.Root>)
 }

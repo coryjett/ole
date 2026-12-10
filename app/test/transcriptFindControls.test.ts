@@ -74,7 +74,11 @@ function harness(parts?: Parameters<typeof transcriptDom>[0], text = 'test test'
   render()
   return { render, highlights, trigger, input, onFinding, dom, mutate: () => mutated(),
     get: (id: string) => find(tree, id),
-    escape: () => listeners.get('keydown')!({ key: 'Escape', target: input, preventDefault() {}, stopPropagation() {} }),
+    escape: (target: unknown = input) => {
+      const event = { key: 'Escape', target, preventDefault: vi.fn(), stopPropagation: vi.fn() }
+      listeners.get('keydown')!(event)
+      return event
+    },
   }
 }
 
@@ -104,6 +108,23 @@ it.each(['', 'test', 'absent'])('keeps Close available and clears find for query
     h.get('transcript-find-open').props.onClick(); h.render()
     expect(h.get('transcript-search').props.value).toBe('')
   }
+})
+
+it.each(['menu', 'dialog'])('leaves Escape to a nested %s while transcript find stays open', role => {
+  const h = harness()
+  h.get('transcript-find-open').props.onClick(); h.render()
+  h.get('transcript-search').props.onChange({ target: { value: 'test' } }); h.render()
+  h.dom.list.contains = () => true
+  const closest = vi.fn(selector => selector === '[role="menu"], [role="dialog"]' ? { role } : null)
+  const event = h.escape({ closest })
+  h.render()
+  expect(event.preventDefault).not.toHaveBeenCalled()
+  expect(event.stopPropagation).not.toHaveBeenCalled()
+  expect(h.get('transcript-find-open').props['aria-expanded']).toBe(true)
+  expect(h.get('transcript-search').props.value).toBe('test')
+  expect(h.highlights.get('transcript-find')?.size).toBe(2)
+  h.escape(); h.render()
+  expect(h.get('transcript-find-open').props['aria-expanded']).toBe(false)
 })
 
 it('provides the Close label in every supported language', () => {

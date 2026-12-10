@@ -1,4 +1,5 @@
 import mark from '../assets/ole-mark.png'
+import tile from '../../../../build/icons/128x128.png'
 
 /** The Ole mark. */
 export function Logo({ size = 28, className = '' }: { size?: number; className?: string }) {
@@ -13,4 +14,12 @@ export function Wordmark({ height = 32 }: { height?: number }) {
       <span className="text-ink" aria-hidden="true" style={{ fontSize: height * 0.82, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1 }}>¡ole!</span>
     </span>
   )
+}
+
+/** The app tile used by the call prompt and its onboarding illustration. */
+export function AppIcon({ className }: { className: string }) {
+  return <picture className={className}>
+    <source media="(prefers-color-scheme: dark)" srcSet="./prompt-icon-dark.png" />
+    <img src={tile} alt="" className="size-full" />
+  </picture>
 }

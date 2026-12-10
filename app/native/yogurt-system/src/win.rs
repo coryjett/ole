@@ -12,7 +12,8 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
 use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
-use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible};
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
@@ -179,4 +180,107 @@ pub fn window_title(id: &str) -> Option<String> {
     let windows: Vec<(u64, bool, String)> =
         found.into_iter().map(|(h, pid, title)| (h, procs.get(&pid).is_some_and(|p| parse::exe_id(&p.exe) == id), title)).collect();
     parse::pick_window(&windows, (active != 0).then_some(active))
+}
+
+/** Whether a window is minimised, or cloaked (on another virtual desktop): there, but out of sight */
+pub fn out_of_sight(hwnd: u64) -> bool {
+    let h = HWND(hwnd as usize as *mut core::ffi::c_void);
+    unsafe {
+        let mut cloaked = 0u32;
+        let got = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut core::ffi::c_void, std::mem::size_of::<u32>() as u32);
+        IsIconic(h).as_bool() || (got.is_ok() && cloaked != 0)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DictationTarget { Editable, CopyOnly, Protected }
+
+impl DictationTarget {
+    pub fn allows_sound(self) -> bool { self != Self::Protected }
+
+    fn for_control(password: Option<bool>, can_edit: impl FnOnce() -> bool) -> Self {
+        if password != Some(false) { Self::Protected }
+        else if can_edit() { Self::Editable }
+        else { Self::CopyOnly }
+    }
+}
+
+pub fn dictation_target() -> DictationTarget {
+    use windows::Win32::UI::{Accessibility::*, WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO}};
+    unsafe {
+        let Ok(field) = crate::wincalls::automation(250).and_then(|uia| uia.GetFocusedElement()) else {
+            let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+            if GetGUIThreadInfo(0, &mut info).is_ok() && info.hwndFocus.is_invalid() { return DictationTarget::CopyOnly; }
+            return DictationTarget::Protected;
+        };
+        DictationTarget::for_control(field.CurrentIsPassword().ok().map(|v| v.as_bool()), || {
+            if !field.CurrentIsEnabled().is_ok_and(|v| v.as_bool()) { return false; }
+            let Ok(kind) = field.CurrentControlType() else { return false };
+            if ![UIA_EditControlTypeId, UIA_DocumentControlTypeId, UIA_ComboBoxControlTypeId].contains(&kind) { return false; }
+            // Query the read-only attribute, never the value or contents of a text range.
+            if let Ok(pattern) = field.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
+                return pattern.CurrentIsReadOnly().is_ok_and(|v| !v.as_bool());
+            }
+            let read_only = field.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                .and_then(|p| p.DocumentRange()).and_then(|r| r.GetAttributeValue(UIA_IsReadOnlyAttributeId))
+                .and_then(|v| bool::try_from(&v));
+            matches!(read_only, Ok(false))
+        })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn password_and_unreadable_controls_suppress_delivery() {
+    use DictationTarget::*;
+    assert!(!Protected.allows_sound() && Editable.allows_sound() && CopyOnly.allows_sound());
+    for password in [Some(true), None] {
+        assert!(DictationTarget::for_control(password, || panic!("protected field inspected")) == Protected);
+    }
+    assert!(DictationTarget::for_control(Some(false), || true) == Editable);
+    assert!(DictationTarget::for_control(Some(false), || false) == CopyOnly);
+}
+
+/// Ctrl+V in the app in front, as one SendInput call so no real key press lands between them. The text is already on
+/// the clipboard. False when Windows took fewer than all four (another program blocks input, or a higher-integrity
+/// window is in front).
+pub fn paste() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+        VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
+    };
+    // The shortcut's own keys can still be down (a tap of Ctrl+Shift+Space finishes in well under a second): the app would
+    // get Ctrl+Shift+V (paste without formatting, a preview) or Ctrl+Alt+V (Paste Special). Wait for them, at most 400 ms,
+    // as the Mac helper does.
+    let down = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(vk.0 as i32) } as u16 & 0x8000 != 0;
+    for _ in 0..20 {
+        if ![VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(down) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let key = |vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: flags, ..Default::default() } },
+    };
+    let none = KEYBD_EVENT_FLAGS(0);
+    let inputs = [key(VK_CONTROL, none), key(VK_V, none), key(VK_V, KEYEVENTF_KEYUP), key(VK_CONTROL, KEYEVENTF_KEYUP)];
+    unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) as usize == inputs.len() }
+}
+
+/// Push to talk: returns once any of the shortcut's modifier keys ("ctrl,alt,shift,win") is let go, at most 10 minutes.
+pub fn held(keys: &str) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
+    let down = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(vk.0 as i32) } as u16 & 0x8000 != 0;
+    let wanted: Vec<Vec<VIRTUAL_KEY>> = keys.split(',').filter_map(|k| match k {
+        "ctrl" => Some(vec![VK_CONTROL]),
+        "alt" => Some(vec![VK_MENU]),
+        "shift" => Some(vec![VK_SHIFT]),
+        "win" => Some(vec![VK_LWIN, VK_RWIN]),
+        _ => None,
+    }).collect();
+    let start = std::time::Instant::now();
+    while !wanted.is_empty() && wanted.iter().all(|either| either.iter().any(|&vk| down(vk))) && start.elapsed().as_secs() < 600 {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
 }

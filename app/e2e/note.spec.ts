@@ -1,3 +1,4 @@
+import { openFromCorner } from './cornerNavigation'
 import { selectNoteVersion } from './noteVersion'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
@@ -181,7 +182,10 @@ test('stopping writes the enhanced notes, streamed in, with their own line marke
     await expect(editor.locator('.mine')).toHaveText('ship site on tuesday')
     await expect(editor.locator('li strong').filter({ hasText: 'You:' })).toBeVisible()
     expect((await notesOf(page, id)).enhanced).toContain('<mine>ship site on tuesday</mine>')
-    await expect(page.getByTestId('note-duration')).toHaveText('1 min')
+    const finished = (await page.evaluate(id => window.yogurt.meetings.get(id), id))!
+    expect(finished.endedAt).toBeGreaterThan(finished.startedAt)
+    expect(finished.durationMs ?? finished.endedAt! - finished.startedAt).toBeGreaterThan(0)
+    await expect(page.locator('.note-footer-bar')).toHaveCount(0)
 
     await selectNoteVersion(page, 'mine')
     await expect(page.getByTestId('note-mine')).toHaveText('ship site on tuesday')
@@ -235,6 +239,15 @@ test('edits to the enhanced notes are saved; Write again asks first, then writes
     await page.getByTestId('note-write-again').click()
     await expect(page.getByTestId('note-regenerate')).toBeVisible()
     await expect(page.getByTestId('note-confirm')).toBeVisible()
+    const sizes = await page.locator('.note-prose').first().evaluate(prose => {
+      const sample = prose.cloneNode(false) as HTMLElement
+      sample.innerHTML = '<h2>Planning</h2><h3>Dates</h3>'
+      prose.parentElement!.append(sample)
+      const values = Array.from(sample.children, child => parseFloat(getComputedStyle(child).fontSize))
+      sample.remove()
+      return values
+    })
+    expect(sizes[0]).toBeGreaterThan(sizes[1])
     await expect(page.getByTestId('note-regenerate-input')).toHaveValue('')
     await page.getByTestId('note-regenerate-input').press('Enter')
     await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'writing', { timeout: 30_000 })
@@ -366,7 +379,7 @@ test('the recording header keeps status, time and actions while Transcript and A
   } finally { await app.close() }
 })
 
-test('Finish in the note header stops the meeting and hides the widget', async () => {
+test('Stop in the note header stops the meeting and hides the widget', async () => {
   const { app, page } = await launch()
   try {
     const id = await record(app, page)
@@ -428,7 +441,7 @@ test('clicking the title renames the note; Escape keeps the old one; home and th
   } finally { await app.close() }
 })
 
-test('delete from the note menu: not while it records; to the Trash with Undo; deleted forever there, the note, its audio and its folder are gone', async () => {
+test('move a note to Trash after recording, undo the move, then delete it forever from Trash', async () => {
   const { app, page, userData } = await launch()
   try {
     const id = await record(app, page)
@@ -444,9 +457,9 @@ test('delete from the note menu: not while it records; to the Trash with Undo; d
     await expect.poll(async () => (await notesOf(page, id)).status, { timeout: 30_000 }).not.toBe('idle')
     const dir = join(userData, 'meetings', id)
     expect(existsSync(dir)).toBe(true)
-    // Delete: no question, the note closes, and it waits in the Trash with everything kept
+    // The note closes and waits in the Trash with everything kept.
     await page.getByTestId('note-menu-button').click()
-    await page.getByTestId('note-delete').click()
+    await page.getByRole('menuitem', { name: 'Move to Trash', exact: true }).click()
     await expect(page.getByTestId('home')).toBeVisible()
     await expect(page.getByTestId('past-note')).toHaveCount(0)
     await expect(page.getByTestId('trash-toast')).toContainText('Moved to the Trash')
@@ -457,10 +470,10 @@ test('delete from the note menu: not while it records; to the Trash with Undo; d
     await expect(page.getByTestId('note-trashed')).toHaveCount(0)
     expect((await page.evaluate((id) => window.yogurt.meetings.get(id), id))?.trashedAt).toBeUndefined()
     await page.getByTestId('note-menu-button').click()
-    await page.getByTestId('note-delete').click()
+    await page.getByRole('menuitem', { name: 'Move to Trash', exact: true }).click()
     await expect(page.getByTestId('home')).toBeVisible()
     // Delete forever, from the Trash: asks first, Cancel focused
-    await page.getByTestId('nav-trash').click()
+    await openFromCorner(page, 'nav-trash')
     await expect(page.getByTestId('trash-row')).toHaveCount(1)
     await page.getByTestId('trash-row').hover()
     await page.getByTestId('trash-delete').click()

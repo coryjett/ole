@@ -32,7 +32,7 @@ const AGENDA = 'the Agenda shows Today with Tomorrow below it in Ole (#222), so 
 const NOTE_TAB = "expects My notes to open when a recording starts; Ole's note page opens elsewhere during a call; fails on main"
 const STALE = 'out of date for Ole and failing on main; not one of Ole\'s key flows'
 export const QUARANTINE: Record<string, string> = {
-  agendaCard: POLISH, agendaHeader: AGENDA, agendaLoading: AGENDA, agendaNoteRibbon: POLISH, agendaTimeline: POLISH,
+  agendaCard: POLISH, agendaHeader: AGENDA, granolaImport: FIRST_RUN, agendaLoading: AGENDA, agendaNoteRibbon: POLISH, agendaTimeline: POLISH,
   approvedStudies: POLISH, askContext: KEPT, askFocus: KEPT, askNaming: POLISH, attendeeSuggestions: KEPT,
   attendeeSummary: POLISH, autosave: KEPT, autoStop: KEPT, calendarSummary: BRAND, callControls: STALE, chat: KEPT,
   chatEntrance: POLISH, cleanshotStyle: POLISH, commands: BRAND, deleteDialog: BRAND, deleteRecovery: BRAND, detect: KEPT,

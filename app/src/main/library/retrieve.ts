@@ -25,7 +25,18 @@ export type Retrieved = { kind: Kind; filters: Filters; items: Item[] }
 /** words that say nothing about what to find */
 const STOP = new Set(('what when where which while who whom whose why how did does doing done the and for about say said says tell told was were are is that this these those with from have has had having our ours my mine you your yours they them their there here been being will would could should can may might any all some also into just like then than out get got its his her hers she him one two from please give show list want need know meeting meetings call calls talk talked talking mention mentioned think thought anything something everything really very much many more most other others same such only own over under again further once ' +
   'did not yes went going goes gone felt feel').split(' '))
-const wordsOf = (q: string) => [...new Set(q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2 && !STOP.has(w)))]
+export const wordsOf = (q: string) => [...new Set(q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2 && !STOP.has(w)))]
+
+/**
+ * A name or title in the question narrows the search only when every other word asked about that the meetings hold
+ * is in the narrowed meetings too. Read wrongly (a call's "Meeting host" label saved as an attendee, a meeting titled
+ * just "Meeting" in "in some meeting"), it then can't hide the meeting with the answer, in any language: it checks the
+ * words, not a list of them. said: the names or titles that matched, whose own words don't count.
+ */
+export function narrows(library: Pick<Library, 'wordHits'>, said: string[], rest: string, ids: string[]): boolean {
+  const own = new Set(said.flatMap(wordsOf))
+  return wordsOf(rest).filter((w) => !own.has(w)).every((w) => !library.wordHits([w], undefined, 1).length || library.wordHits([w], ids, 1).length > 0)
+}
 
 type Deps = { store: Pick<Store, 'meeting' | 'notes'>; library: Library; indexer: Pick<Indexer, 'ensure' | 'vectors'>; embedder: Pick<Embedder, 'query' | 'ready'> }
 
@@ -47,7 +58,9 @@ export async function retrieve(d: Deps, question: string, o: { now: number; scop
   if (filters.people.length) {
     // all the people named; any of them when no meeting has them all
     const all = meetings.filter((m) => filters.people.every((p) => whoOf(m).has(p)))
-    meetings = all.length ? all : meetings.filter((m) => filters.people.some((p) => whoOf(m).has(p)))
+    const theirs = all.length ? all : meetings.filter((m) => filters.people.some((p) => whoOf(m).has(p)))
+    if (narrows(d.library, filters.people, filters.rest, theirs.map((m) => m.id))) meetings = theirs
+    else filters.people = []
   }
   // "how did you think it went?" is about the meeting just discussed, unless its words are found only elsewhere (a new subject)
   let followed = false

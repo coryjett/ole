@@ -2,7 +2,7 @@ import type { AgendaEvent, MeetingCard } from './types'
 
 export const resumesNote = (note: AgendaEvent['note']): boolean => note?.source !== 'audio-file' && (note?.state === 'stopped' || note?.state === 'done')
 
-export function agendaNoteAction(event: AgendaEvent, recording: MeetingCard | undefined, now: number): 'start' | 'open' | 'prepare' | null {
+export function agendaNoteAction(event: AgendaEvent, recording: Pick<MeetingCard, 'id' | 'eventId' | 'state'> | undefined, now: number): 'start' | 'open' | 'prepare' | null {
   const note = recording?.eventId === event.id ? recording : event.note
   if (!recording && !event.allDay && (!note || note.state === 'prepared') && event.start <= now && event.end > now) return 'start'
   return note ? 'open' : 'prepare'

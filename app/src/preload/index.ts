@@ -1,8 +1,19 @@
+import type { PreCallState } from '../shared/preCall'
+import type { MeterPacket } from '../shared/speechWave'
+import type { VoiceModelState } from '../shared/beta'
 import { audioUpload } from './audioUpload'
+import type { DictationView } from '../shared/dictation'
 import type { WidgetLayout } from '../shared/widgetMorph'
 import { contextBridge, ipcRenderer } from 'electron'
 import { capabilities, platformOf } from '../shared/platform'
-import type { ChatView, ConversationSummary, ConversationView, NoteView, OleLiveState, PromptAction, SetupState, UpdateStatus, WidgetView, YogurtApi } from '../shared/types'
+import { phoneCompanionOn, type CompanionStatus } from '../shared/companion'
+import type { AutoExportState, ChatView, ConversationSummary, ConversationView, NoteView, OleLiveState, PromptAction, PromptView, SetupState, UpdateStatus, WidgetView, YogurtApi } from '../shared/types'
+
+function onLevel(channel: 'widget:level' | 'dictation:level', cb: (packet: MeterPacket) => void) {
+  const on = (_event: unknown, packet: MeterPacket) => cb(packet)
+  ipcRenderer.on(channel, on)
+  return () => { ipcRenderer.off(channel, on) }
+}
 
 const api: YogurtApi = {
   reportRendererError: report => ipcRenderer.send('renderer:error', report),
@@ -10,6 +21,11 @@ const api: YogurtApi = {
   os: platformOf(process.platform, process.env),
   capabilities: capabilities(platformOf(process.platform, process.env)),
   fake: process.env.YOGURT_FAKE === '1',
+  phone: phoneCompanionOn(process.env),
+  models: {
+    list: () => ipcRenderer.invoke('models:list'),
+    remove: id => ipcRenderer.invoke('models:remove', id),
+  },
   setup: {
     state: () => ipcRenderer.invoke('setup:state'),
     onState: (cb) => {
@@ -22,8 +38,22 @@ const api: YogurtApi = {
     downloadUpgrade: () => ipcRenderer.invoke('setup:download-upgrade'),
     removeUpgrade: () => ipcRenderer.invoke('setup:remove-upgrade'),
   },
+  voiceModel: {
+    state: () => ipcRenderer.invoke('voices:state'),
+    onState: (cb) => {
+      const on = (_e: unknown, state: VoiceModelState) => cb(state)
+      ipcRenderer.on('voices:state', on)
+      return () => { ipcRenderer.removeListener('voices:state', on) }
+    },
+    retry: () => ipcRenderer.invoke('voices:retry'),
+  },
   prompt: {
     state: () => ipcRenderer.invoke('prompt:state'),
+    onState: cb => {
+      const on = (_e: unknown, view: PromptView) => cb(view)
+      ipcRenderer.on('prompt:state', on)
+      return () => { ipcRenderer.removeListener('prompt:state', on) }
+    },
     act: (a: PromptAction) => { void ipcRenderer.invoke('prompt:act', a) },
   },
   widget: {
@@ -33,11 +63,7 @@ const api: YogurtApi = {
       ipcRenderer.on('widget:state', on)
       return () => { ipcRenderer.removeListener('widget:state', on) }
     },
-    onLevel: (cb) => {
-      const on = (_e: unknown, lv: { me: number; them: number }) => cb(lv)
-      ipcRenderer.on('widget:level', on)
-      return () => { ipcRenderer.removeListener('widget:level', on) }
-    },
+    onLevel: (cb) => onLevel('widget:level', cb),
     open: () => { ipcRenderer.send('widget:open') },
     stop: () => { ipcRenderer.send('widget:stop') },
     layout: () => ipcRenderer.invoke('widget:layout'),
@@ -65,11 +91,13 @@ const api: YogurtApi = {
     takeRecordingReminder: () => ipcRenderer.invoke('meetings:take-recording-reminder'),
     get: (id) => ipcRenderer.invoke('meetings:get', id),
     cards: (o) => ipcRenderer.invoke('meetings:cards', o),
-    start: (eventId) => ipcRenderer.invoke('meetings:start', eventId),
+    start: (eventId, folderId) => ipcRenderer.invoke('meetings:start', eventId, folderId),
+    createFolderNote: folderId => ipcRenderer.invoke('meetings:folder-note', folderId),
     prepare: (eventId, day) => ipcRenderer.invoke('meetings:prepare', eventId, day),
     startPrepared: (id) => ipcRenderer.invoke('meetings:start-prepared', id),
     resume: (id) => ipcRenderer.invoke('meetings:resume', id),
     stop: (id) => { ipcRenderer.send('meetings:stop', id) },
+    setMicMuted: (id, muted) => ipcRenderer.invoke('meetings:set-mic-muted', id, muted),
     setPaused: (id, paused) => ipcRenderer.invoke('meetings:set-paused', id, paused),
     retryStopSave: (id) => ipcRenderer.invoke('meetings:retry-stop-save', id),
     rename: (id, title) => ipcRenderer.invoke('meetings:rename', id, title),
@@ -78,7 +106,8 @@ const api: YogurtApi = {
     restore: (id) => ipcRenderer.invoke('meetings:restore', id),
     trashed: () => ipcRenderer.invoke('meetings:trashed'),
     emptyTrash: () => ipcRenderer.invoke('meetings:empty-trash'),
-    renameAttendee: (id, index, name, expected) => ipcRenderer.invoke('meetings:rename-attendee', id, index, name, expected),
+    renameAttendee: (id, index, name, expected, email) => ipcRenderer.invoke('meetings:rename-attendee', id, index, name, expected, email),
+    changeAttendee: (id, action, person, index) => ipcRenderer.invoke('meetings:change-attendee', id, action, person, index),
     setAttendees: (id, people) => ipcRenderer.invoke('meetings:set-attendees', id, people),
     linkEvent: (id, eventId, day) => ipcRenderer.invoke('meetings:link-event', id, eventId, day),
     onChange: (cb) => {
@@ -125,6 +154,7 @@ const api: YogurtApi = {
       return () => { ipcRenderer.removeListener('notes:flush-request', run) }
     },
     keptEdits: (id) => { ipcRenderer.send('notes:kept-edits', id) },
+    dismissPeopleChange: (id, membership) => ipcRenderer.invoke('notes:dismiss-people-change', id, membership),
     writeAgain: (id, note) => ipcRenderer.invoke('notes:write-again', id, note),
     stop: (id) => ipcRenderer.invoke('notes:stop', id),
     onChange: (cb) => {
@@ -134,6 +164,7 @@ const api: YogurtApi = {
     },
   },
   share: {
+    appLink: (x, y) => ipcRenderer.invoke('share:app-link', x, y),
     copy: (id, what, side) => ipcRenderer.invoke('share:copy', id, what, side),
     save: (id, side) => ipcRenderer.invoke('share:save', id, side),
   },
@@ -166,6 +197,12 @@ const api: YogurtApi = {
     },
   },
   conversations: {
+    waitsForMeeting: () => ipcRenderer.invoke('conversations:waits-for-meeting'),
+    onRecordingWait: cb => {
+      const on = (_e: unknown, waiting: boolean) => cb(waiting)
+      ipcRenderer.on('conversations:recording-wait', on)
+      return () => { ipcRenderer.removeListener('conversations:recording-wait', on) }
+    },
     current: (chips, fresh) => ipcRenderer.invoke('conversations:current', chips, fresh),
     context: (id, chips) => ipcRenderer.invoke('conversations:context', id, chips),
     removeContext: (id, chip) => ipcRenderer.invoke('conversations:remove-context', id, chip),
@@ -174,6 +211,7 @@ const api: YogurtApi = {
     list: () => ipcRenderer.invoke('conversations:list'),
     get: (id) => ipcRenderer.invoke('conversations:get', id),
     ask: (id, q) => ipcRenderer.invoke('conversations:ask', id, q),
+    regenerate: (id, turnId) => ipcRenderer.invoke('conversations:regenerate', id, turnId),
     stop: (id) => { ipcRenderer.send('conversations:stop', id) },
     warm: (id) => { ipcRenderer.send('conversations:warm', id) },
     rename: (id, title) => ipcRenderer.invoke('conversations:rename', id, title),
@@ -215,10 +253,41 @@ const api: YogurtApi = {
     dismissNudge: () => ipcRenderer.invoke('onboarding:dismiss-nudge'),
     restoreNudge: () => ipcRenderer.invoke('onboarding:restore-nudge'),
   },
+  dictation: {
+    settings: () => ipcRenderer.invoke('dictation:settings'),
+    pick: (start) => ipcRenderer.send('dictation:pick', start),
+    fnSystemAction: () => ipcRenderer.invoke('dictation:fn-system-action'),
+    onFnPicked: (cb) => { const f = (_e: unknown, valid: boolean) => cb(valid); ipcRenderer.on('dictation:fn-picked', f); return () => { ipcRenderer.off('dictation:fn-picked', f) } },
+    set: (patch) => ipcRenderer.invoke('dictation:set', patch),
+    history: () => ipcRenderer.invoke('dictation:history'),
+    copy: (id) => ipcRenderer.invoke('dictation:copy', id),
+    remove: (id) => ipcRenderer.invoke('dictation:remove', id),
+    clear: () => ipcRenderer.invoke('dictation:clear'),
+    allowPaste: () => ipcRenderer.invoke('dictation:allow-paste'),
+    pasteExplanation: (show) => ipcRenderer.invoke('dictation:paste-explanation', show),
+    onSettings: (fn) => { const f = () => fn(); ipcRenderer.on('dictation:settings-changed', f); return () => { ipcRenderer.off('dictation:settings-changed', f) } },
+    audio: (samples, startedAt) => ipcRenderer.send('dictation:audio', samples, startedAt),
+    micError: (blocked) => ipcRenderer.send('dictation:mic-error', blocked),
+    size: (problem, w, h) => ipcRenderer.send('dictation:size', problem, w, h),
+    onView: (fn) => { const f = (_e: unknown, v: DictationView) => fn(v); ipcRenderer.on('dictation:view', f); return () => { ipcRenderer.off('dictation:view', f) } },
+    painted: () => ipcRenderer.send('dictation:painted'),
+    onLevel: (cb) => onLevel('dictation:level', cb),
+    onListen: (fn) => { const on = () => fn(true), off = () => fn(false); ipcRenderer.on('dictation:listen', on); ipcRenderer.on('dictation:stop-listening', off); ipcRenderer.send('dictation:ready'); return () => { ipcRenderer.off('dictation:listen', on); ipcRenderer.off('dictation:stop-listening', off) } },
+    onHistory: (fn) => { const f = () => fn(); ipcRenderer.on('dictation:history-changed', f); return () => { ipcRenderer.off('dictation:history-changed', f) } },
+  },
   mcp: {
     status: () => ipcRenderer.invoke('mcp:status'),
     set: (on) => ipcRenderer.invoke('mcp:set', on),
+    setChanges: (on) => ipcRenderer.invoke('mcp:set-changes', on),
     onClients: (fn) => { const f = (_e: unknown, c: string[]) => fn(c); ipcRenderer.on('mcp:clients', f); return () => { ipcRenderer.off('mcp:clients', f) } },
+  },
+  companion: {
+    openNetworkSettings: () => ipcRenderer.invoke('companion:open-network-settings'),
+    status: () => ipcRenderer.invoke('companion:status'),
+    startPairing: () => ipcRenderer.invoke('companion:start-pairing'),
+    cancelPairing: () => ipcRenderer.invoke('companion:cancel-pairing'),
+    unpair: () => ipcRenderer.invoke('companion:unpair'),
+    onStatus: (fn) => { const f = (_e: unknown, s: CompanionStatus) => fn(s); ipcRenderer.on('companion:status', f); return () => { ipcRenderer.off('companion:status', f) } },
   },
   updates: {
     status: () => ipcRenderer.invoke('updates:status'),
@@ -227,6 +296,31 @@ const api: YogurtApi = {
     restart: () => ipcRenderer.invoke('updates:restart'),
     later: () => ipcRenderer.invoke('updates:later'),
     onStatus: (fn) => { const f = (_e: unknown, s: UpdateStatus) => fn(s); ipcRenderer.on('updates:status', f); return () => { ipcRenderer.off('updates:status', f) } },
+  },
+  autoExport: {
+    get: () => ipcRenderer.invoke('auto-export:get'),
+    set: (on) => ipcRenderer.invoke('auto-export:set', on),
+    choose: () => ipcRenderer.invoke('auto-export:choose'),
+    audio: (on) => ipcRenderer.invoke('auto-export:audio', on),
+    open: () => ipcRenderer.invoke('auto-export:open'),
+    earlier: (save) => ipcRenderer.invoke('auto-export:earlier', save),
+    onState: (fn) => { const f = (_e: unknown, s: AutoExportState) => fn(s); ipcRenderer.on('auto-export:state', f); return () => { ipcRenderer.off('auto-export:state', f) } },
+    onProgress: (fn) => { const f = (_e: unknown, p: { done: number; total: number }) => fn(p); ipcRenderer.on('auto-export:progress', f); return () => { ipcRenderer.off('auto-export:progress', f) } },
+  },
+  granola: {
+    connect: importAfterSignIn => ipcRenderer.invoke('granola:connect', importAfterSignIn),
+    disconnect: () => ipcRenderer.invoke('granola:disconnect'),
+    importConnected: () => ipcRenderer.invoke('granola:import-connected'),
+    cancelConnect: () => ipcRenderer.invoke('granola:cancel-connect'),
+    cancel: () => ipcRenderer.invoke('granola:cancel'),
+    offer: () => ipcRenderer.invoke('granola:offer'),
+    dismiss: () => ipcRenderer.invoke('granola:dismiss'),
+    status: () => ipcRenderer.invoke('granola:status'),
+    list: key => ipcRenderer.invoke('granola:list', key),
+    remove: () => ipcRenderer.invoke('granola:remove'),
+    importApi: () => ipcRenderer.invoke('granola:api'),
+    importCsv: text => ipcRenderer.invoke('granola:csv', text),
+    onChange: cb => { ipcRenderer.on('granola:changed', cb); return () => { ipcRenderer.off('granola:changed', cb) } },
   },
   backup: {
     status: () => ipcRenderer.invoke('backup:status'),
@@ -277,23 +371,53 @@ const api: YogurtApi = {
     call: (id) => ipcRenderer.invoke('ole:call', id),
     exportReplay: (id, o) => ipcRenderer.invoke('ole:export-replay', id, o),
   },
+  preCall: {
+    state: () => ipcRenderer.invoke('pre-call:state'),
+    cancel: id => ipcRenderer.invoke('pre-call:cancel', id),
+    onChange: cb => {
+      const on = (_e: unknown, state: PreCallState | null) => cb(state)
+      ipcRenderer.on('pre-call:changed', on)
+      return () => { ipcRenderer.removeListener('pre-call:changed', on) }
+    },
+  },
   settings: {
+    setMeetingReminders: value => ipcRenderer.invoke('settings:meeting-reminders', value),
     get: () => ipcRenderer.invoke('settings:get'),
     setTheme: (v) => ipcRenderer.invoke('settings:theme', v),
     setShowInMenuBar: (on) => ipcRenderer.invoke('settings:menu-bar', on),
+    setShowNextMeeting: (on) => ipcRenderer.invoke('settings:next-meeting', on),
+    setRecordingIndicator: (value) => ipcRenderer.invoke('settings:recording-indicator', value),
+    onNotchAvailable: (cb) => {
+      const on = (_e: unknown, available: boolean) => cb(available)
+      ipcRenderer.on('settings:notch-available', on)
+      return () => { ipcRenderer.off('settings:notch-available', on) }
+    },
     setAppVisibility: (choice) => ipcRenderer.invoke('settings:visibility', choice),
     setOpenAtLogin: (on) => ipcRenderer.invoke('settings:login', on),
     setName: (name) => ipcRenderer.invoke('settings:name', name),
+    setDetectMeetingsAutomatically: on => ipcRenderer.invoke('settings:detect-meetings', on),
     setStopWhenCallEnds: (on) => ipcRenderer.invoke('settings:auto-stop', on),
+    setIncludeRecordingCredit: (on) => ipcRenderer.invoke('settings:recording-credit', on),
+    setBeta: (key, on) => ipcRenderer.invoke('settings:beta', key, on),
+    setLiveTranscript: on => ipcRenderer.invoke('settings:live-transcript', on),
+    setTranscriptionTiming: value => ipcRenderer.invoke('settings:transcription-timing', value),
+    setSummaryTiming: value => ipcRenderer.invoke('settings:summary-timing', value),
     setRecordingReminder: (on) => ipcRenderer.invoke('settings:recording-reminder', on),
     setKeepRecordings: (on) => ipcRenderer.invoke('settings:keep-recordings', on),
     setJargon: (terms) => ipcRenderer.invoke('settings:jargon', terms),
+    onJargon: (cb) => { const f = (_e: unknown, terms: string[]) => cb(terms); ipcRenderer.on('settings:jargon-changed', f); return () => { ipcRenderer.off('settings:jargon-changed', f) } },
     setLanguage: (id) => ipcRenderer.invoke('settings:language', id),
     setSummaryLanguage: (id) => ipcRenderer.invoke('settings:summary-language', id),
     onLanguage: (cb) => { const f = (_e: unknown, locale: string) => cb(locale); ipcRenderer.on('settings:language', f); return () => { ipcRenderer.off('settings:language', f) } },
     setSpoken: (v) => ipcRenderer.invoke('settings:spoken', v),
   },
-  search: { query: (q, folder, people) => ipcRenderer.invoke('search:query', q, folder, people), people: () => ipcRenderer.invoke('search:people') },
+  search: {
+    query: (q, folder, people) => ipcRenderer.invoke('search:query', q, folder, people),
+    page: request => ipcRenderer.invoke('search:page', request),
+    people: () => ipcRenderer.invoke('search:people'),
+    peopleWithCounts: () => ipcRenderer.invoke('search:people-with-counts'),
+    companies: () => ipcRenderer.invoke('search:companies'),
+  },
   folders: {
     suggestion: (id) => ipcRenderer.invoke('folders:suggestion', id),
     dismissSuggestion: (id) => ipcRenderer.invoke('folders:dismiss-suggestion', id),
@@ -304,6 +428,8 @@ const api: YogurtApi = {
     appearance: (id, appearance) => ipcRenderer.invoke('folders:appearance', id, appearance),
     rename: (id, name) => ipcRenderer.invoke('folders:rename', id, name),
     delete: (id) => ipcRenderer.invoke('folders:delete', id),
+    meetingChoices: id => ipcRenderer.invoke('folders:meeting-choices', id),
+    addMany: (id, ids) => ipcRenderer.invoke('folders:add-many', id, ids),
     add: (id, meetingId) => ipcRenderer.invoke('folders:add', id, meetingId),
     remove: (id, meetingId) => ipcRenderer.invoke('folders:remove', id, meetingId),
     onChange: (cb) => {
@@ -332,4 +458,7 @@ const api: YogurtApi = {
     },
   },
 }
+ipcRenderer.on('window:fullscreen', (_event, fullscreen: boolean) => {
+  document.documentElement.toggleAttribute('data-fullscreen', fullscreen === true)
+})
 contextBridge.exposeInMainWorld('yogurt', api)

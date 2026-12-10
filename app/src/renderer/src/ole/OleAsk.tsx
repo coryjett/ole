@@ -2,7 +2,7 @@
 // Ole in one place; one model turn decides what a message is (core/chat.ts). The reply lists what was done, one line
 // per action with Undo, then the answer, which names its source and links it when Ole has the link.
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { PanelRightClose } from 'lucide-react'
+import { X as PanelRightClose } from '../components/Icons'
 import type { OleAnswer, OleChatAction } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
 import { SourceName } from './OleBullets'

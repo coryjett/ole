@@ -7,6 +7,11 @@ const other = { name: 'Riley Sample', email: null }
 const people = [person, other]
 
 describe('people in search', () => {
+  it.each(['', '   ', '\n\t'])('does not inspect attendees for a blank query %j', query => {
+    const unread = { get name(): string { throw new Error('Blank search inspected attendees') }, email: null }
+    expect(matchSearchPeople(query, [unread], [unread])).toEqual({ text: query, matches: [], suggestions: [] })
+  })
+
   it('completes a suggestion in place and removes only its text when cleared', () => {
     const query = 'notes with Ril today'
     const choice = matchSearchPeople(query, people).suggestions[0]
@@ -14,7 +19,26 @@ describe('people in search', () => {
     expect(completed).toBe('notes with Riley Example today')
     const recognized = matchSearchPeople(completed, people)
     expect(recognized.matches[0].person).toEqual(person)
-    expect(removeSearchSpan(completed, recognized.matches[0])).toBe('notes with today')
+    expect(removeSearchSpan(completed, recognized.matches[0])).toBe('notes today')
+  })
+
+  it('recognizes a unique first name after with and leaves the date in place', () => {
+    const ana = { name: 'Ana López', email: 'ana@example.test' }
+    const q = 'planning with Ana last week'
+    const { matches, text } = matchSearchPeople(q, [ana])
+    expect(matches.map(m => m.person)).toEqual([ana])
+    expect(q.slice(matches[0].start, matches[0].end)).toBe('with Ana')
+    expect(removeSearchSpan(q, matches[0])).toBe('planning last week')
+    const date = parseSearchQuery(text).dateSpan!
+    expect(q.slice(date.start, date.end)).toBe('last week')
+    const weekday = 'planning with Ana on Tuesday'
+    const parsed = parseSearchQuery(matchSearchPeople(weekday, [ana]).text)
+    expect(parsed.words).toEqual(['planning'])
+    expect(weekday.slice(parsed.dateSpan!.start, parsed.dateSpan!.end)).toBe('on Tuesday')
+    expect(matchSearchPeople('with Anabel', [ana]).matches).toEqual([])
+    const ambiguous = matchSearchPeople('with Ana', [ana, { name: 'Ana Gray', email: null }])
+    expect(ambiguous.matches).toEqual([])
+    expect(ambiguous.suggestions).toHaveLength(2)
   })
 
   it('keeps chosen single-word names in the text, and stops filtering when edited away', () => {

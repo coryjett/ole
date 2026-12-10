@@ -49,7 +49,9 @@ export async function deleteRecording(id: string, p: {
     // Native joins retain exact audio inputs here, sometimes as hard links.
     rmSync(join(dir, 'original'), { recursive: true, force: true })
     // Unlink synchronously so a resumed recording cannot start between the guard and deletion.
-    for (const f of files) if (AUDIO_NAME.test(f)) unlinkSync(join(dir, f))
+    // Ole's AUDIO_NAME (.sealing too), and what Yogurt adds: the mic without echo (me-clean.wav, its .part) and what
+    // was worked out from the audio for telling its voices apart (voices/precompute.ts)
+    for (const f of files) if (AUDIO_NAME.test(f) || /^(me|them)(\.joined|-clean)?\.(m4a|ogg|wav|f32)(\.joined|\.tmp|\.part)?$/.test(f) || f === 'voices.cache') unlinkSync(join(dir, f))
     // Ole (#204): its working folder too (plain audio a failed seal or an earlier resume left)
     if (p.workDirOf) await removeWorkDir(p.workDirOf(id))
     try { p.removed(id) } catch (e) { console.warn('recording deleted; window refresh failed', id, e) }

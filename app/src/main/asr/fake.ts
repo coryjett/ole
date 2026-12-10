@@ -18,9 +18,11 @@ const SAYS = {
   ],
 } as const
 
-export async function fakeTranscribe(c: Chunk, o?: { partial?: boolean }, prompt = '', language?: string): Promise<Line[]> {
-  fakePrompts.whisper.push(prompt)
+export async function fakeTranscribe(c: Chunk, o?: { partial?: boolean }, prompt = '', language?: string, engine: 'parakeet' | 'whisper' = 'whisper'): Promise<Line[]> {
+  // Parakeet takes no prompt: only whisper is given the meeting's names and jargon
+  if (engine === 'whisper') fakePrompts.whisper.push(prompt)
   fakePrompts.languages.push(language ?? 'auto')
+  fakePrompts.engines.push(engine)
   const near = SAYS[c.track].reduce((a, b) => (Math.abs(b.at - c.startMs) < Math.abs(a.at - c.startMs) ? b : a))
   // a partial: the first words, about as many as have been said so far
   const words = near.text.split(' ')
@@ -30,4 +32,10 @@ export async function fakeTranscribe(c: Chunk, o?: { partial?: boolean }, prompt
   const text = o?.partial ? words.slice(0, Math.max(2, Math.min(words.length - 1, Math.round(words.length * (c.samples.length / 16000) / 5)))).join(' ')
     : !overlaps ? near.text : words.filter((_, i) => { const at = near.at + (i + 0.5) / words.length * (near.end - near.at); return at >= c.startMs && at < endMs }).join(' ')
   return text ? [{ track: c.track, startMs: c.startMs, endMs, text }] : []
+}
+
+/** fake mode's dictation: a fixed sentence, longer the longer the person talked, so tests can see it grow */
+export async function fakeDictation(samples: Float32Array): Promise<string> {
+  const words = 'please send the quarterly report to frigade before thursday and book the design review for next week'.split(' ')
+  return words.slice(0, Math.max(2, Math.min(words.length, Math.round(samples.length / 16000 * 3)))).join(' ')
 }

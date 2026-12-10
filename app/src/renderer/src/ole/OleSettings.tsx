@@ -2,7 +2,7 @@
 import { MODEL_ADVICE, modelLabel, retiringText, type ModelRole } from './modelAdvice'
 import { retireDateText } from '../../../main/ole/core/transcribeModels'
 import { useEffect, useState, type ReactNode } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown } from '../components/Icons'
 import { forOs } from '../../../shared/platform'
 import { t } from '../../../shared/i18n'
 import { inRange, RETENTION_DAYS, RETENTION_DAYS_RANGE } from '../../../main/ole/core/limits'

@@ -20,6 +20,7 @@ app/resources/dict/
 
 # whisper.cpp clone and build (scripts/native.sh)
 app/native/.whisper-build/
+app/native/.notification-headers/
 
 # local builds and profiles
 app/out-*/
@@ -34,11 +35,6 @@ output/
 *.dmg
 
 # marketing site
-site/node_modules/
-site/.next/
-site/next-env.d.ts
-site/*.tsbuildinfo
-site/.vercel/
 
 # local credentials
 .env
@@ -53,3 +49,12 @@ site/CLAUDE.md
 
 # Ole: exported calls for the replay tool (#70) hold real call content
 ole-replay-*.json
+
+# Swift package builds
+ios/YogurtKit/.build/
+ios/YogurtKit/.swiftpm/
+
+# plans, specs and agent notes stay local
+docs/superpowers/
+AGENTS.md
+CLAUDE.md

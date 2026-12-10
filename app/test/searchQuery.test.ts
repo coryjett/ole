@@ -3,6 +3,10 @@ import { oneEdit, parseSearchQuery } from '../src/shared/searchQuery'
 
 const now = new Date(2026, 10, 12, 14)
 const parse = (query: string, locale = 'en-US') => parseSearchQuery(query, { now, locale })
+
+it.each(['', '   ', '\n\t'])('leaves a blank query unfiltered: %j', query => {
+  expect(parse(query)).toEqual({ text: query, words: [], date: undefined, jumpAt: undefined })
+})
 const at = (month: number, day: number, year = 2026) => new Date(year, month - 1, day).getTime()
 
 describe('search dates', () => {
@@ -36,6 +40,24 @@ describe('search dates', () => {
   it('uses the locale for numeric dates', () => {
     expect(parse('standup 10/11', 'en-GB').date).toEqual(parse('standup 11/10').date)
     expect(parse('11/10', 'en-GB').date).toEqual({ start: at(10, 11), end: at(10, 12) })
+  })
+
+  // The app in English on a computer set to a day-first region: only the order of numeric dates follows the region.
+  it.each(['en-GB', 'nl-BE', 'en-US'])('reads a month name beside a day as that day in English with %s settings', locale => {
+    const english = (query: string) => parseSearchQuery(query, { now, locale, language: 'en' })
+    for (const query of ['nov 10', '10 nov', 'November 10', 'Nov. 10th', 'nov 10 2026']) {
+      expect(english(`standup ${query}`)).toMatchObject({ text: 'standup', date: { start: at(11, 10), end: at(11, 11) }, jumpAt: at(11, 10) })
+    }
+    for (const query of ['December 12', '12 December']) expect(english(query).date).toEqual({ start: at(12, 12, 2025), end: at(12, 13, 2025) })
+    expect(english('jun 8 - 10').date).toEqual({ start: at(6, 8), end: at(6, 11) })
+    expect(english('10/11').date).toEqual(locale === 'en-US' ? { start: at(10, 11), end: at(10, 12) } : { start: at(11, 10), end: at(11, 11) })
+    expect(english('11/20').date).toEqual(locale === 'en-US' ? { start: at(11, 20, 2025), end: at(11, 21, 2025) } : undefined)
+    expect(english('in November').date).toEqual({ start: at(11, 1), end: at(12, 1) })
+    expect(english('October roadmap').date).toBeUndefined()
+  })
+
+  it('keeps Dutch month names when the app is in Dutch', () => {
+    expect(parseSearchQuery('standup 10 nov', { now, locale: 'nl-BE', language: 'nl' })).toMatchObject({ text: 'standup', date: { start: at(11, 10), end: at(11, 11) } })
   })
 
   it.each([

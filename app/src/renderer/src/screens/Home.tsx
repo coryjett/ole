@@ -1,23 +1,24 @@
+import { InlineError, ReadError } from '../components/InlineError'
 import { transcriptionLabel } from '../../../shared/transcription'
 import { OlePanel } from '../ole/OlePanel'
 import { LoadingContent } from '../components/LoadingContent'
 import { StartRecording } from '../components/StartRecording'
-import { Mic } from '../components/Icons'
+import { Mic, Search, Check, Circle, FileText, Users } from '../components/Icons'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
-import { Circle, FileText, Users } from 'lucide-react'
 import type { MeetingCard } from '../../../shared/types'
 import { useScrollMemory } from '../useScrollMemory'
 import { loadUpTo } from '../paging'
+import { burst } from '../burst'
+import { useMeetingDateJump } from '../meetingDateJump'
 import { t } from '../../../shared/i18n'
 import { dayLabel, timeOf, useDay } from '../dates'
 import { useLanguage } from '../i18n'
 import { moveMeetingsToTrash, toasts } from '../components/TrashToast'
-import { readMeetingRows, useMeetingRowMotion } from '../meetingRowMotion'
+import { onMeetingPause, readMeetingRows, useMeetingRowMotion } from '../meetingRowMotion'
 import { MeetingRow } from '../components/MeetingRow'
 import { FolderChip } from '../components/FolderPicker'
-import { Agenda } from '../components/Agenda'
 import { MEETING_DRAG } from '../folders'
-import { command } from '../keys'
+import { command, keys } from '../keys'
 import { emptySelection, meetingSelection, meetingTargets, selectsMeeting } from '../meetingSelection'
 import { MeetingSelectionBar } from '../components/MeetingSelectionBar'
 import { peopleSummary, useMyName } from '../components/People'
@@ -25,33 +26,49 @@ import { peopleSummary, useMyName } from '../components/People'
 const PAGE = 40
 const loadedCounts = new Map<string, number>()
 
-/** The workspace, backed by the existing meeting and calendar bridge. */
-export function Home({ open, openFolder, agendaJump }: { open: (id: string) => void; openFolder?: (id: string) => void; agendaJump?: { at: number } }) {
+/** The saved meetings list; the workspace owns the calendar beside it. */
+export function Home({ open, openSearch, openFolder, agendaJump, searching, onCalendarGone }: { open: (id: string) => void; openSearch: () => void; openFolder?: (id: string) => void; agendaJump?: { at: number }; searching?: boolean; onCalendarGone?: () => void }) {
   const past = usePastNotes()
   const day = useDay()
-  const recording = past.cards?.find((c) => c.state === 'recording')
-  const [calendarRevision, setCalendarRevision] = useState(0)
-  const start = async (eventId: string | null) => {
-    toasts.close('home-message')
-    const r = await window.yogurt.meetings.start(eventId).catch(() => ({ error: 'failed' as const }))
-    if (!('error' in r)) return
-    if (r.error === 'gone') setCalendarRevision((revision) => revision + 1)
-    toasts.add({ id: 'home-message', data: { testId: 'home-message' }, title: r.error === 'gone' ? t('That meeting is no longer on your calendar.') : t("Yogurt couldn't start the notes. Try again in a moment.") })
-  }
-  const noMeetings = past.cards?.length === 0
-  const calendar = window.yogurt.capabilities.calendar
-  return <div data-testid="home" className={calendar ? 'native-home' : 'native-home no-agenda'}>
-    <StartRecording testId="new-note" onGone={() => setCalendarRevision(revision => revision + 1)} />
+  const [emptyActions, setEmptyActions] = useState<HTMLDivElement | null>(null)
+  const [listReady, setListReady] = useState(false)
+  useMeetingDateJump(agendaJump, past, listReady && !searching)
+  return <div data-testid="home" className="native-home">
+    <StartRecording testId="new-note" emptyActions={emptyActions} onGone={onCalendarGone} />
     <div className="native-library" ref={past.setRoot} tabIndex={-1}>
       <OlePanel />
-      <h1>{t('Your meetings')}</h1>
-      <LoadingContent pending={!past.cards} testId="meetings-loading" skeleton={<MeetingListLoading />} className="library-load">{noMeetings ? <section data-testid="past-empty" className="library-empty empty-state"><div className="empty-state-content">
-        <div className="empty-tile"><FileText size={28} strokeWidth={1.5} aria-hidden="true" /></div><h2>{t('Your notes will show up here')}</h2>
-        <p>{t('Yogurt writes a summary after you finish recording.')}</p>
-      </div></section> : <PastNotes cards={past.cards ?? []} day={day} more={past.more} sentinel={past.setSentinel} onOpen={open} openFolder={openFolder} />}</LoadingContent>
+      <div className="library-page-heading justify-between">
+        <h1>{t('Your meetings')}</h1>
+        <button className="ghost-btn home-search" onClick={openSearch} aria-haspopup="dialog" title={`${t('Search meetings')} (${keys('⌘K')})`}>
+          <Search size={16} aria-hidden="true" />{t('Search meetings')}
+        </button>
+      </div>
+      {past.failed && !!past.cards?.length && <InlineError testId="meetings-read-error" retry={past.retry} />}
+      <LoadingContent pending={!past.cards && !past.failed} onReady={() => setListReady(true)}
+        testId="meetings-loading" skeleton={<MeetingListLoading />} className="library-load">
+        {past.cards?.length ? <PastNotes cards={past.cards} day={day} more={past.more} sentinel={past.setSentinel}
+          onOpen={open} openFolder={openFolder} /> :
+          <LibraryEmpty testId="past-empty" icon={<FileText size={28} aria-hidden="true" />} title={t('Your notes will show up here')}
+            description={t('Your summary appears after you stop recording.')} retry={past.failed ? past.retry : undefined}>
+            <div ref={setEmptyActions} />
+          </LibraryEmpty>}
+      </LoadingContent>
     </div>
-    {calendar && <Agenda revision={calendarRevision} recording={recording} onStart={start} onOpen={open} jumpTo={agendaJump} />}
   </div>
+}
+
+export function LibraryEmpty({ testId, icon, title, description, retry, children }: {
+  testId: string; icon: ReactNode; title: string; description: string; retry?: () => void; children?: ReactNode
+}) {
+  if (retry) return <ReadError testId="meetings-read-error" retry={retry} className="library-empty" />
+  return <section data-testid={testId} className="library-empty empty-state">
+    <div className="empty-state-content">
+      <div className="empty-tile">{icon}</div>
+      <h2>{title}</h2>
+      <p>{description}</p>
+      {children}
+    </div>
+  </section>
 }
 
 /**
@@ -59,9 +76,10 @@ export function Home({ open, openFolder, agendaJump }: { open: (id: string) => v
  * reloads what is already shown (one query, however far down the person scrolled). folder: only its meetings (a
  * folder's page), which also follow every change to folders.
  */
-export function usePastNotes(folder?: string) {
+export function usePastNotes(folder?: string, enabled = true) {
   const [cards, setCards] = useState<MeetingCard[]>()
   const [more, setMore] = useState(false)
+  const [failed, setFailed] = useState<'list' | 'page'>()
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
   const memoryKey = folder ? `folder/${folder}` : 'meetings'
@@ -74,22 +92,27 @@ export function usePastNotes(folder?: string) {
 
   const reload = useCallback(() => {
     const mine = ++seq.current
+    loading.current = true
     // however far down the person scrolled, in steps (one call to main is capped)
     void readMeetingRows(() => loadUpTo((o) => window.yogurt.meetings.cards({ ...o, ...(folder ? { folder } : {}) }), shown.current, PAGE)).then(({ cards: list, more }) => {
       if (mine !== seq.current) return
+      loading.current = false
+      setFailed(undefined)
       animateRows(list)
       shown.current = list.length; loadedCounts.set(memoryKey, list.length); setCards(list); setMore(more)
-    })
+    }).catch(() => { if (mine === seq.current) { loading.current = false; setFailed('list') } })
   }, [folder, animateRows])
   useEffect(() => {
+    if (!enabled) return
     reload()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    // notes being written change meetings often: one reload for a burst
-    const later = () => { clearTimeout(timer); timer = setTimeout(reload, 150) }
-    const off = window.yogurt.meetings.onChange(later)
-    const offFolders = window.yogurt.folders.onChange(later)
-    return () => { off(); offFolders(); clearTimeout(timer) }
-  }, [reload, folder])
+    // notes being written change meetings often: one reload for a burst, and the list still follows a long one
+    const changes = burst(reload, 150, 600)
+    const off = window.yogurt.meetings.onChange(changes.changed)
+    const offFolders = window.yogurt.folders.onChange(changes.changed)
+    const offPause = onMeetingPause((id, paused) => setCards(current => current?.map(card =>
+      card.id === id && card.state === 'recording' ? { ...card, paused: paused || undefined } : card)))
+    return () => { off(); offFolders(); offPause(); changes.stop(); seq.current++ }
+  }, [reload, folder, enabled])
 
   const next = useCallback(() => {
     if (loading.current || !cards?.length) return
@@ -97,8 +120,9 @@ export function usePastNotes(folder?: string) {
     const last = cards[cards.length - 1]
     const mine = seq.current
     void window.yogurt.meetings.cards({ limit: PAGE, before: { at: last.startedAt, id: last.id }, ...(folder ? { folder } : {}) }).then((page) => {
-      loading.current = false
       if (mine !== seq.current) return
+      loading.current = false
+      setFailed(undefined)
       setCards((cur) => {
         const have = new Set(cur?.map((c) => c.id))
         const all = [...(cur ?? []), ...page.filter((c) => !have.has(c.id))]
@@ -106,7 +130,7 @@ export function usePastNotes(folder?: string) {
         return all
       })
       setMore(page.length === PAGE)
-    })
+    }).catch(() => { if (mine === seq.current) { loading.current = false; setFailed('page') } })
   }, [cards, folder])
 
   useEffect(() => {
@@ -116,7 +140,7 @@ export function usePastNotes(folder?: string) {
     return () => io.disconnect()
   }, [sentinel, root, more, next])
 
-  return { cards, more, setRoot: attachRoot, setSentinel }
+  return { cards, root, more, next, failed, retry: failed === 'page' ? next : reload, setRoot: attachRoot, setSentinel }
 }
 
 /** Delete on a row moves the meeting to the Trash at once (Undo in the note at the bottom) */
@@ -169,7 +193,7 @@ export function PastNotes({ cards, day, more, sentinel, onOpen, openFolder, show
   }}>
     {days.map((group) => <div className="native-meeting-day" key={group.key}>
       <h2 data-row-heading={loading ? undefined : group.key} data-testid={loading ? undefined : "past-day"}>{loading ? <span className="loading-bar" style={{ width: 48 }} /> : group.label}</h2>
-      <ul>{group.cards.map((meeting) => loading ? <li className="native-meeting-row" key={meeting.id}><PastCard c={meeting} onOpen={onOpen} me="" showFolders={showFolders} loading /></li> : <MeetingRow key={meeting.id} id={meeting.id} recording={meeting.state === 'recording'} selected={selected.includes(meeting.id)} targets={meetingTargets(selected, meeting.id)} memberships={memberships} busy={busy}
+      <ul>{group.cards.map((meeting) => loading ? <li className="native-meeting-row" key={meeting.id}><PastCard c={meeting} onOpen={onOpen} me="" showFolders={showFolders} loading /></li> : <MeetingRow key={meeting.id} id={meeting.id} recording={meeting.state === 'recording'} paused={!!meeting.paused} selected={selected.includes(meeting.id)} targets={meetingTargets(selected, meeting.id)} memberships={memberships} busy={busy}
         onSelect={() => select({ type: 'select', id: meeting.id, visible })} onTrash={ids => void trash(ids)}
         onClick={e => {
           if (selectsMeeting(selected.length, command(e), e.shiftKey)) {
@@ -211,11 +235,11 @@ export function PastCard({ c, onOpen, openFolder, openFolders, more, when, fixed
   }}>
     <button data-meeting-id={c.id} disabled={loading} onClick={() => onOpen(c.id)} aria-pressed={selected} className="native-meeting-link">
     <span className="meeting-content">
-    <span className={`meeting-identity ${recording ? 'recording' : ''}`} aria-hidden="true">{loading ? null : recording ? <Mic size={16} /> : c.attendees.length > 1 ? <Users size={16} /> : initials || <FileText size={16} />}</span>
+    <span className={`meeting-identity ${recording ? 'recording' : ''}`} aria-hidden="true">{loading ? null : selected ? <Check size={16} data-testid="meeting-selected" /> : recording ? <Mic className="flex-none" size={16} /> : c.attendees.length > 1 ? <Users size={16} /> : initials || <FileText size={16} />}</span>
     <span className="meeting-description"><strong>{loading ? <span className="loading-bar" style={{ width: c.title.length * 6, maxWidth: '85%' }} /> : c.title}</strong><span data-testid={loading ? undefined : "past-note-attendees"} title={c.attendees.map((p) => p.name).join(', ') || undefined}>{loading ? <span className="loading-bar" style={{ width: 110 }} /> : transcriptionLabel(c.transcriptionState) || (c.attendees.length ? peopleSummary(c.attendees, me) : t('Personal notes'))}</span>
     </span>
     </span>
-    <span className="meeting-meta row-swap-meta">{recording ? <span className="meeting-live"><Circle size={6} fill="currentColor" />{c.paused ? t('Paused') : t('Recording')}</span> : <><time>{loading ? <span className="loading-bar" style={{ width: 45 }} /> : when ?? timeOf(c.startedAt)}</time>{minutes != null && <small data-testid="past-note-duration">{loading ? <span className="loading-bar" style={{ width: 26 }} /> : t('{count} min', { count: minutes })}</small>}</>}</span>
+    <span className="meeting-meta row-swap-meta">{recording ? <span className="meeting-live"><Circle size={6} fill="currentColor" /><span className="meeting-live-label"><span aria-hidden={!!c.paused}>{t('Recording')}</span><span aria-hidden={!c.paused}>{t('Paused')}</span></span></span> : <><time>{loading ? <span className="loading-bar" style={{ width: 45 }} /> : when ?? timeOf(c.startedAt)}</time>{minutes != null && <small data-testid="past-note-duration">{loading ? <span className="loading-bar" style={{ width: 26 }} /> : t('{count} min', { count: minutes })}</small>}</>}</span>
     </button>
     {more}
     {showFolders && <div className="meeting-folders" data-testid={loading ? undefined : "past-note-folders"}>

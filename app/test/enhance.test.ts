@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
-import { cleanTitle, enhance, enhancePrompt, guessLanguage, languageName, peopleRule, summaryPrompt, titlePrompt, transcriptHead, type Llm, markMine, splitForContext, tidyNotes, transcriptText } from '../src/main/notes/enhance'
+import { existsSync } from 'node:fs'
+import { cleanTitle, enhance as enhanceWithPass, FOLLOW_UP_HEAD, withoutNextSteps, enhancePrompt, guessLanguage, languageName, noYouIn, peopleRule, peopleRuleFor, summaryPrompt, titlePrompt, transcriptHead, type Llm, markMine, splitForContext, tidyNotes, transcriptText } from '../src/main/notes/enhance'
 import type { Segment } from '../src/main/store'
+
+// The next-steps pass (its own tests below) answers NONE here, so the tests about the notes see one call as before
+const enhance: typeof enhanceWithPass = (input, llm, ...rest) =>
+  enhanceWithPass(input, { ...llm, chat: (prompt, token, o) => (prompt.startsWith(FOLLOW_UP_HEAD) ? Promise.resolve('NONE') : llm.chat(prompt, token, o)) }, ...rest)
+
+// respelling a name that opens a sentence needs a word list (the Mac's, or the one the app ships): CI's Windows and Linux test machines have none
+const noDictionary = !existsSync('/usr/share/dict/words')
 
 const seg = (track: 'me' | 'them', startMs: number, text: string, speaker: string | null = track === 'me' ? 'me' : null): Segment =>
   ({ id: startMs, meetingId: 'm', track, startMs, endMs: startMs + 1000, text, speaker })
@@ -27,6 +35,15 @@ it.each(['count', 'summary', 'next steps'] as const)('stops after %s without sta
 
 describe('enhancePrompt', () => {
   const base = { title: 'Launch sync', attendees: [{ name: 'Maya Chen', email: null }], mine: '- ship Tuesday\n- pricing?', transcript: 'You: Hi.\nMaya Chen: Hello.', language: 'Spanish' }
+  // Granola comparisons and a blind eval of 10 real meetings (12-08): invented "Decided:" lines, figures and acronyms made
+  // people were the summary's worst errors. These rules halved invented facts without naming anyone more often
+  it('asks for decisions only where someone decided, exact numbers, acronyms as said, and only future next steps', () => {
+    const p = enhancePrompt(base)
+    expect(p).toContain('Write "Decided:" only when the transcript has someone clearly deciding or agreeing to it')
+    expect(p).toContain('Copy numbers, amounts, dates and durations exactly as said')
+    expect(p).toContain('never turn one into a person')
+    expect(p).toContain('what was already done during the meeting')
+  })
   it('keeps the default prompt byte-for-byte for an absent or blank rewrite note', () => {
     expect(enhancePrompt({ ...base, note: '' })).toBe(enhancePrompt(base))
     expect(enhancePrompt({ ...base, note: '  ' })).toBe(enhancePrompt(base))
@@ -107,6 +124,59 @@ describe('enhancePrompt: notes that read like a good note-taker wrote them', () 
       expect(p).not.toMatch(/brief|keep it short/i)
       expect(p).toMatch(/fewer sections/)
     }
+  })
+  it('says what to call "Them" only when the transcript has lines from "Them" (#36: all lines named, yet "The other person" in the next steps)', () => {
+    const named = enhancePrompt({ ...base, transcript: 'You: Hi Dana.\nDana Smith: Hello. I will send the sketch.' })
+    expect(named).not.toContain('the other person')
+    expect(named).not.toContain('"Them" is not a name')
+    expect(named).toContain('use their names when known')
+    expect(named).toContain('Never make up a name')
+    const unnamed = enhancePrompt(base)
+    expect(unnamed).toContain('"Them" is not a name')
+    expect(unnamed).toContain(peopleRuleFor(true))
+    // notes written from the parts of a long meeting may still say "Them", and so may a count with no transcript yet
+    expect(enhancePrompt({ ...base, transcript: '## Part 1\n- Dana will send the sketch.', parts: true })).toContain('"Them" is not a name')
+    expect(enhancePrompt({ ...base, transcript: '' })).toContain('"Them" is not a name')
+  })
+  it('says what "Speaker 1", "Speaker 2" are only when the transcript has voices told apart by sound', () => {
+    const rule = 'are voices told apart by sound, not names'
+    expect(enhancePrompt(base)).not.toContain(rule)
+    expect(enhancePrompt({ ...base, transcript: 'You: Hi Dana.\nDana Smith: Hello.' })).not.toContain('Speaker 1')
+    const voices = enhancePrompt({ ...base, transcript: 'Speaker 1: We ship Tuesday.\nSpeaker 2: Fine by me.' })
+    expect(voices).toContain(rule)
+    expect(voices).toContain('never guess which invited person it is')
+    // every line has a voice's label, none says Them: that sentence stays out (#36)
+    expect(voices).not.toContain('"Them" is not a name')
+    expect(voices).toContain(peopleRuleFor(false, true))
+    // both kinds of line, and notes written from parts or a count with no transcript yet
+    expect(enhancePrompt({ ...base, transcript: 'Them: Hello.\nSpeaker 1: Hi.' })).toContain(peopleRuleFor(true, true))
+    expect(enhancePrompt({ ...base, transcript: '## Part 1\n- Speaker 2 will send the sketch.', parts: true })).toContain(rule)
+    expect(enhancePrompt({ ...base, transcript: '' })).toContain(rule)
+    // answers across meetings always get both
+    expect(peopleRule).toBe(peopleRuleFor(true, true))
+  })
+  it('a room whose voices were told apart: nobody is "You", and the notes are not invited to write it (a next step once came out as "You:" with no such line)', () => {
+    const room = enhancePrompt({ ...base, transcript: 'Speaker 1: We ship Tuesday.\nSpeaker 2: I will post the notes after this.' })
+    expect(room).toContain('Nobody in this transcript is "You"')
+    expect(room).toContain('Never write "You" for who said or will do something; use the voice\'s label.')
+    expect(room).not.toContain('"**You:**"')
+    expect(room).not.toContain('"You" is the person these notes are for.')
+    // a call, where the mic is the person: as before
+    const call = enhancePrompt({ ...base, transcript: 'You: Shall we start?\nSpeaker 1: Yes.\nSpeaker 2: Ready.' })
+    expect(call).not.toContain('Nobody in this transcript is "You"')
+    expect(call).toContain('"**You:**" for the person these notes are for')
+    expect(call).toContain('"You" is the person these notes are for.')
+    // and every other meeting
+    for (const p of [enhancePrompt(base), enhancePrompt({ ...base, transcript: 'You: Hi Dana.\nDana Smith: Hello.' }), enhancePrompt({ ...base, oneMic: true })]) {
+      expect(p).not.toContain('Nobody in this transcript is "You"')
+      expect(p).toContain('"**You:**" for the person these notes are for')
+    }
+    // a long meeting written from notes on its parts has no lines left to tell by: it is told
+    expect(enhancePrompt({ ...base, transcript: 'Part 1:\n- Speaker 2 will post the notes.', parts: true })).not.toContain('Nobody in this transcript is "You"')
+    expect(enhancePrompt({ ...base, transcript: 'Part 1:\n- Speaker 2 will post the notes.', parts: true, noYou: true })).toContain('Nobody in this transcript is "You"')
+    expect(noYouIn('Speaker 1: Hi.\nSpeaker 2: Hello.')).toBe(true)
+    expect(noYouIn('You: Hi.\nSpeaker 1: Hello.')).toBe(false)
+    expect(noYouIn('You: Hi.\nThem: Hello.')).toBe(false)
   })
   it('with one other person invited, "Them" is that person', () => {
     expect(enhancePrompt({ ...base, attendees: [{ name: 'Dana Lund', email: null }] })).toContain('"Them" is Dana Lund')
@@ -254,7 +324,7 @@ describe('enhance', () => {
     expect(chat).toHaveBeenCalledOnce()
     expect(token).not.toHaveBeenCalled()
   })
-  it("writes the transcript with the meeting's spellings, and tells the model how to spell them", async () => {
+  it.skipIf(noDictionary)("writes the transcript with the meeting's spellings, and tells the model how to spell them", async () => {
     const prompts: string[] = []
     const spell = { title: '', names: ['Tarun Shah'], companies: ['Zentrik'] }
     await enhance({ meeting, mine: '', segments: [seg('them', 0, 'Taran likes the Zentric checklist', 'Tarun Shah')], language: 'en', words: spell }, {
@@ -272,6 +342,36 @@ describe('enhance', () => {
     expect(prompts[0]).toMatch(/one microphone/)
     expect(prompts[1]).not.toMatch(/one microphone/)
   })
+  // Written alongside everything else, the next steps missed most of what people said they would do after the meeting
+  describe('the next-steps pass', () => {
+    const llmWith = (notes: string, steps: string, seen: Array<{ prompt: string; before?: string[] }> = []) => ({
+      contextSize: 100_000, count: async (xs: string[]) => xs.map(words),
+      chat: async (prompt: string, _t: (s: string) => void, o?: { before?: string[] }) => { seen.push({ prompt, before: o?.before }); return prompt.startsWith(FOLLOW_UP_HEAD) ? steps : notes },
+    })
+    it('replaces the next steps written with the notes, following on from them', async () => {
+      const seen: Array<{ prompt: string; before?: string[] }> = []
+      const md = await enhanceWithPass({ meeting, mine: '', segments: segs.slice(0, 4), language: 'en' }, llmWith('## Pricing\n- Keep the free tier\n## Next steps\n- **Maya:** send the deck', '## Next steps\n- **Maya:** send the deck to Sam, by Friday\n- **You:** book the follow-up call', seen), () => {})
+      expect(md).toBe('## Pricing\n- Keep the free tier\n\n## Next steps\n- **Maya:** send the deck to Sam, by Friday\n- **You:** book the follow-up call')
+      expect(seen[1].prompt.startsWith(FOLLOW_UP_HEAD)).toBe(true)
+      expect(seen[1].before).toEqual([seen[0].prompt, '## Pricing\n- Keep the free tier\n## Next steps\n- **Maya:** send the deck'])
+    })
+    it('keeps the notes as written when it finds nothing to do, or answers something else', async () => {
+      const notes = '## Pricing\n- Keep the free tier\n## Next steps\n- **Maya:** send the deck'
+      for (const answer of ['NONE', 'There are no clear next steps.']) {
+        expect(await enhanceWithPass({ meeting, mine: '', segments: segs.slice(0, 4), language: 'en' }, llmWith(notes, answer), () => {})).toBe(notes)
+      }
+    })
+    it('is not run for a rewrite with their own instruction', async () => {
+      const seen: Array<{ prompt: string }> = []
+      await enhanceWithPass({ meeting, mine: '', segments: segs.slice(0, 4), language: 'en', note: 'shorter please' }, llmWith('## A\n- **Maya:** b\n## B\n- c\n## C\n- d', '## Next steps\n- **X:** y', seen), () => {})
+      expect(seen.some((c) => c.prompt.startsWith(FOLLOW_UP_HEAD))).toBe(false)
+    })
+    it('takes off only a last section of "**Name:**" bullets', () => {
+      expect(withoutNextSteps('## A\n- a\n## Próximos pasos\n- **Ana:** b')).toBe('## A\n- a')
+      expect(withoutNextSteps('## A\n- a\n## B\n- b')).toBe('## A\n- a\n## B\n- b')
+    })
+  })
+
   it('writes the notes in one go when the transcript fits', async () => {
     const prompts: string[] = []
     const out: string[] = []

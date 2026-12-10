@@ -1,4 +1,4 @@
-import { app, Menu, nativeImage, shell, Tray, type MenuItemConstructorOptions } from 'electron'
+import { app, Menu, nativeImage, nativeTheme, powerMonitor, shell, Tray, type MenuItemConstructorOptions } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { activeMeeting, onMeetingChange } from './meeting'
@@ -7,7 +7,9 @@ import { hasTrayHost, trayItems, trayLook, type TrayItem } from './trayMenu'
 import { onLanguage } from '../shared/i18n'
 import { onRecordingEvent, recordingPaused } from './capture'
 import { matchesEvent, type CalEvent } from './calendar'
-import type { UpdateStatus } from '../shared/types'
+import { quitByUser } from './quitByUser'
+import type { hookMics } from './mics'
+import type { MicsView, UpdateStatus } from '../shared/types'
 import { callLink, nearSomething, nextToday, trayMeetingTitle, traySchedule } from './ole/yogurt/traySchedule'
 
 function iconPath(name = 'tray'): string {
@@ -28,11 +30,14 @@ export const linuxTrayHost = (): Promise<boolean> => new Promise((done) => {
  * Yogurt in the menu bar (the notification area on Windows, the tray on Linux): it keeps running there with its window closed, so it still notices calls.
  * The menu says what is recording. Tests run without it on screen (show: false) and read the menu through items().
  */
-export function createTray(d: { show: boolean; visible?: boolean; open(): void; newNote(): void; stop(id: string): void
+export function createTray(d: { show: boolean; visible?: boolean; showNextMeeting?: boolean; recordingIndicatorVisible?(): boolean
+  /** Yogurt's pill or notch is on screen now (widget.onScreen): a Mac's menu bar then leaves the timer to it */
+  recordingIndicatorShown?(): boolean; open(): void; newNote(): void; stop(id: string): void
   pause(id: string, paused: boolean): void; ask(): void; settings(): void; openNote(id: string): void
-  events(): Promise<CalEvent[]>; event(event: CalEvent, join: boolean): Promise<void>
+  events(): Promise<CalEvent[]>; event(event: CalEvent, join: boolean): void | Promise<void>
   recent(): { id: string; title: string; startedAt: number }[]; elapsed(): number; now?: () => number
-  /** the computer: a Mac's template icon and timer title, a color icon elsewhere */
+  mics: ReturnType<typeof hookMics>
+  /** the computer: a Mac's template icon and timer title, a colour icon elsewhere */
   os?: string
   /** Linux: whether a tray host is there to show the icon */
   host?: () => Promise<boolean>
@@ -45,12 +50,19 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
 }) {
   const os = d.os ?? 'darwin'
   let visible = d.visible !== false, hosted = true, iconName = ''
+  let showNextMeeting = d.showNextMeeting !== false
+  let lastTitle: string | undefined, lastTooltip: string | undefined
+  let clock: NodeJS.Timeout | undefined
   let tray: Tray | undefined
   let items: TrayItem[] = []
   let events: CalEvent[] = []
+  let mics: MicsView | undefined, micRevision = 0
+  let fallingBehindId: string | undefined
   const now = d.now ?? Date.now
   const link = d.link ?? ((url: string) => { void shell.openExternal(url).catch(error => console.error('Menu bar call link failed', error)) })
-  const eventAction = (event: CalEvent, join: boolean) => void d.event(event, join).catch(error => console.error('Menu bar event action failed', error))
+  const eventAction = (event: CalEvent, join: boolean) => { void Promise.resolve(d.event(event, join)).catch(error => console.error('Menu bar event action failed', error)) }
+  // Ole: the schedule in the menu (ole/yogurt/traySchedule.ts) replaces Yogurt's next meeting; showNextMeeting off hides it
+  const schedule = (at = now()) => traySchedule(showNextMeeting ? events : [], at)
   const act = (id: TrayItem['id']) => {
     const m = activeMeeting()
     if (id === 'open') d.open()
@@ -58,8 +70,12 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
     else if (id === 'ask') d.ask()
     else if (id === 'settings') d.settings()
     else if (id.startsWith('note:')) d.openNote(id.slice(5))
+    else if (id.startsWith('mic:')) {
+      try { if (!d.mics.setMic(id.slice(4) || null)) void refreshMics() }
+      catch (error) { console.error('Menu bar microphone change failed', error); void refreshMics() }
+    }
     else if (id === 'join' && !m) {
-      const s = traySchedule(events, now())
+      const s = schedule()
       const event = s.current ?? nextToday(s, now())
       if (event) eventAction(event, true)
     }
@@ -80,60 +96,76 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
     else if (id === 'more') d.open()
     else if (id === 'pause' && m) d.pause(m.id, !recordingPaused(m.id))
     else if (id === 'stop' && m) d.stop(m.id)
-    else if (id === 'quit') app.quit()
+    else if (id === 'quit') quitByUser()
   }
-  const look = () => {
-    const m = activeMeeting()
-    const meeting = m ? undefined : trayMeetingTitle(traySchedule(events, now()), now(), d.showName?.() !== false)
-    return trayLook(os, m ? { paused: recordingPaused(m.id) } : null, d.elapsed(), meeting)
-  }
+  // Ole: not recording, the meeting on now or within the hour beside the icon (traySchedule's trayMeetingTitle)
+  const look = (m: ReturnType<typeof activeMeeting>, at = now()) =>
+    trayLook(os, m ? { paused: recordingPaused(m.id), indicatorShown: !!d.recordingIndicatorShown?.() } : null, m ? d.elapsed() : 0,
+      m ? undefined : trayMeetingTitle(schedule(at), at, d.showName?.() !== false))
+  const themedIcon = (name: string) => os !== 'darwin' && nativeTheme.shouldUseDarkColors ? name + '-dark' : name
   const image = (name: string) => {
     const icon = nativeImage.createFromPath(iconPath(name))
     if (os === 'darwin') icon.setTemplateImage(true)
     return icon
   }
-  // each second while recording: the timer beside a Mac's icon, the tooltip elsewhere
-  const title = () => {
-    const l = look()
-    if (l.title !== null) tray?.setTitle(l.title, { fontType: 'monospacedDigit' })
-    else tray?.setToolTip(l.tooltip)
+  const updateLook = () => {
+    if (!tray) return
+    const m = activeMeeting(), at = now()
+    const l = look(m, at)
+    const name = themedIcon(l.icon)
+    if (name !== iconName) { tray.setImage(image(name)); iconName = name }
+    if (l.title !== null && l.title !== lastTitle) { tray.setTitle(l.title, { fontType: 'monospacedDigit' }); lastTitle = l.title }
+    if (l.tooltip !== lastTooltip) { tray.setToolTip(l.tooltip); lastTooltip = l.tooltip }
   }
   const template = (list: TrayItem[]): MenuItemConstructorOptions[] => list.map(i => i.id === 'sep' ? { type: 'separator' }
-    : { label: i.label, enabled: i.enabled, accelerator: i.accelerator, ...(i.sublabel ? { sublabel: i.sublabel } : {}), ...(i.submenu ? { submenu: template(i.submenu) } : { click: () => act(i.id) }) })
+    : { label: i.label, sublabel: i.sublabel, enabled: i.enabled, accelerator: i.accelerator, ...(i.checked === undefined ? {} : { type: 'radio', checked: i.checked }),
+      ...(i.submenu ? { submenu: template(i.submenu) } : { click: () => act(i.id) }) })
   // Ole: every 30 seconds while a meeting is on or one starts within the hour; stopped otherwise
   let near: ReturnType<typeof setInterval> | undefined
   const watchNear = () => {
-    const on = nearSomething(traySchedule(events, now()), now())
+    const on = nearSomething(schedule(), now())
     if (on && !near) { near = setInterval(refresh, 30_000); near.unref?.() }
     else if (!on && near) { clearInterval(near); near = undefined }
   }
   const refresh = () => {
     const m = activeMeeting()
     const paused = !!m && recordingPaused(m.id)
+    if (tray && m && !paused) clock ??= setInterval(updateLook, 1000).unref()
+    else { clearInterval(clock); clock = undefined }
+    const at = now()
+    if (m?.id !== fallingBehindId) fallingBehindId = undefined
+    const fallingBehind = !!m && fallingBehindId === m.id && d.recordingIndicatorVisible?.() === false
     const status = d.updates?.()?.status()
-    items = trayItems(m ? { id: m.id, title: m.title, paused, eventId: m.eventId } : null, d.recent(), now(), os, traySchedule(events, now()),
-      status ? { ...status, recording: !!m } : undefined)
+    items = trayItems(m ? { id: m.id, title: m.title, paused, eventId: m.eventId, fallingBehind } : null, d.recent(), at, os, showNextMeeting ? schedule(at) : undefined,
+      status ? { ...status, recording: !!m } : undefined, mics)
     watchNear()
     if (!tray) return
     tray.setContextMenu(Menu.buildFromTemplate(template(items)))
-    const l = look()
-    if (l.icon !== iconName) { tray.setImage(image(l.icon)); iconName = l.icon }
-    title()
-    tray.setToolTip(l.tooltip)
+    updateLook()
   }
+  const refreshMics = async () => {
+    const revision = ++micRevision
+    try {
+      const result = await d.mics.read()
+      if (revision === micRevision) { mics = result; refresh() }
+    } catch (error) { console.warn('Menu bar microphones unavailable', error) }
+  }
+  const refreshMenu = () => { refresh(); if (tray) void refreshMics() }
   const setVisible = (on: boolean) => {
     visible = on
     if (!on || !d.show) {
       tray?.destroy()
       tray = undefined
+      lastTitle = lastTooltip = undefined
     } else if (!tray) {
-      iconName = look().icon
+      iconName = themedIcon(look(activeMeeting()).icon)
       tray = new Tray(image(iconName))
-      tray.on('mouse-down', refresh)
+      tray.on('mouse-down', refreshMenu)
+      if (os !== 'darwin') tray.on('right-click', refreshMenu)
       // Windows: a left click opens Yogurt and a right click shows the menu (Linux trays mostly show the menu)
       if (os !== 'darwin') tray.on('click', () => d.open())
     }
-    refresh()
+    refreshMenu()
   }
   let calendarRevision = 0
   const refreshCalendar = async () => {
@@ -141,26 +173,48 @@ export function createTray(d: { show: boolean; visible?: boolean; open(): void; 
     try {
       const result = await d.events()
       if (revision === calendarRevision) { events = result; refresh() }
-    } catch (error) { console.warn('Menu bar calendar unavailable', error) }
+    } catch (error) {
+      if (revision === calendarRevision) { events = []; refresh() }
+      console.warn('Menu bar calendar unavailable', error)
+    }
   }
-  setVisible(visible)
+  const offMics = d.mics.onChange(() => { if (tray) void refreshMics() })
   void d.host?.().then((yes) => {
     hosted = yes
     if (!yes) console.warn('TRAY no tray host here (GNOME needs the AppIndicator extension): closing the window minimises it')
   })
-  void refreshCalendar()
-  const clock = setInterval(() => { if (tray && activeMeeting()) title() }, 1000)
-  // each minute: the calendar again (Ole: a meeting coming within the hour starts the 30-second title updates)
-  const calendar = setInterval(() => void refreshCalendar(), 60_000)
-  clock.unref(); calendar.unref()
-  app.on('will-quit', () => { clearInterval(clock); clearInterval(calendar); if (near) clearInterval(near) })
+  let calendar: NodeJS.Timeout
+  const tick = () => {
+    clearTimeout(calendar)
+    calendar = setTimeout(tick, 60_000 - now() % 60_000).unref()
+    updateLook()
+    if (tray) void refreshMics()
+    void refreshCalendar()
+  }
+  tick()
+  setVisible(visible)
+  powerMonitor.on('resume', tick)
+  if (os !== 'darwin') nativeTheme.on('updated', updateLook)
+  app.on('will-quit', () => {
+    clearInterval(clock); clearTimeout(calendar); if (near) clearInterval(near); powerMonitor.off('resume', tick)
+    offMics(); micRevision++
+    if (os !== 'darwin') nativeTheme.off('updated', updateLook)
+  })
   onMeetingChange(refresh)
   onLanguage(refresh)
-  onRecordingEvent((e) => { if (e.t === 'paused') refresh() })
+  onRecordingEvent((e) => {
+    if (e.t === 'paused') refresh()
+    if (e.t === 'warn' && e.code === 'falling-behind' && !fallingBehindId) {
+      fallingBehindId = activeMeeting()?.id
+      if (fallingBehindId && d.recordingIndicatorVisible?.() === false) refresh()
+    }
+  })
   return {
-    setVisible, refreshCalendar, items: () => { refresh(); return items.map((i) => i.label) }, click: act,
-    /** Ole: build the menu and the title again (a Settings change, the updater's state) */
-    refresh,
+    setVisible, setShowNextMeeting: (on: boolean) => { showNextMeeting = on; refresh() },
+    refresh, refreshCalendar, refreshMics, items: () => { refresh(); return items.map((i) => i.label) },
+    /** the pill or notch came on or went off screen: the title and icon only, so an open menu isn't rebuilt */
+    indicatorChanged: updateLook,
+    click: act,
     /** for tests: the menu as built, sublabels included */
     menu: () => { refresh(); return items },
     /** whether the person can see the icon (on in Settings, and a tray to show it in): closing hides the window only then */
