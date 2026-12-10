@@ -1,4 +1,5 @@
 //! Ogg Opus files (RFC 7845), 48 kHz mono. A page goes to disk every second, so a crash loses at most that.
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 
