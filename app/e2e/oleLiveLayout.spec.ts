@@ -40,12 +40,14 @@ test('@everywhere the docked chat never covers the Live tab; a wide note column 
     expect(dockBox.height).toBeLessThanOrEqual(inner * 0.4 + 1)
     // capped however many cards come: the cap is on the panel itself, not on what it holds today
     expect(parseFloat(await dock.evaluate(el => getComputedStyle(el).maxHeight))).toBeCloseTo(inner * 0.4, 0)
+    // the note page scrolls above the dock: a short screen may need a scroll to reach the tiles, but they never sit under it
+    const scroll = (await page.getByTestId('note-page-scroll').boundingBox())!
+    expect(scroll.y + scroll.height).toBeLessThanOrEqual(dockBox.y + 1)
     const tile = page.getByTestId('ole-nutshell').locator('section').first()
+    await tile.scrollIntoViewIfNeeded()
     await expect(tile).toBeVisible()
     const tileBox = (await tile.boundingBox())!
     expect(tileBox.y).toBeLessThan(dockBox.y)
-    const scroll = (await page.getByTestId('note-page-scroll').boundingBox())!
-    expect(scroll.y + scroll.height).toBeLessThanOrEqual(dockBox.y + 1)
 
     // wide window, calendar closed: the column on the right, as on 0.1.x
     await resize(app, win, page, 1400, 860)
