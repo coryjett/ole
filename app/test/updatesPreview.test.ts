@@ -117,6 +117,8 @@ it('only the app page in the main frame of an app window can change updates; any
     expect(isOwnPage('file:///tmp/index.html')).toBe(false)
     expect(isOwnPage('http://localhost:5173/#widget', 'http://localhost:5173')).toBe(true)
     expect(isOwnPage('http://localhost:51730/', 'http://localhost:5173')).toBe(false)
+    expect(isOwnPage('http://localhost:5173/other.html', 'http://localhost:5173')).toBe(false)
+    expect(isOwnPage('http://localhost:5173/index.html?x=1', 'http://localhost:5173')).toBe(true)
     expect(isOwnPage('not a url')).toBe(false)
   } finally { vi.clearAllTimers(); vi.useRealTimers() }
 })

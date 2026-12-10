@@ -29,12 +29,15 @@ export function updatesOn(o: { packaged: boolean; fake: boolean; profile: boolea
  */
 export const allowsPrerelease = (previewBuilds: boolean, version: string): boolean => previewBuilds || /-/.test(version)
 
-/** Ole: the app's own page, ignoring its #hash: the dev server's origin while developing, the packaged index.html otherwise */
+/** Ole: the app's own page, ignoring its #hash: the dev server's index page while developing, the packaged index.html otherwise */
 export function isOwnPage(url: string, devUrl = process.env.ELECTRON_RENDERER_URL, file = pathToFileURL(join(__dirname, '../renderer/index.html')).toString()): boolean {
   try {
     const page = new URL(url)
     page.hash = ''
-    return devUrl ? page.origin === new URL(devUrl).origin : page.toString() === file
+    if (!devUrl) return page.toString() === file
+    // the dev server: same origin and the same page (its index), never another path it serves
+    const dev = new URL(devUrl), path = (p: string) => p.replace(/\/index\.html$/, '/') || '/'
+    return page.origin === dev.origin && path(page.pathname) === path(dev.pathname)
   } catch { return false }
 }
 
