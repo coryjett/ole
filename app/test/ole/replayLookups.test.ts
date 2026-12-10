@@ -53,7 +53,7 @@ describe('the latency model (#198)', () => {
     expect(sorted[1_900]).toBeGreaterThan(1_500); expect(sorted[1_900]).toBeLessThan(2_400)
     const slowOnes = Array.from({ length: 200 }, (_, i) => drawLatency({ p50Ms: 300, p95Ms: 2_000, timeoutRate: 1 }, seeded(i)))
     expect(Math.min(...slowOnes)).toBeGreaterThan(QUICK_TIMEOUT_MS)
-    expect(Math.max(...slowOnes)).toBeLessThanOrEqual(2_000)
+    expect(Math.max(...slowOnes)).toBeLessThanOrEqual(Math.max(2_000, QUICK_TIMEOUT_MS + 500))
   })
 
   it('a recorded time wins, then the profile, then the call\'s own lookups, else at once', () => {

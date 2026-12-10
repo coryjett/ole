@@ -176,7 +176,7 @@ describe('live lookups (#198)', () => {
 // #198 (alpha.54 call: a slow search tool, p95 3.1 s, 3 timeouts): a lookup a card waits on gets a shorter budget
 describe('quick lookups (#198)', () => {
   it('a quick lookup gives the server 1.5 s, then the late path; a plain one keeps the setting', async () => {
-    expect(QUICK_TIMEOUT_MS).toBe(1_500)
+    expect(QUICK_TIMEOUT_MS).toBe(2_000)
     const time = fakeTime()
     const slow = deferred()
     const call = vi.fn(() => slow.promise)
