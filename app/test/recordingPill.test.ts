@@ -2,11 +2,16 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 import { RecordingPill } from '../src/renderer/src/components/RecordingPill'
+import { markFor } from '../src/renderer/src/components/Logo'
+
+// an attribute value as react-dom writes it
+const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 it.each([false, true])('keeps the same mark, meter and timer mounted (expanded %s)', expanded => {
   const html = renderToStaticMarkup(createElement(RecordingPill, { time: '1:02:03', expanded, muted: true }, createElement('p', { role: 'status' }, 'Microphone unavailable')))
-  // Ole: its mark is an image (components/Logo.tsx), not Yogurt's drawn path
-  expect(html).toContain('ole-mark')
+  // Ole: its mark is an image (components/Logo.tsx), not Yogurt's drawn path; at 24 px the small cut
+  expect(markFor(24)).not.toBe(markFor(64))
+  expect(html).toContain(`src="${attr(markFor(24))}"`)
   expect(html.match(/data-testid="logo"/g)).toHaveLength(1)
   expect(html).toContain('widget-time')
   expect(html).toContain('1:02:03')
