@@ -15,6 +15,11 @@ describe('the summary prompt asks for the nutshell in the same reply', () => {
   it('asks for key statements as short notes that scan, not full sentences', () => {
     expect(SUMMARY_SYSTEM).toContain('at most 8 words')
   })
+  it('keeps questions and decisions short and key statements free of introductions', () => {
+    expect(SUMMARY_SYSTEM).toContain('each a short question of at most 10 words')
+    expect(SUMMARY_SYSTEM).toContain('each a short note of at most 10 words')
+    expect(SUMMARY_SYSTEM).toContain('Never small talk, introductions')
+  })
 })
 
 describe('parsing the nutshell (#198)', () => {

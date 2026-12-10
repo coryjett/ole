@@ -88,8 +88,8 @@ describe('columns capped with Show all (#198)', () => {
     expect(html).not.toContain('Decision 3<')
     expect(count(html, 'data-testid="ole-nutshell-statement"')).toBe(NUTSHELL_CAP)
     expect(html).toContain('Show all (6)')
-    // collapsed items are held to two lines, with the full text in the tooltip
-    expect(html).toContain('line-clamp-2')
+    // items wrap in full (a narrow column cut them off at two lines); the model keeps them short instead
+    expect(html).not.toContain('line-clamp')
     expect(html).toContain('title="Topic 12"')
   })
   it('expanded: every item and Show fewer', () => {

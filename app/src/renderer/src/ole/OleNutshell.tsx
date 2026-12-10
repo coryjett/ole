@@ -76,7 +76,8 @@ function Capped<T>({ id, items, newest, expanded, onToggle, render }: { id: stri
   const listId = `ole-nutshell-${id}-list`
   const more = items.length > NUTSHELL_CAP
   return <>
-    <ul id={listId} role="list" className="flex flex-col gap-1">{shown.map((it, i) => render(it, i + offset, expanded ? '' : 'line-clamp-2'))}</ul>
+    {/* items wrap in full: a narrow column cut them off at two lines; the summary prompt keeps them short instead */}
+    <ul id={listId} role="list" className="flex flex-col gap-1">{shown.map((it, i) => render(it, i + offset, ''))}</ul>
     {more && <button data-testid={`ole-nutshell-${id}-more`} className="text-action text-[12px]" aria-expanded={expanded} aria-controls={listId} onClick={onToggle}>
       {expanded ? 'Show fewer' : `Show all (${items.length})`}{!expanded && <span className="sr-only">, {hidden} more</span>}</button>}
   </>
