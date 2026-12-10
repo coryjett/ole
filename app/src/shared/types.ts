@@ -164,6 +164,8 @@ export type YogurtApi = {
   updates: {
     status(): Promise<UpdateStatus>
     set(on: boolean): Promise<UpdateStatus>
+    /** Ole: Get preview builds; turning it on checks right away, turning it off never goes back a version */
+    setPreview(on: boolean): Promise<UpdateStatus>
     /** the result arrives through onStatus */
     check(): Promise<void>
     /** quits, installs the downloaded version and reopens; false while recording or with nothing downloaded */
@@ -469,7 +471,9 @@ export type ConversationSummary = { id: string; title: string; updatedAt: number
 /** enabled: in Settings. clients: apps connected now. command: the program to give an AI app */
 export type McpStatus = { enabled: boolean; clients: string[]; command: string }
 /** Settings → Updates. available: this build updates itself (not in development or a preview); next: the version found */
-export type UpdateStatus = { version: string; available: boolean; on: boolean; state: 'idle' | 'checking' | 'latest' | 'downloading' | 'ready' | 'error'; next?: string; dismissed?: boolean }
+export type UpdateStatus = { version: string; available: boolean; on: boolean; state: 'idle' | 'checking' | 'latest' | 'downloading' | 'ready' | 'error'; next?: string; dismissed?: boolean
+  /** Ole: Get preview builds is on (pre-releases are offered too) */
+  preview?: boolean }
 
 /** Ole: what the renderer sees of the live call companion (never a key); defined in Ole's core */
 export type OleLiveState = import('../main/ole/core/types').OleLiveState

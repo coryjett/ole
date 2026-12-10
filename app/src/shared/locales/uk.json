@@ -804,5 +804,8 @@
   "{minutes}m left": "лишилося {minutes} хв",
   "Helpful": "Корисно",
   "Not helpful": "Некорисно",
-  "Add note": "Додати нотатку"
+  "Add note": "Додати нотатку",
+  "Get preview builds": "Отримувати попередні версії",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Попередні версії призначені для тестування. У них можуть бути помилки, а повернутися до випущеної версії можна лише перевстановленням. Спочатку експортуйте резервну копію.",
+  "Running preview build {version}": "Працює попередня версія {version}"
 }

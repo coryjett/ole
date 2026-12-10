@@ -734,5 +734,8 @@
   "{minutes}m left": "残り{minutes}分",
   "Helpful": "役に立った",
   "Not helpful": "役に立たなかった",
-  "Add note": "メモを追加"
+  "Add note": "メモを追加",
+  "Get preview builds": "プレビュー版を受け取る",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "プレビュー版はテスト用です。不具合がある場合があり、リリース版に戻すには再インストールが必要です。先にバックアップを書き出してください。",
+  "Running preview build {version}": "プレビュー版 {version} を実行中"
 }

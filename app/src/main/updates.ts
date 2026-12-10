@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, Notification, powerMonitor } from 'electro
 import type { AppUpdater } from 'electron-updater'
 import { t } from '../shared/i18n'
 import type { UpdateStatus } from '../shared/types'
-import { autoUpdateOn, loadSettings, updateSettings } from './settings'
+import { autoUpdateOn, loadSettings, previewBuildsOn, updateSettings } from './settings'
 
 /**
  * Checking again while the app stays open for days. Ole: a pre-release build (a version like 0.1.0-alpha.27) or any
@@ -19,6 +19,13 @@ export const checkEveryMs = (version: string): number => (/-/.test(version) || /
 export function updatesOn(o: { packaged: boolean; fake: boolean; profile: boolean; feed: boolean; platform?: string; appImage?: boolean; preview?: boolean }): boolean {
   return o.packaged && !o.fake && !o.profile && o.feed && !o.preview && (o.platform !== 'linux' || !!o.appImage)
 }
+
+/**
+ * Ole: whether pre-releases (0.1.3-rc.1) are offered. On with Settings > Updates > Get preview builds, and always while
+ * a pre-release is running, so it moves on to the next one or to the release that follows it (0.1.3 is newer than
+ * 0.1.3-rc.1). Turning the setting off never goes back a version: allowDowngrade stays false.
+ */
+export const allowsPrerelease = (previewBuilds: boolean, version: string): boolean => previewBuilds || /-/.test(version)
 
 /** preview.yml marks a build made by hand (not for a release) in the packaged package.json */
 export const isPreviewBuild = (packageJson: string): boolean => {
@@ -54,8 +61,8 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
   let state: UpdateStatus['state'] = 'idle'
   let next: string | undefined, dismissedVersion: string | undefined
   const status = (): UpdateStatus => {
-    const on = autoUpdateOn(loadSettings(d.file))
-    return { version: app.getVersion(), available: d.available || !!d.fake, on, state, next, dismissed: !!next && next === dismissedVersion }
+    const saved = loadSettings(d.file)
+    return { version: app.getVersion(), available: d.available || !!d.fake, on: autoUpdateOn(saved), state, next, dismissed: !!next && next === dismissedVersion, preview: previewBuildsOn(saved) }
   }
   const set = (s: UpdateStatus['state'], version?: string, o: { restarted?: boolean } = {}) => {
     // Ole: once a version is ready, checking, "nothing newer", a failed check or a newer one downloading never hides it;
@@ -76,6 +83,14 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
     if (on) check()
     return status()
   })
+  // Ole: Get preview builds; on checks right away, off keeps the version that's installed
+  ipcMain.handle('updates:preview', (_e, on: unknown) => {
+    if (typeof on !== 'boolean') return status()
+    updateSettings(d.file, { previewBuilds: on ? true : undefined })
+    set(state)
+    if (on) check()
+    return status()
+  })
   ipcMain.handle('updates:check', () => { check() })
   ipcMain.handle('updates:later', () => {
     if (state !== 'ready' || !next) return
@@ -92,7 +107,15 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
   }
   ipcMain.handle('updates:restart', restart)
   // Ole: keeps checking after a version is ready, so a newer release replaces the one waiting (#101)
-  const check = () => { if (!d.fake && updater && autoUpdateOn(loadSettings(d.file))) updater.checkForUpdates().catch(() => {}) }
+  // Ole: pre-releases as the setting and the running version say, read before every check; never a downgrade
+  const check = () => {
+    if (d.fake || !updater) return
+    const s = loadSettings(d.file)
+    if (!autoUpdateOn(s)) return
+    updater.allowPrerelease = allowsPrerelease(previewBuildsOn(s), app.getVersion())
+    updater.allowDowngrade = false
+    updater.checkForUpdates().catch(() => {})
+  }
   controls = { status, check, restart }
   if (d.fake) { set('ready', d.fake.version); return }
   if (!d.available) return

@@ -776,5 +776,8 @@
   "{minutes}m left": "nog {minutes} min",
   "Helpful": "Nuttig",
   "Not helpful": "Niet nuttig",
-  "Add note": "Notitie toevoegen"
+  "Add note": "Notitie toevoegen",
+  "Get preview builds": "Previewversies ontvangen",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Previewversies zijn bedoeld om te testen. Ze kunnen fouten bevatten en teruggaan naar een uitgebrachte versie vereist een herinstallatie. Exporteer eerst een back-up.",
+  "Running preview build {version}": "Previewversie {version} actief"
 }

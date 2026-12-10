@@ -734,5 +734,8 @@
   "{minutes}m left": "{minutes} mnt lagi",
   "Helpful": "Membantu",
   "Not helpful": "Tidak membantu",
-  "Add note": "Tambahkan catatan"
+  "Add note": "Tambahkan catatan",
+  "Get preview builds": "Dapatkan build pratinjau",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Build pratinjau ditujukan untuk pengujian. Mungkin ada bug, dan kembali ke versi rilis memerlukan instal ulang. Ekspor cadangan terlebih dahulu.",
+  "Running preview build {version}": "Menjalankan build pratinjau {version}"
 }

@@ -764,5 +764,8 @@
   "{minutes}m left": "{minutes} dk kaldı",
   "Helpful": "Faydalı",
   "Not helpful": "Faydalı değil",
-  "Add note": "Not ekle"
+  "Add note": "Not ekle",
+  "Get preview builds": "Önizleme sürümlerini al",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Önizleme sürümleri test içindir. Hata içerebilirler ve yayımlanmış bir sürüme dönmek için yeniden yükleme gerekir. Önce bir yedek dışa aktarın.",
+  "Running preview build {version}": "Önizleme sürümü {version} çalışıyor"
 }

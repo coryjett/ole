@@ -734,5 +734,8 @@
   "{minutes}m left": "{minutes} min lagi",
   "Helpful": "Membantu",
   "Not helpful": "Tidak membantu",
-  "Add note": "Tambah nota"
+  "Add note": "Tambah nota",
+  "Get preview builds": "Dapatkan binaan pratonton",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Binaan pratonton adalah untuk ujian. Ia mungkin mempunyai pepijat, dan kembali ke versi yang dikeluarkan memerlukan pemasangan semula. Eksport sandaran dahulu.",
+  "Running preview build {version}": "Menjalankan binaan pratonton {version}"
 }

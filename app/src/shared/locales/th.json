@@ -734,5 +734,8 @@
   "{minutes}m left": "เหลือ {minutes} นาที",
   "Helpful": "มีประโยชน์",
   "Not helpful": "ไม่มีประโยชน์",
-  "Add note": "เพิ่มโน้ต"
+  "Add note": "เพิ่มโน้ต",
+  "Get preview builds": "รับบิลด์ตัวอย่าง",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "บิลด์ตัวอย่างมีไว้สำหรับการทดสอบ อาจมีข้อบกพร่อง และการกลับไปใช้เวอร์ชันที่เผยแพร่แล้วต้องติดตั้งใหม่ ส่งออกข้อมูลสำรองก่อน",
+  "Running preview build {version}": "กำลังใช้บิลด์ตัวอย่าง {version}"
 }

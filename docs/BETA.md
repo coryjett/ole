@@ -20,6 +20,7 @@
 4. **Keychain prompt:** if macOS asks about **"Ole Safe Storage"**, choose **Always Allow**. That keychain entry holds the key to your encrypted data.
 5. **Updates install themselves** after that. Each release is signed with the same certificate, so new versions download in the background and install when you quit.
    - **Restart sooner:** Settings › Updates › **Restart ¡ole!**, or **Check for updates** in the menu bar menu.
+   - **Preview builds:** Settings › Updates › **Get preview builds** installs release candidates too. They may have bugs and going back needs a reinstall, so export a backup first. Turning it off keeps the preview until the next release replaces it.
 
 **macOS permissions it asks for** (Settings › What ¡ole! can use shows each one and its status):
 

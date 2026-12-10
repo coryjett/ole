@@ -764,5 +764,8 @@
   "{minutes}m left": "még {minutes} p",
   "Helpful": "Hasznos",
   "Not helpful": "Nem hasznos",
-  "Add note": "Jegyzet hozzáadása"
+  "Add note": "Jegyzet hozzáadása",
+  "Get preview builds": "Előzetes verziók fogadása",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Az előzetes verziók tesztelésre valók. Hibásak lehetnek, és egy kiadott verzióra csak újratelepítéssel lehet visszatérni. Előbb exportálj egy biztonsági mentést.",
+  "Running preview build {version}": "Előzetes verzió fut: {version}"
 }

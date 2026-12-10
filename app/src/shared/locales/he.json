@@ -786,5 +786,8 @@
   "{minutes}m left": "נותרו {minutes} ד׳",
   "Helpful": "מועיל",
   "Not helpful": "לא מועיל",
-  "Add note": "הוספת הערה"
+  "Add note": "הוספת הערה",
+  "Get preview builds": "קבלת גרסאות תצוגה מקדימה",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "גרסאות תצוגה מקדימה מיועדות לבדיקה. ייתכנו בהן באגים, וחזרה לגרסה שפורסמה דורשת התקנה מחדש. כדאי לייצא גיבוי קודם.",
+  "Running preview build {version}": "פועלת גרסת תצוגה מקדימה {version}"
 }

@@ -734,5 +734,8 @@
   "{minutes}m left": "剩餘{minutes}分鐘",
   "Helpful": "有幫助",
   "Not helpful": "沒有幫助",
-  "Add note": "新增備註"
+  "Add note": "新增備註",
+  "Get preview builds": "取得預覽版",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "預覽版用於測試，可能有錯誤，要回到正式版本需重新安裝。請先匯出備份。",
+  "Running preview build {version}": "正在執行預覽版 {version}"
 }

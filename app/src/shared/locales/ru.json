@@ -804,5 +804,8 @@
   "{minutes}m left": "осталось {minutes} мин",
   "Helpful": "Полезно",
   "Not helpful": "Бесполезно",
-  "Add note": "Добавить заметку"
+  "Add note": "Добавить заметку",
+  "Get preview builds": "Получать предварительные версии",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Предварительные версии предназначены для тестирования. В них могут быть ошибки, а вернуться к выпущенной версии можно только переустановкой. Сначала экспортируйте резервную копию.",
+  "Running preview build {version}": "Работает предварительная версия {version}"
 }

@@ -832,5 +832,8 @@
   "{minutes}m left": "متبقٍ {minutes} د",
   "Helpful": "مفيد",
   "Not helpful": "غير مفيد",
-  "Add note": "إضافة ملاحظة"
+  "Add note": "إضافة ملاحظة",
+  "Get preview builds": "الحصول على الإصدارات التجريبية",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "الإصدارات التجريبية مخصّصة للاختبار. قد تحتوي على أخطاء، والعودة إلى إصدار منشور تتطلّب إعادة التثبيت. صدِّر نسخة احتياطية أولًا.",
+  "Running preview build {version}": "يعمل الإصدار التجريبي {version}"
 }

@@ -734,5 +734,8 @@
   "{minutes}m left": "{minutes}분 남음",
   "Helpful": "도움됨",
   "Not helpful": "도움 안 됨",
-  "Add note": "메모 추가"
+  "Add note": "메모 추가",
+  "Get preview builds": "미리보기 빌드 받기",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "미리보기 빌드는 테스트용입니다. 버그가 있을 수 있으며, 정식 버전으로 돌아가려면 다시 설치해야 합니다. 먼저 백업을 내보내세요.",
+  "Running preview build {version}": "미리보기 빌드 {version} 실행 중"
 }

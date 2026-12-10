@@ -807,5 +807,8 @@
   "{minutes}m left": "zbývá {minutes} min",
   "Helpful": "Užitečné",
   "Not helpful": "Neužitečné",
-  "Add note": "Přidat poznámku"
+  "Add note": "Přidat poznámku",
+  "Get preview builds": "Získávat testovací verze",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Testovací verze jsou určeny k testování. Mohou obsahovat chyby a návrat k vydané verzi vyžaduje novou instalaci. Nejdřív exportujte zálohu.",
+  "Running preview build {version}": "Běží testovací verze {version}"
 }
