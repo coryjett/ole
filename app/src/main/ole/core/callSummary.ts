@@ -76,7 +76,7 @@ function commitments(v: unknown): OleCommitment[] {
 
 const callMs = (v: unknown): number | undefined => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
 
-/** decisions, answered questions or key statements from a reply, cleaned like the open questions (#198); a saved one keeps its time (#262) */
+/** decisions, answered questions or key statements from a reply, cleaned like the open questions (#198); a saved one keeps its time (#261) */
 function statements(v: unknown[]): OleStatement[] {
   const out: OleStatement[] = [], seen = new Set<string>()
   for (const item of v) {
@@ -133,9 +133,9 @@ export function withNutshell(m: OleCallMemory, lists: { decisions?: string[]; an
 }
 
 /**
- * When each item on the record first came up (#262): an item the previous record had keeps its time (an answered
+ * When each item on the record first came up (#261): an item the previous record had keeps its time (an answered
  * question the one it was raised at, as an open question), one new in this update takes `at`, the call time the
- * transcript it read starts at. An item the previous record had without a time (saved before #262) stays without one.
+ * transcript it read starts at. An item the previous record had without a time (saved before #261) stays without one.
  * Matched by words, like mergeDecisions; the times kept are only those of items on the record.
  */
 export function withItemTimes(m: OleCallMemory, previous: OleCallMemory, at: number | undefined): OleCallMemory {
@@ -261,7 +261,7 @@ export function savedCallMemory(v: unknown): OleCallMemory | null {
     ...(Array.isArray(o.decisions) && questions(o.decisions).length ? { decisions: questions(o.decisions) } : {}),
     ...(Array.isArray(o.answeredQuestions) && questions(o.answeredQuestions).length ? { answeredQuestions: questions(o.answeredQuestions) } : {}),
     ...(Array.isArray(o.keyStatements) && statements(o.keyStatements).length ? { keyStatements: statements(o.keyStatements) } : {}),
-    // when each first came up (#262)
+    // when each first came up (#261)
     ...(Array.isArray(o.questionTimes) && savedTimes(o.questionTimes, LIST_MAX * 2).length ? { questionTimes: savedTimes(o.questionTimes, LIST_MAX * 2) } : {}),
     ...(Array.isArray(o.decisionTimes) && savedTimes(o.decisionTimes, LIST_MAX).length ? { decisionTimes: savedTimes(o.decisionTimes, LIST_MAX) } : {}),
     ...(Array.isArray(o.directions) ? { directions: o.directions.map(d => steerLine(d)).filter(Boolean).slice(-DIRECTIONS_MAX) } : {}),
@@ -273,7 +273,7 @@ export function savedCallMemory(v: unknown): OleCallMemory | null {
   }
 }
 
-/** saved item times (#262) read back: each with its words and a call time, at most `max` */
+/** saved item times (#261) read back: each with its words and a call time, at most `max` */
 function savedTimes(v: unknown[], max: number): OleItemTime[] {
   const out: OleItemTime[] = []
   for (const item of v) {
@@ -416,7 +416,7 @@ export function createCallSummarizer(o: { chat: ChatFn; now?: () => number; ever
       // not a record: keep the last one, and these lines go into the next update
       if (!parsed) throw new Error('unreadable summary')
       // the person's corrections win over the model, which may keep the old words from the transcript (#185)
-      // each new item takes the call time this update's transcript starts at (#262): near when it was said, not when the update landed
+      // each new item takes the call time this update's transcript starts at (#261): near when it was said, not when the update landed
       const next = withItemTimes(correctMemory(parsed, o.corrections?.() ?? []).memory, before, lines.length ? Math.min(...lines.map(l => l.startMs)) : undefined)
       if (!stopped) { current = next; o.onChange?.(current); try { o.onUpdated?.(lines) } catch { /* measuring never breaks an update */ } }
     } catch {

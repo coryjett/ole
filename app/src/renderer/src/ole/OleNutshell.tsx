@@ -2,7 +2,7 @@
 // topics so far with the time each came up, decisions, open questions (the answered ones folded into one line), the
 // commitments count (it opens the Commitments tab) and key statements by who said them. Each column is capped at a few
 // items with "Show all" so a long call never pushes Key statements off the screen; each item shows the call time it came
-// up (#262) when the record has one. Everything comes from the running record the summary keeps up to date about
+// up (#261) when the record has one. Everything comes from the running record the summary keeps up to date about
 // every 30 s, so the page changes in place as the call goes.
 import type { OleCommitment, OleStatement } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
@@ -82,7 +82,7 @@ function Capped<T>({ id, items, newest, expanded, onToggle, render }: { id: stri
   </>
 }
 
-/** the call time an item came up, as the topics show it (#262); nothing for an item without one (a record from before it) */
+/** the call time an item came up, as the topics show it (#261); nothing for an item without one (a record from before it) */
 const At = ({ at }: { at: number | undefined }) => at === undefined ? null
   : <time className="shrink-0 tabular-nums text-[11px]" style={{ color: 'var(--muted)', minWidth: 34 }}>{callTime(at)}</time>
 

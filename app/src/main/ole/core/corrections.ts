@@ -73,7 +73,7 @@ export function correctMemory(m: OleCallMemory, list: readonly OleCorrection[]):
   const answeredQuestions = m.answeredQuestions?.map(q => fix(q, 'questions'))
   const keyStatements = m.keyStatements?.map(k => ({ ...k, who: fix(k.who, 'summary'), what: fix(k.what, 'summary') }))
   const changed = summary !== m.summary || questions > 0 || commitments > 0 || nutshell
-  // the items' times (#262) take the same fixes, so they still match their items
+  // the items' times (#261) take the same fixes, so they still match their items
   const questionTimes = m.questionTimes?.map(t => ({ ...t, text: correctText(t.text, list, 'questions') }))
   const decisionTimes = m.decisionTimes?.map(t => ({ ...t, text: correctText(t.text, list, 'summary') }))
   return {

@@ -1,4 +1,4 @@
-// The Live tab's questions, decisions and key statements show the call time each came up (#262), like the topics: the
+// The Live tab's questions, decisions and key statements show the call time each came up (#261), like the topics: the
 // start of the transcript the summary update read when the item first appeared, kept across updates; an answered
 // question keeps the time it was raised. Records saved before it read fine and show no time.
 import { describe, expect, it, vi } from 'vitest'
@@ -18,7 +18,7 @@ const live = (o: Partial<OleLiveState> = {}): OleLiveState => ({
 })
 const times = (html: string) => [...html.matchAll(/<time[^>]*>([^<]*)<\/time>/g)].map(m => m[1])
 
-describe('when an item first came up (#262)', () => {
+describe('when an item first came up (#261)', () => {
   it('a new item takes the update\'s time; one already there keeps its first time', () => {
     const first = withItemTimes({ ...EMPTY_MEMORY, openQuestions: ['Who owns it?'], decisions: ['Pilot in January'], keyStatements: [{ who: 'Dana', what: 'Budget approved' }] }, EMPTY_MEMORY, 65_000)
     expect(first.questionTimes).toEqual([{ text: 'Who owns it?', at: 65_000 }])
@@ -90,7 +90,7 @@ describe('when an item first came up (#262)', () => {
   })
 })
 
-describe('the Live tab shows the times (#262)', () => {
+describe('the Live tab shows the times (#261)', () => {
   it('each list shows mm:ss like the topics, the expanded answered list too', () => {
     const html = renderToStaticMarkup(createElement(OleNutshell, { expanded: { answered: true }, state: live({
       openQuestions: ['Who owns it?'], answeredQuestions: ['Which regions?'], decisions: ['EU first'], keyStatements: [{ who: 'Dana', what: 'Needs EU only', at: 62_000 }],
