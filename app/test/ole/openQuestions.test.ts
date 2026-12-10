@@ -88,7 +88,7 @@ describe('the structured summarizer (#82)', () => {
     clock = 2000; s.push({ speaker: 'Them', text: 'two', startMs: 1000 })
     await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(2))
     await new Promise(r => setImmediate(r))
-    expect(s.memory()).toEqual({ summary: 'S1', openQuestions: ['Q1?'], commitments: [] })
+    expect(s.memory()).toEqual({ summary: 'S1', openQuestions: ['Q1?'], commitments: [], questionTimes: [{ text: 'Q1?', at: 0 }] })
     expect(onChange).toHaveBeenCalledTimes(1)
     clock = 3000; s.push({ speaker: 'Them', text: 'three', startMs: 2000 })
     await vi.waitFor(() => expect(s.memory().summary).toBe('S3'))

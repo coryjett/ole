@@ -97,6 +97,8 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   autoExportAudio?: boolean
   /** new versions download by themselves; on unless turned off */
   autoUpdate?: boolean
+  /** Ole: pre-releases (versions like 0.1.3-rc.1) are offered as updates too; off unless turned on */
+  previewBuilds?: boolean
   /** Ole: keys sealed with safeStorage (ole/yogurt/secrets.ts); never plain */
   oleSecrets?: Partial<Record<import('./ole/core/types').SecretName, string>>
   /** Ole: providers for transcription and the notes model (ole/core/providers.ts) */
@@ -177,6 +179,8 @@ export const keepsRecording = (s: Settings, endedAt: number | null): boolean =>
   s.keepRecordings !== false || typeof s.recordingsOffAt !== 'number' || !Number.isFinite(s.recordingsOffAt) || endedAt == null || endedAt <= s.recordingsOffAt
 
 export const autoUpdateOn = (s: Settings): boolean => s.autoUpdate !== false
+/** Ole: Settings > Updates > Get preview builds; off by default */
+export const previewBuildsOn = (s: Settings): boolean => s.previewBuilds === true
 
 /** The Dock icon and the menu bar icon, as the person sees them: at least one stays visible, so the app always has an entry point. */
 export type Visibility = { showInMenuBar: boolean; showInDock: boolean; recordingIndicator: RecordingIndicator }

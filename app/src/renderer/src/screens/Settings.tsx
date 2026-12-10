@@ -762,6 +762,7 @@ function Updates() {
   const change = useSettingSave('updates-save-retry', useCallback(() => { void window.yogurt.updates.status().then(setStatus) }, []))
   const toggle = () => status && change.save(async () => { setStatus(await window.yogurt.updates.set(!status.on)) })
   const restart = () => void window.yogurt.updates.restart().then((ok) => setBlocked(!ok))
+  const togglePreview = (on: boolean) => { if (status) { setStatus({ ...status, preview: on }); void window.yogurt.updates.setPreview(on).then(setStatus) } }
   const said = status?.available ? {
     idle: '', latest: t('Up to date'), checking: t('Checking for updates…'), error: t("Couldn't check for updates."),
     downloading: t('Downloading version {version}…', { version: status.next ?? '' }), ready: t('Yogurt {version} is ready', { version: status.next ?? '' }),
@@ -780,7 +781,7 @@ function Updates() {
               <span className="settings-toggle-knob" />
             </SettingsToggle>
           </div>}
-
+        {status?.available && <PreviewBuildsSetting status={status} onChange={togglePreview} />}
         <div className="settings-row">
           <div className="settings-row-copy" aria-live="polite">
             <p data-testid="updates-version" className="settings-label">{t('Version {version}', { version: status?.version ?? '' })}</p>
@@ -795,6 +796,25 @@ function Updates() {
       </div></LoadingContent>
     </>
   )
+}
+
+/**
+ * Ole: Settings > Updates > Get preview builds. Pre-releases are offered too; turning it off keeps the version that's
+ * installed until the next release. Says so when the running version is itself a preview (a version like 0.1.3-rc.1).
+ */
+export function PreviewBuildsSetting({ status, onChange }: { status: UpdateStatus; onChange(on: boolean): void }) {
+  const on = !!status.preview
+  return <div data-testid="updates-preview" className="settings-row">
+    <div className="settings-row-copy">
+      <p className="settings-label">{t('Get preview builds')}</p>
+      <p className="settings-description">{t('Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.')}</p>
+      {on && /-/.test(status.version) &&
+        <p data-testid="updates-preview-running" className="settings-description">{t('Running preview build {version}', { version: status.version })}</p>}
+    </div>
+    <button data-testid="updates-preview-toggle" role="switch" aria-checked={on} aria-label={t('Get preview builds')} onClick={() => onChange(!on)} className="settings-toggle">
+      <span className="settings-toggle-knob" />
+    </button>
+  </div>
 }
 
 /** The recording preference uses the same switch row as the other meeting settings. */

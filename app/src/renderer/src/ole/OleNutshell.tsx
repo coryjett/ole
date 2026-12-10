@@ -1,10 +1,12 @@
 // Ole: the Live tab as the call in a nutshell so far (#198 part 2). One screen and no feed of per-moment bullets: the
 // topics so far with the time each came up, decisions, open questions (the answered ones folded into one line), the
 // commitments count (it opens the Commitments tab) and key statements by who said them. Each column is capped at a few
-// items with "Show all" so a long call never pushes Key statements off the screen. Everything comes from the
-// running record the summary keeps up to date about every 30 s, so the page changes in place as the call goes.
+// items with "Show all" so a long call never pushes Key statements off the screen; each item shows the call time it came
+// up (#261) when the record has one. Everything comes from the running record the summary keeps up to date about
+// every 30 s, so the page changes in place as the call goes.
 import type { OleCommitment, OleStatement } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
+import { timeOf } from '../../../main/ole/core/itemTimes'
 import { callTime } from './oleTabs'
 import { shownTopics } from './oleTopics'
 import { useState, type ReactNode } from 'react'
@@ -80,6 +82,10 @@ function Capped<T>({ id, items, newest, expanded, onToggle, render }: { id: stri
   </>
 }
 
+/** the call time an item came up, as the topics show it (#261); nothing for an item without one (a record from before it) */
+const At = ({ at }: { at: number | undefined }) => at === undefined ? null
+  : <time className="shrink-0 tabular-nums text-[11px]" style={{ color: 'var(--muted)', minWidth: 34 }}>{callTime(at)}</time>
+
 const Who = ({ who }: { who: string }) => who ? <><span className="ole-who">{who}</span> </> : null
 
 /**
@@ -101,31 +107,31 @@ export function OleNutshell({ state, expanded: initial }: { state: OleLiveState;
       <Section id="topics" title="Topics so far">
         {topics.length ? <Capped id="topics" items={topics} newest="last" expanded={!!expanded.topics} onToggle={toggle('topics')} render={(t, _i, clamp) =>
           <li key={t.id} data-testid="ole-nutshell-topic" className={item} dir="auto">
-            <time className="shrink-0 tabular-nums text-[11px]" style={{ color: 'var(--muted)', minWidth: 34 }}>{callTime(t.at)}</time>
+            <At at={t.at} />
             <span className={`min-w-0 ${clamp}`} title={t.title}>{t.title}</span>
           </li>} /> : <None />}
       </Section>
       <Section id="decisions" title="Decisions">
         {decisions.length ? <Capped id="decisions" items={decisions} newest="last" expanded={!!expanded.decisions} onToggle={toggle('decisions')} render={(d, i, clamp) =>
-          <li key={i} data-testid="ole-nutshell-decision" className={item} dir="auto"><span className="ole-mark" aria-hidden="true">✓</span><span className={`min-w-0 ${clamp}`} title={d}>{d}</span></li>} />
+          <li key={i} data-testid="ole-nutshell-decision" className={item} dir="auto"><At at={timeOf(state.decisionTimes, d)} /><span className="ole-mark" aria-hidden="true">✓</span><span className={`min-w-0 ${clamp}`} title={d}>{d}</span></li>} />
           : <None />}
       </Section>
       <Section id="questions" title="Open questions">
         {questions.open.length ? <Capped id="questions" items={questions.open} newest="first" expanded={!!expanded.questions} onToggle={toggle('questions')} render={(q, i, clamp) =>
-          <li key={`${i}:${q}`} data-testid="ole-nutshell-question" className={item} dir="auto"><span className="ole-mark" aria-hidden="true">?</span><span className={`min-w-0 ${clamp}`} title={q}>{q}</span></li>} />
+          <li key={`${i}:${q}`} data-testid="ole-nutshell-question" className={item} dir="auto"><At at={timeOf(state.questionTimes, q)} /><span className="ole-mark" aria-hidden="true">?</span><span className={`min-w-0 ${clamp}`} title={q}>{q}</span></li>} />
           : <None text={questions.answered.length ? 'None open' : 'None yet'} />}
         {questions.answered.length > 0 && <>
           <button data-testid="ole-nutshell-answered-toggle" className="text-action text-[12px]" aria-expanded={!!expanded.answered} aria-controls="ole-nutshell-answered-list" onClick={toggle('answered')}>
             <span aria-hidden="true">{expanded.answered ? '▾' : '▸'}</span>&nbsp;{questions.answered.length} answered</button>
           {expanded.answered && <ul id="ole-nutshell-answered-list" role="list" className="flex flex-col gap-1">
             {questions.answered.map((q, i) => <li key={i} data-testid="ole-nutshell-answered" className={item} style={{ color: 'var(--muted)' }} dir="auto">
-              <span className="ole-mark" aria-hidden="true">✓</span><span className="sr-only">Answered: </span><span className="min-w-0 line-through">{q}</span></li>)}
+              <At at={timeOf(state.questionTimes, q)} /><span className="ole-mark" aria-hidden="true">✓</span><span className="sr-only">Answered: </span><span className="min-w-0 line-through">{q}</span></li>)}
           </ul>}
         </>}
       </Section>
       <Section id="statements" title="Key statements">
         {statements.length ? <Capped id="statements" items={statements} newest="last" expanded={!!expanded.statements} onToggle={toggle('statements')} render={(k, i, clamp) =>
-          <li key={i} data-testid="ole-nutshell-statement" className={item} dir="auto"><span className={`min-w-0 ${clamp}`} title={k.what}><Who who={k.who} />{k.what}</span></li>} />
+          <li key={i} data-testid="ole-nutshell-statement" className={item} dir="auto"><At at={k.at} /><span className={`min-w-0 ${clamp}`} title={k.what}><Who who={k.who} />{k.what}</span></li>} />
           : <None />}
       </Section>
     </div>

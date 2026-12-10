@@ -1,14 +1,17 @@
-import { app, BrowserWindow, ipcMain, Notification, powerMonitor } from 'electron'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { app, BrowserWindow, ipcMain, Notification, powerMonitor, type IpcMainInvokeEvent } from 'electron'
 import type { AppUpdater } from 'electron-updater'
 import { t } from '../shared/i18n'
 import type { UpdateStatus } from '../shared/types'
-import { autoUpdateOn, loadSettings, updateSettings } from './settings'
+import { autoUpdateOn, loadSettings, previewBuildsOn, updateSettings } from './settings'
 
 /**
- * Checking again while the app stays open for days. Ole: a pre-release build (a version like 0.1.0-alpha.27) checks
- * every 15 minutes while it is under heavy development; a release build every 4 hours (#101).
+ * Checking again while the app stays open for days. Ole: a pre-release build (a version like 0.1.0-alpha.27) or any
+ * 0.x release (0.1.1) checks every 15 minutes while it is under heavy development; a 1.0 or later release every 4 hours
+ * (#101)
  */
-export const checkEveryMs = (version: string): number => (/-/.test(version) ? 15 * 60_000 : 4 * 60 * 60 * 1000)
+export const checkEveryMs = (version: string): number => (/-/.test(version) || /^0\./.test(version) ? 15 * 60_000 : 4 * 60 * 60 * 1000)
 const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
 
@@ -42,6 +45,31 @@ export const feedUrl = (platform: string): string => `https://github.com/coryjet
  */
 export function updatesOn(o: { packaged: boolean; fake: boolean; profile: boolean; feed: boolean; platform?: string; appImage?: boolean; preview?: boolean }): boolean {
   return o.packaged && !o.fake && !o.profile && o.feed && !o.preview && (o.platform !== 'linux' || !!o.appImage)
+}
+
+/**
+ * Ole: whether pre-releases (0.1.3-rc.1) are offered. On with Settings > Updates > Get preview builds, and always while
+ * a pre-release is running, so it moves on to the next one or to the release that follows it (0.1.3 is newer than
+ * 0.1.3-rc.1). Turning the setting off never goes back a version: allowDowngrade stays false.
+ */
+export const allowsPrerelease = (previewBuilds: boolean, version: string): boolean => previewBuilds || /-/.test(version)
+
+/** Ole: the app's own page, ignoring its #hash: the dev server's index page while developing, the packaged index.html otherwise */
+export function isOwnPage(url: string, devUrl = process.env.ELECTRON_RENDERER_URL, file = pathToFileURL(join(__dirname, '../renderer/index.html')).toString()): boolean {
+  try {
+    const page = new URL(url)
+    page.hash = ''
+    if (!devUrl) return page.toString() === file
+    // the dev server: same origin and the same page (its index), never another path it serves
+    const dev = new URL(devUrl), path = (p: string) => p.replace(/\/index\.html$/, '/') || '/'
+    return page.origin === dev.origin && path(page.pathname) === path(dev.pathname)
+  } catch { return false }
+}
+
+/** Ole: only the main frame of a window the app made, showing the app's own page, may drive the updater */
+export function fromOwnPage(e: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>): boolean {
+  const frame = e.senderFrame
+  return !!frame && frame === e.sender.mainFrame && !!BrowserWindow.fromWebContents(e.sender) && isOwnPage(frame.url)
 }
 
 /** preview.yml marks a build made by hand (not for a release) in the packaged package.json */
@@ -80,8 +108,8 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
   let state: UpdateStatus['state'] = 'idle'
   let next: string | undefined, dismissedVersion: string | undefined
   const status = (): UpdateStatus => {
-    const on = autoUpdateOn(loadSettings(d.file))
-    return { version: runningVersion, available: d.available || !!d.fake, on, state, next, dismissed: !!next && next === dismissedVersion }
+    const saved = loadSettings(d.file)
+    return { version: runningVersion, available: d.available || !!d.fake, on: autoUpdateOn(saved), state, next, dismissed: !!next && next === dismissedVersion, preview: previewBuildsOn(saved) }
   }
   const set = (s: UpdateStatus['state'], version?: string, o: { restarted?: boolean } = {}) => {
     // Ole: once a version is ready, checking, "nothing newer", a failed check or a newer one downloading never hides it;
@@ -93,18 +121,27 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
     for (const fn of statusListeners) fn(status())
   }
 
+  // Ole: anything else that asks gets the status unchanged (or nothing, or false) and changes nothing
   ipcMain.handle('updates:status', status)
-  ipcMain.handle('updates:set', (_e, on: unknown) => {
-    if (typeof on !== 'boolean') return status()
+  ipcMain.handle('updates:set', (e, on: unknown) => {
+    if (!fromOwnPage(e) || typeof on !== 'boolean') return status()
     updateSettings(d.file, { autoUpdate: on ? undefined : false })
     // off means off: a version that already downloaded doesn't install on quit either (Restart Yogurt still can)
     if (updater) updater.autoInstallOnAppQuit = on
     if (on) check()
     return status()
   })
-  ipcMain.handle('updates:check', () => { check() })
-  ipcMain.handle('updates:later', () => {
-    if (state !== 'ready' || !next) return
+  // Ole: Get preview builds; on checks right away, off keeps the version that's installed
+  ipcMain.handle('updates:preview', (e, on: unknown) => {
+    if (!fromOwnPage(e) || typeof on !== 'boolean') return status()
+    updateSettings(d.file, { previewBuilds: on ? true : undefined })
+    set(state)
+    if (on) check()
+    return status()
+  })
+  ipcMain.handle('updates:check', (e) => { if (fromOwnPage(e)) check() })
+  ipcMain.handle('updates:later', (e) => {
+    if (!fromOwnPage(e) || state !== 'ready' || !next) return
     dismissedVersion = next
     set(state)
   })
@@ -122,9 +159,17 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
     app.quit()
     return true
   }
-  ipcMain.handle('updates:restart', restart)
+  ipcMain.handle('updates:restart', (e) => fromOwnPage(e) && restart())
   // Ole: keeps checking after a version is ready, so a newer release replaces the one waiting (#101)
-  const check = () => { if (!d.fake && updater && autoUpdateOn(loadSettings(d.file))) updater.checkForUpdates().catch(() => {}) }
+  // Ole: pre-releases as the setting and the running version say, read before every check; never a downgrade
+  const check = () => {
+    if (d.fake || !updater) return
+    const s = loadSettings(d.file)
+    if (!autoUpdateOn(s)) return
+    updater.allowPrerelease = allowsPrerelease(previewBuildsOn(s), app.getVersion())
+    updater.allowDowngrade = false
+    updater.checkForUpdates().catch(() => {})
+  }
   controls = { status, check, restart }
   // any feed that arrived counts as a check (Yogurt's daily count; Ole keeps its own cadence below)
   const checked = () => updateSettings(d.file, { lastUpdateCheck: now() })
