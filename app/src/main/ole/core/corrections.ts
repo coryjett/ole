@@ -71,10 +71,14 @@ export function correctMemory(m: OleCallMemory, list: readonly OleCorrection[]):
   const fix = (t: string, part: OleCorrectionScope) => { const r = correctText(t, list, part); if (r !== t) nutshell = true; return r }
   const decisions = m.decisions?.map(d => fix(d, 'summary'))
   const answeredQuestions = m.answeredQuestions?.map(q => fix(q, 'questions'))
-  const keyStatements = m.keyStatements?.map(k => ({ who: fix(k.who, 'summary'), what: fix(k.what, 'summary') }))
+  const keyStatements = m.keyStatements?.map(k => ({ ...k, who: fix(k.who, 'summary'), what: fix(k.what, 'summary') }))
   const changed = summary !== m.summary || questions > 0 || commitments > 0 || nutshell
+  // the items' times (#261) take the same fixes, so they still match their items
+  const questionTimes = m.questionTimes?.map(t => ({ ...t, text: correctText(t.text, list, 'questions') }))
+  const decisionTimes = m.decisionTimes?.map(t => ({ ...t, text: correctText(t.text, list, 'summary') }))
   return {
-    memory: changed ? { ...m, summary, openQuestions, commitments: cs, ...(decisions ? { decisions } : {}), ...(answeredQuestions ? { answeredQuestions } : {}), ...(keyStatements ? { keyStatements } : {}) } : m,
+    memory: changed ? { ...m, summary, openQuestions, commitments: cs, ...(decisions ? { decisions } : {}), ...(answeredQuestions ? { answeredQuestions } : {}), ...(keyStatements ? { keyStatements } : {}),
+      ...(questionTimes ? { questionTimes } : {}), ...(decisionTimes ? { decisionTimes } : {}) } : m,
     counts: { summary: summary !== m.summary, commitments, questions },
   }
 }

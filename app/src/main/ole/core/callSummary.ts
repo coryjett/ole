@@ -5,7 +5,8 @@
 import { DIRECTIONS_MAX, steerLine } from './steer'
 import { cleanCorrections, correctionsPart, correctMemory } from './corrections'
 import type { ChatFn, TranscriptLine } from './bullets'
-import type { OleAnswer, OleCallMemory, OleCommitment, OleCorrection, OleStatement, OleTopic } from './types'
+import type { OleAnswer, OleCallMemory, OleCommitment, OleCorrection, OleItemTime, OleStatement, OleTopic } from './types'
+import { sameWords } from './itemTimes'
 import { TOPIC_TITLE_MAX, TOPICS_MAX, topicId } from './topics'
 import { savedTiming } from './latency'
 
@@ -73,20 +74,21 @@ function commitments(v: unknown): OleCommitment[] {
   return out
 }
 
-/** decisions, answered questions or key statements from a reply, cleaned like the open questions (#198) */
+const callMs = (v: unknown): number | undefined => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
+
+/** decisions, answered questions or key statements from a reply, cleaned like the open questions (#198); a saved one keeps its time (#261) */
 function statements(v: unknown[]): OleStatement[] {
   const out: OleStatement[] = [], seen = new Set<string>()
   for (const item of v) {
     const o = item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : null
     const what = clip(line(o ? o.what : item), ITEM_MAX)
     if (!what || seen.has(what.toLowerCase())) continue
-    seen.add(what.toLowerCase()); out.push({ who: clip(line(o?.who), 60), what })
+    const at = callMs(o?.at)
+    seen.add(what.toLowerCase()); out.push({ who: clip(line(o?.who), 60), what, ...(at !== undefined ? { at } : {}) })
     if (out.length === STATEMENTS_MAX) break
   }
   return out
 }
-
-const sameWords = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
 /**
  * The call's decisions across updates (#198), the way commitments are kept: an earlier decision the reply leaves out
@@ -127,6 +129,42 @@ export function withNutshell(m: OleCallMemory, lists: { decisions?: string[]; an
     ...(lists.decisions?.length ? { decisions: lists.decisions } : {}),
     ...(lists.answeredQuestions?.length ? { answeredQuestions: lists.answeredQuestions } : {}),
     ...(lists.keyStatements?.length ? { keyStatements: lists.keyStatements } : {}),
+  }
+}
+
+/**
+ * When each item on the record first came up (#261): an item the previous record had keeps its time (an answered
+ * question the one it was raised at, as an open question), one new in this update takes `at`, the call time the
+ * transcript it read starts at. An item the previous record had without a time (saved before #261) stays without one.
+ * Matched by words, like mergeDecisions; the times kept are only those of items on the record.
+ */
+export function withItemTimes(m: OleCallMemory, previous: OleCallMemory, at: number | undefined): OleCallMemory {
+  const times = (items: readonly string[], had: readonly string[], kept: readonly OleItemTime[] | undefined): OleItemTime[] => {
+    const before = new Map<string, number>(), old = new Set(had.map(sameWords))
+    for (const t of kept ?? []) if (!before.has(sameWords(t.text))) before.set(sameWords(t.text), t.at)
+    const out: OleItemTime[] = [], seen = new Set<string>()
+    for (const text of items) {
+      const k = sameWords(text)
+      if (!k || seen.has(k)) continue
+      seen.add(k)
+      const t = before.get(k) ?? (old.has(k) ? undefined : at)
+      if (t !== undefined) out.push({ text, at: t })
+    }
+    return out
+  }
+  const { questionTimes: _q, decisionTimes: _d, ...rest } = m
+  const questionTimes = times([...m.openQuestions, ...(m.answeredQuestions ?? [])], [...previous.openQuestions, ...(previous.answeredQuestions ?? [])], previous.questionTimes)
+  const decisionTimes = times(m.decisions ?? [], previous.decisions ?? [], previous.decisionTimes)
+  const keyStatements = m.keyStatements?.map(({ at: _a, ...k }) => {
+    const p = previous.keyStatements?.find(x => sameWords(x.what) === sameWords(k.what))
+    const t = p ? p.at : at
+    return t === undefined ? k : { ...k, at: t }
+  })
+  return {
+    ...rest,
+    ...(keyStatements ? { keyStatements } : {}),
+    ...(questionTimes.length ? { questionTimes } : {}),
+    ...(decisionTimes.length ? { decisionTimes } : {}),
   }
 }
 
@@ -223,6 +261,9 @@ export function savedCallMemory(v: unknown): OleCallMemory | null {
     ...(Array.isArray(o.decisions) && questions(o.decisions).length ? { decisions: questions(o.decisions) } : {}),
     ...(Array.isArray(o.answeredQuestions) && questions(o.answeredQuestions).length ? { answeredQuestions: questions(o.answeredQuestions) } : {}),
     ...(Array.isArray(o.keyStatements) && statements(o.keyStatements).length ? { keyStatements: statements(o.keyStatements) } : {}),
+    // when each first came up (#261)
+    ...(Array.isArray(o.questionTimes) && savedTimes(o.questionTimes, LIST_MAX * 2).length ? { questionTimes: savedTimes(o.questionTimes, LIST_MAX * 2) } : {}),
+    ...(Array.isArray(o.decisionTimes) && savedTimes(o.decisionTimes, LIST_MAX).length ? { decisionTimes: savedTimes(o.decisionTimes, LIST_MAX) } : {}),
     ...(Array.isArray(o.directions) ? { directions: o.directions.map(d => steerLine(d)).filter(Boolean).slice(-DIRECTIONS_MAX) } : {}),
     // the person's fixes to the record (#185), so a later read and the after-call summary keep them
     ...(Array.isArray(o.corrections) ? { corrections: cleanCorrections(o.corrections) } : {}),
@@ -230,6 +271,18 @@ export function savedCallMemory(v: unknown): OleCallMemory | null {
     // how fast Ole was on the call (#198)
     ...(savedTiming(o.timing) ? { timing: savedTiming(o.timing)! } : {}),
   }
+}
+
+/** saved item times (#261) read back: each with its words and a call time, at most `max` */
+function savedTimes(v: unknown[], max: number): OleItemTime[] {
+  const out: OleItemTime[] = []
+  for (const item of v) {
+    const t = item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : null
+    const text = t ? clip(line(t.text), ITEM_MAX) : '', at = callMs(t?.at)
+    if (text && at !== undefined) out.push({ text, at })
+    if (out.length === max) break
+  }
+  return out
 }
 
 /** a call's saved topics (#184) read back: each with a title, a time and its bullet ids, at most TOPICS_MAX (the newest) */
@@ -354,7 +407,7 @@ export function createCallSummarizer(o: { chat: ChatFn; now?: () => number; ever
           // the Live tab's lists so far (#198), so the reply carries them forward instead of starting over
           `Answered questions so far:\n${before.answeredQuestions?.length ? before.answeredQuestions.map(q => `- ${q}`).join('\n') : '(none)'}`,
           `Decisions so far:\n${before.decisions?.length ? before.decisions.map(d => `- ${d}`).join('\n') : '(none)'}`,
-          `Key statements so far:\n${before.keyStatements?.length ? JSON.stringify(before.keyStatements) : '(none)'}`,
+          `Key statements so far:\n${before.keyStatements?.length ? JSON.stringify(before.keyStatements.map(k => ({ who: k.who, what: k.what }))) : '(none)'}`,
           `Newest part of the call:\n${lines.map(l => `[${clock(l.startMs)}] ${l.speaker}: ${l.text}`).join('\n')}`,
           correctionsPart(o.corrections?.()),
         ].filter(Boolean).join('\n\n') },
@@ -363,7 +416,8 @@ export function createCallSummarizer(o: { chat: ChatFn; now?: () => number; ever
       // not a record: keep the last one, and these lines go into the next update
       if (!parsed) throw new Error('unreadable summary')
       // the person's corrections win over the model, which may keep the old words from the transcript (#185)
-      const next = correctMemory(parsed, o.corrections?.() ?? []).memory
+      // each new item takes the call time this update's transcript starts at (#261): near when it was said, not when the update landed
+      const next = withItemTimes(correctMemory(parsed, o.corrections?.() ?? []).memory, before, lines.length ? Math.min(...lines.map(l => l.startMs)) : undefined)
       if (!stopped) { current = next; o.onChange?.(current); try { o.onUpdated?.(lines) } catch { /* measuring never breaks an update */ } }
     } catch {
       // a failed update keeps the last record; these lines are folded into the next one

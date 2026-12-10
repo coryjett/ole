@@ -70,7 +70,11 @@ export type OleBullet = { id: string; text: string; source: string; at: number; 
 export type OleCardType = 'asked' | 'say' | 'watch' | 'next';
 
 /** something said on the call worth keeping, and who said it as the call names them ('' when unclear) (#198) */
-export type OleStatement = { who: string; what: string };
+/** at: the call time (ms from its start) it first came up (#261); absent on records saved before it */
+export type OleStatement = { who: string; what: string; at?: number };
+
+/** when an open or answered question or a decision first came up (#261): its words and the call time (ms from its start) */
+export type OleItemTime = { text: string; at: number };
 
 /** a question asked during the call and Ole's answer (#53); pending while it is being answered */
 /** ok: true only for a real answer, false for "couldn't find it" or a failure; absent on answers saved before it existed */
@@ -107,7 +111,8 @@ export type OleTopic = { id: string; title: string; at: number; bulletIds: strin
 /** topics: the call's main topics as they stood when it ended (#184); absent when there were none */
 /** timing: how fast Ole was on this call (#198), saved when it ends; absent on calls from before it, or with nothing measured */
 /** decisions, answeredQuestions, keyStatements: the Live tab's call in a nutshell (#198), from the same running summary; absent on records saved before it */
-export type OleCallMemory = { summary: string; openQuestions: string[]; commitments: OleCommitment[]; decisions?: string[]; answeredQuestions?: string[]; keyStatements?: OleStatement[]; directions?: string[]; corrections?: OleCorrection[]; topics?: OleTopic[]; timing?: OleCallTiming };
+/** questionTimes, decisionTimes: when each question (open or answered) and decision first came up (#261); absent on records saved before it */
+export type OleCallMemory = { summary: string; openQuestions: string[]; commitments: OleCommitment[]; decisions?: string[]; answeredQuestions?: string[]; keyStatements?: OleStatement[]; questionTimes?: OleItemTime[]; decisionTimes?: OleItemTime[]; directions?: string[]; corrections?: OleCorrection[]; topics?: OleTopic[]; timing?: OleCallTiming };
 
 /** a latency distribution (#198): how many samples, the median, the 95th percentile and the slowest, in ms */
 export type OleLatencyStat = { count: number; p50Ms: number; p95Ms: number; maxMs: number };
@@ -223,6 +228,9 @@ export type OleLiveState = {
   decisions?: string[]
   answeredQuestions?: string[]
   keyStatements?: OleStatement[]
+  /** when each question (open or answered) and decision first came up (#261), matched by its words (itemTimes.timeOf) */
+  questionTimes?: OleItemTime[]
+  decisionTimes?: OleItemTime[]
   /** directions the person gave Ole this call, oldest first (#176) */
   directions?: string[]
   /** the person's corrections to Ole's record this call, oldest first (#185) */

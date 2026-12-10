@@ -321,6 +321,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     openQuestions: memory.openQuestions, commitments: memory.commitments, directions, corrections,
     // the Live tab's call in a nutshell (#198), from the same running summary
     decisions: memory.decisions ?? [], answeredQuestions: memory.answeredQuestions ?? [], keyStatements: memory.keyStatements ?? [],
+    questionTimes: memory.questionTimes ?? [], decisionTimes: memory.decisionTimes ?? [],
     topics: topics?.topics() ?? [],
     prepared: prepared ? { meetingTitle: prepared.meetingTitle, focus: prepared.focus, preparedAt: prepared.preparedAt, text: prepared.text } : null,
     matched: hasMatchedRecord(prepared),
