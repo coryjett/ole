@@ -223,6 +223,7 @@ const api: YogurtApi = {
   updates: {
     status: () => ipcRenderer.invoke('updates:status'),
     set: (on) => ipcRenderer.invoke('updates:set', on),
+    setPreview: (on) => ipcRenderer.invoke('updates:preview', on),
     check: () => ipcRenderer.invoke('updates:check'),
     restart: () => ipcRenderer.invoke('updates:restart'),
     later: () => ipcRenderer.invoke('updates:later'),

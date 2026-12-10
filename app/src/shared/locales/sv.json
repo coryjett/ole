@@ -776,5 +776,8 @@
   "{minutes}m left": "{minutes} min kvar",
   "Helpful": "Hjälpsam",
   "Not helpful": "Inte hjälpsam",
-  "Add note": "Lägg till anteckning"
+  "Add note": "Lägg till anteckning",
+  "Get preview builds": "Få förhandsversioner",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Förhandsversioner är till för testning. De kan ha buggar, och för att gå tillbaka till en släppt version måste du installera om. Exportera en säkerhetskopia först.",
+  "Running preview build {version}": "Kör förhandsversion {version}"
 }

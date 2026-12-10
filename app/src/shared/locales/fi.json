@@ -782,5 +782,8 @@
   "{minutes}m left": "{minutes} min jäljellä",
   "Helpful": "Hyödyllinen",
   "Not helpful": "Ei hyödyllinen",
-  "Add note": "Lisää muistiinpano"
+  "Add note": "Lisää muistiinpano",
+  "Get preview builds": "Hae esiversiot",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Esiversiot ovat testausta varten. Niissä voi olla virheitä, ja julkaistuun versioon palaaminen vaatii uudelleenasennuksen. Vie ensin varmuuskopio.",
+  "Running preview build {version}": "Käytössä esiversio {version}"
 }

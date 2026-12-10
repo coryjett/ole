@@ -764,5 +764,8 @@
   "{minutes}m left": "{minutes} মি. বাকি",
   "Helpful": "সহায়ক",
   "Not helpful": "সহায়ক নয়",
-  "Add note": "নোট যোগ করুন"
+  "Add note": "নোট যোগ করুন",
+  "Get preview builds": "প্রিভিউ বিল্ড পান",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "প্রিভিউ বিল্ড পরীক্ষার জন্য। এতে ত্রুটি থাকতে পারে, এবং প্রকাশিত সংস্করণে ফিরে যেতে আবার ইনস্টল করতে হয়। আগে একটি ব্যাকআপ এক্সপোর্ট করুন।",
+  "Running preview build {version}": "প্রিভিউ বিল্ড {version} চলছে"
 }

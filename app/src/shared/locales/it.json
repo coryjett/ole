@@ -795,5 +795,8 @@
   "{minutes}m left": "{minutes} min rimasti",
   "Helpful": "Utile",
   "Not helpful": "Non utile",
-  "Add note": "Aggiungi nota"
+  "Add note": "Aggiungi nota",
+  "Get preview builds": "Ricevi le versioni di anteprima",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Le versioni di anteprima servono per i test. Possono contenere bug e tornare a una versione pubblicata richiede una reinstallazione. Esporta prima un backup.",
+  "Running preview build {version}": "Versione di anteprima {version} in uso"
 }

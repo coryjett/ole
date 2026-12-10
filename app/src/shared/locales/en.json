@@ -264,5 +264,8 @@
   "{minutes}m left": "{minutes}m left",
   "Helpful": "Helpful",
   "Not helpful": "Not helpful",
-  "Add note": "Add note"
+  "Add note": "Add note",
+  "Get preview builds": "Get preview builds",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.",
+  "Running preview build {version}": "Running preview build {version}"
 }

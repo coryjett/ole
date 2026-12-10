@@ -776,5 +776,8 @@
   "{minutes}m left": "{minutes}m na lang",
   "Helpful": "Nakatulong",
   "Not helpful": "Hindi nakatulong",
-  "Add note": "Magdagdag ng tala"
+  "Add note": "Magdagdag ng tala",
+  "Get preview builds": "Kunin ang mga preview build",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Ang mga preview build ay para sa pagsubok. Maaaring may mga bug ang mga ito, at kailangang mag-install muli para bumalik sa isang inilabas na bersyon. Mag-export muna ng backup.",
+  "Running preview build {version}": "Tumatakbo ang preview build {version}"
 }

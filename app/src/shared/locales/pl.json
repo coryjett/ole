@@ -812,5 +812,8 @@
   "{minutes}m left": "zostało {minutes} min",
   "Helpful": "Pomocne",
   "Not helpful": "Niepomocne",
-  "Add note": "Dodaj notatkę"
+  "Add note": "Dodaj notatkę",
+  "Get preview builds": "Pobieraj wersje testowe",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Wersje testowe służą do testowania. Mogą zawierać błędy, a powrót do wydanej wersji wymaga ponownej instalacji. Najpierw wyeksportuj kopię zapasową.",
+  "Running preview build {version}": "Działa wersja testowa {version}"
 }

@@ -78,6 +78,8 @@ Ole brings the right context to a call, from whatever systems know your world. Y
 
 Ole updates itself: new versions download in the background (versions before 1.0 check every 15 minutes, and when the Mac wakes), and a purple **Update ready** pill appears. Click it to restart into the new version, or use **Settings > Updates**. Never while you are recording: during a call the pill offers **After the call** and stays put.
 
+To try release candidates before everyone else, turn on **Settings > Updates > Get preview builds**. Preview builds may have bugs, and going back to a released version needs a reinstall, so export a backup first. Turning it off keeps the preview you have until the next release, which replaces it.
+
 ## Set up
 
 In **Settings > Ole**:

@@ -776,5 +776,8 @@
   "{minutes}m left": "{minutes} min tilbage",
   "Helpful": "Nyttig",
   "Not helpful": "Ikke nyttig",
-  "Add note": "Tilføj note"
+  "Add note": "Tilføj note",
+  "Get preview builds": "Få forhåndsversioner",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Forhåndsversioner er til test. De kan have fejl, og for at gå tilbage til en udgivet version skal du geninstallere. Eksportér en sikkerhedskopi først.",
+  "Running preview build {version}": "Kører forhåndsversion {version}"
 }

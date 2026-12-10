@@ -734,5 +734,8 @@
   "{minutes}m left": "còn {minutes} phút",
   "Helpful": "Hữu ích",
   "Not helpful": "Không hữu ích",
-  "Add note": "Thêm ghi chú"
+  "Add note": "Thêm ghi chú",
+  "Get preview builds": "Nhận bản xem trước",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Bản xem trước dùng để thử nghiệm. Có thể có lỗi, và muốn quay lại phiên bản đã phát hành thì phải cài đặt lại. Hãy xuất bản sao lưu trước.",
+  "Running preview build {version}": "Đang chạy bản xem trước {version}"
 }

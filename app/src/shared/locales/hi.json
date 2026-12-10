@@ -764,5 +764,8 @@
   "{minutes}m left": "{minutes} मि. बाकी",
   "Helpful": "मददगार",
   "Not helpful": "मददगार नहीं",
-  "Add note": "नोट जोड़ें"
+  "Add note": "नोट जोड़ें",
+  "Get preview builds": "प्रीव्यू बिल्ड पाएं",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "प्रीव्यू बिल्ड परीक्षण के लिए हैं। इनमें बग हो सकते हैं, और जारी किए गए संस्करण पर लौटने के लिए फिर से इंस्टॉल करना पड़ता है। पहले बैकअप एक्सपोर्ट करें।",
+  "Running preview build {version}": "प्रीव्यू बिल्ड {version} चल रहा है"
 }

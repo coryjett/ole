@@ -793,5 +793,8 @@
   "{minutes}m left": "mai sunt {minutes} min",
   "Helpful": "Util",
   "Not helpful": "Inutil",
-  "Add note": "Adaugă o notă"
+  "Add note": "Adaugă o notă",
+  "Get preview builds": "Primește versiuni de previzualizare",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Versiunile de previzualizare sunt pentru testare. Pot avea erori, iar revenirea la o versiune lansată necesită reinstalare. Exportă mai întâi o copie de rezervă.",
+  "Running preview build {version}": "Rulează versiunea de previzualizare {version}"
 }

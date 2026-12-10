@@ -779,5 +779,8 @@
   "{minutes}m left": "απομένουν {minutes} λ.",
   "Helpful": "Χρήσιμο",
   "Not helpful": "Μη χρήσιμο",
-  "Add note": "Προσθήκη σημείωσης"
+  "Add note": "Προσθήκη σημείωσης",
+  "Get preview builds": "Λήψη δοκιμαστικών εκδόσεων",
+  "Preview builds are for testing. They may have bugs, and going back to a released version needs a reinstall. Export a backup first.": "Οι δοκιμαστικές εκδόσεις είναι για δοκιμή. Μπορεί να έχουν σφάλματα και η επιστροφή σε κυκλοφορημένη έκδοση απαιτεί επανεγκατάσταση. Εξαγάγετε πρώτα ένα αντίγραφο ασφαλείας.",
+  "Running preview build {version}": "Εκτελείται η δοκιμαστική έκδοση {version}"
 }
