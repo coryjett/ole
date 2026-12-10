@@ -58,8 +58,10 @@ describe('open questions and commitments during and after the call (#82)', () =>
     expect(sent.some(s => s.openQuestions.length === 1)).toBe(true)
     ole.meetingStopped(ID)
     // with how fast Ole was on the call (#198): here, one summary update
-    expect(saveCall).toHaveBeenCalledWith(ID, { ...record, timing: expect.objectContaining({ summary: expect.objectContaining({ count: 1 }) }) })
-    expect(await handlers.get('ole:call')!({}, ID)).toEqual({ ...record, timing: expect.anything() })
+    // and when each question came up (#261): the start of the transcript the update read
+    const questionTimes = [{ text: 'Is there a free tier?', at: 0 }]
+    expect(saveCall).toHaveBeenCalledWith(ID, { ...record, questionTimes, timing: expect.objectContaining({ summary: expect.objectContaining({ count: 1 }) }) })
+    expect(await handlers.get('ole:call')!({}, ID)).toEqual({ ...record, questionTimes, timing: expect.anything() })
     expect(await handlers.get('ole:call')!({}, 'not-an-id')).toBeNull()
     // the next call starts clean
     expect(state()).toMatchObject({ openQuestions: [], commitments: [] })
