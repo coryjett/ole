@@ -37,6 +37,7 @@ A running ledger of every change Ole makes to Yogurt-owned files: anything outsi
 
 | Change | Ole issue / PR | Yogurt files |
 |---|---|---|
+| The corner menu button draws Ole's mark at 24 px instead of Yogurt's 18 (Ole's detailed art read as a small figure in the 28 px button) | rc.2 | `renderer/src/components/CornerMenu.tsx` |
 | CI split into a required `unit` job (install, typecheck, unit tests on macOS, Linux and Windows) and informational end-to-end jobs (`e2e-mac`, `e2e-other`, `continue-on-error`) until the end-to-end specs are brought up to date for Ole; `main` requires the three `unit` checks (Yogurt 0.3.116 shards its Mac e2e over four machines and runs only Linux on pull requests: Ole keeps its three jobs; it takes Yogurt's pinned action SHAs and its `ios/**`, `share/**` paths-ignore) | #180 | `.github/workflows/ci.yml` |
 | `e2e-other` also runs the Windows and Linux recorders' `cargo test` (reusing its release build, even when an end-to-end spec failed), so their unit tests, `decode -` included, run on every PR; the per-helper workflows only run when their folder changes | #204 follow-up | `.github/workflows/ci.yml` |
 | Ole's IPC, settings fields and live-state types | many (#33, #52, #89, #101, #182, #118/#122, #126, #128, …) | `preload/index.ts`, `shared/types.ts`, `main/settings.ts` |
