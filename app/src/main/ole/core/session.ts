@@ -17,7 +17,7 @@ import { answerQuestion, askErrorKind } from './ask'
 import { createEnricher, mayGetNames, type Enricher } from './enrich'
 import { nextMeeting as pickNextMeeting, NOW_WINDOW_MS, pickAutoPrepare, sameEvent } from './calendarMatch'
 import { nextStatus } from './nextStatus'
-import { createMeetingSource, failureKind, type Meeting, type SourceCall } from './meetingSource'
+import { createMeetingSource, failureKind, ownDomainOnly, type Meeting, type SourceCall } from './meetingSource'
 import { accountSearchTools, autoPickDue, createSubjectResolver, resultNames, searchArgs, SUBJECT_AUTO_PICK_MS, SUBJECT_NAME_MAX, SUBJECT_RETRY_MS, type SubjectResolution, type SubjectResolver } from './subject'
 import { matchedRecordName, mentions } from './anonymize'
 import { MEETING_CONTEXT_TOOL } from './tools'
@@ -665,12 +665,20 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     return state()
   }
 
-  /** a minute after the first resolved name, Ole prepares for it once, unless the user chose (#126) */
+  /** every attendee with an email is on the person's own domain: no subject is picked for them, only offered */
+  function internalMeeting(id: string): boolean {
+    try {
+      const people = host.meetingPeople?.(id)
+      return !!people && ownDomainOnly(people.attendees, people.ownEmails)
+    } catch (e) { host.log.warn('reading the meeting attendees failed', e); return false }
+  }
+
+  /** a minute after the first resolved name, Ole prepares for it once, unless the user chose or the meeting is internal (#126) */
   function scheduleAutoPick(token: number): void {
     host.clock.after(SUBJECT_AUTO_PICK_MS, function tryPick() {
       if (token !== pickToken || !meetingId || !resolver) return
       const matched = hasMatchedRecord(prepared)
-      const decide = { firstResolvedAt: resolver.firstResolvedAt(), now: host.clock.now(), chosen, autoPicked, matched, preparing }
+      const decide = { firstResolvedAt: resolver.firstResolvedAt(), now: host.clock.now(), chosen, autoPicked, matched, preparing, internal: internalMeeting(meetingId) }
       if (autoPickDue(decide)) { const first = resolver.candidates()[0]; if (first) void chooseSubject(first.name, true); return }
       // a Prepare is running: try again shortly; anything else (chosen, matched, done) ends it
       if (preparing && !chosen && !autoPicked && !matched) host.clock.after(SUBJECT_RETRY_MS, tryPick)

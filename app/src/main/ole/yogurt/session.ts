@@ -64,6 +64,8 @@ type Deps = {
   loadOrg?: (meetingId: string) => string | null
   /** a saved meeting's title, start, attendees and transcript, for Export for replay (#70); null when it is gone */
   meetingForExport?: (meetingId: string) => { title: string; startedAt: number; attendees: Array<{ name: string; email?: string | null }>; segments: ExportSegment[] } | null
+  /** the meeting's attendees and the person's own email addresses (an internal meeting gets no subject picked for it); null when gone */
+  meetingPeople?: (meetingId: string) => { attendees: Array<{ email?: string | null }>; ownEmails: Array<string | null | undefined> } | null
   /** shows the save panel with this file name and writes the content where the person picks */
   saveExport?: (defaultName: string, content: string) => Promise<'saved' | 'cancelled' | 'failed'>
   /** Ole's context database (#198); default ole-context.db beside the settings file (the data folder), null for none */
@@ -84,6 +86,7 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
       saveTurns: d.saveTurns, loadTurns: d.loadTurns, saveOrg: d.saveOrg, loadOrg: d.loadOrg,
     },
     meetingForExport: d.meetingForExport,
+    meetingPeople: d.meetingPeople,
     saveExport: d.saveExport,
     // the interface language's default titles (titles.ts, set by index.ts once the language is known)
     genericTitle,

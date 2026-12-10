@@ -100,6 +100,11 @@ export type OleHost = {
    */
   calendar?: { upcoming(fromMs: number, toMs: number): Promise<Meeting[]> }
   files: MeetingFiles
+  /**
+   * the meeting's attendees and the person's own email addresses, read when it is needed during the call (attendees
+   * fill in as the call runs); null when the meeting is gone. Without it every meeting counts as having outside attendees
+   */
+  meetingPeople?(meetingId: string): { attendees: Array<{ email?: string | null }>; ownEmails: Array<string | null | undefined> } | null
   /** a saved meeting's title, start, attendees and transcript; null when it is gone (#70) */
   meetingForExport?(meetingId: string): ExportMeeting | null
   /** shows a save panel with this file name and writes the content where the person picks */

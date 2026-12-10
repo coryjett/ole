@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { OLE_ASK_LABEL, OleAskPanel } from '../../src/renderer/src/ole/OleAsk'
 import { OleLiveTab } from '../../src/renderer/src/ole/OleNoteTabs'
 import { shownAnswers } from '../../src/renderer/src/ole/oleAskDock'
+import { ASK_DOCK_MAX_HEIGHT } from '../../src/renderer/src/ole/oleAskColumn'
 import { answerQuestion, askErrorKind } from '../../src/main/ole/core/ask'
 import type { OleLiveState } from '../../src/shared/types'
 
@@ -107,6 +108,21 @@ describe('the Ask panel (#122)', () => {
     const blocked = { ...live([]), blocked: 'Add an OpenAI key' }
     expect(renderToStaticMarkup(createElement(OleAskPanel, { state: blocked, docked: true, meetingId: ID }))).toBe('')
     expect(renderToStaticMarkup(createElement(OleAskPanel, { state: blocked }))).toMatch(/data-testid="ole-ask-input"[^>]*disabled/)
+  })
+
+  it('docked, it is capped at 40% of the window with the cards and answers scrolling inside, so the Live tab above it shows', () => {
+    expect(ASK_DOCK_MAX_HEIGHT).toBe('40vh')
+    const above = createElement('div', { 'data-testid': 'cards' }, 'Right now')
+    const html = renderToStaticMarkup(createElement(OleAskPanel, { state: live(three), docked: true, meetingId: ID, above, defaultExpanded: true }))
+    expect(html).toMatch(/data-testid="ole-ask-dock"[^>]*style="[^"]*max-height:40vh/)
+    expect(html).toMatch(/data-testid="ole-ask-above"[^>]*style="[^"]*min-height:0;overflow-y:auto/)
+    expect(html).toMatch(/data-testid="ole-ask-answers"[^>]*style="[^"]*overflow-y:auto/)
+    // the box stays last, below what scrolls
+    expect(html.indexOf('ole-ask-answers')).toBeLessThan(html.indexOf('ole-ask-input'))
+    // Home's undocked panel keeps its own sizes
+    const home = renderToStaticMarkup(createElement(OleAskPanel, { state: live(three), above }))
+    expect(home).not.toContain('max-height:40vh')
+    expect(home).toMatch(/data-testid="ole-ask-above"[^>]*style="max-height:35vh/)
   })
 
   it('the Live tab leaves the answers to the chat (#198), and has no question box of its own', () => {

@@ -1,0 +1,65 @@
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { CARD_TEXT, fakeServerSettings, launchOle, record, startFakeServer } from './oleFakes'
+
+// Ole: during a call the chat sits beside the note when the note column is wide, and docks under it when narrow,
+// including when the calendar panel takes part of the window. Docked, it never covers the Live tab.
+// the main window by its id: a call opens more windows, so "the first window" is not it then
+const mainWindow = (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.id)
+const resize = async (app: ElectronApplication, id: number, page: Page, width: number, height: number) => {
+  await app.evaluate(({ BrowserWindow }, [i, w, h]) => { BrowserWindow.fromId(i)?.setSize(w, h) }, [id, width, height])
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width)
+}
+const noteWidth = (page: Page) => page.getByTestId('note-state').evaluate(el => el.getBoundingClientRect().width)
+const setAgenda = async (page: Page, open: boolean) => {
+  const toggle = page.locator('#home-agenda-toggle')
+  if (await toggle.count() === 0) return false
+  if ((await toggle.getAttribute('aria-expanded')) !== String(open)) await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', String(open))
+  return true
+}
+
+test('@everywhere the docked chat never covers the Live tab; a wide note column gets the side column', async () => {
+  const server = await startFakeServer()
+  const { app, page } = await launchOle({ settings: fakeServerSettings(server), server })
+  try {
+    const win = await mainWindow(app)
+    await resize(app, win, page, 1100, 760)
+    await record(page)
+    await expect(page.getByTestId('ole-nutshell')).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId('ole-card').filter({ hasText: CARD_TEXT }).first()).toBeVisible({ timeout: 30_000 })
+
+    // narrow note column: the dock, at most 40% of the window, with the Live tab's tiles above it
+    await setAgenda(page, false)
+    await resize(app, win, page, 900, 760)
+    await expect.poll(() => noteWidth(page)).toBeLessThan(1000)
+    const dock = page.getByTestId('ole-ask-dock')
+    await expect(dock).toBeVisible()
+    await expect(page.getByTestId('ole-ask-column')).toHaveCount(0)
+    const inner = await page.evaluate(() => window.innerHeight)
+    const dockBox = (await dock.boundingBox())!
+    expect(dockBox.height).toBeLessThanOrEqual(inner * 0.4 + 1)
+    // capped however many cards come: the cap is on the panel itself, not on what it holds today
+    expect(parseFloat(await dock.evaluate(el => getComputedStyle(el).maxHeight))).toBeCloseTo(inner * 0.4, 0)
+    const tile = page.getByTestId('ole-nutshell').locator('section').first()
+    await expect(tile).toBeVisible()
+    const tileBox = (await tile.boundingBox())!
+    expect(tileBox.y).toBeLessThan(dockBox.y)
+    const scroll = (await page.getByTestId('note-page-scroll').boundingBox())!
+    expect(scroll.y + scroll.height).toBeLessThanOrEqual(dockBox.y + 1)
+
+    // wide window, calendar closed: the column on the right, as on 0.1.x
+    await resize(app, win, page, 1400, 860)
+    await expect.poll(() => noteWidth(page)).toBeGreaterThanOrEqual(1000)
+    await expect(page.getByTestId('ole-ask-column')).toBeVisible()
+    await expect(dock).toHaveCount(0)
+
+    // the calendar panel narrows the note column below the breakpoint: the dock again
+    if (await setAgenda(page, true)) {
+      await expect.poll(() => noteWidth(page)).toBeLessThan(1000)
+      await expect(dock).toBeVisible()
+      await expect(page.getByTestId('ole-ask-column')).toHaveCount(0)
+      await setAgenda(page, false)
+      await expect(page.getByTestId('ole-ask-column')).toBeVisible()
+    }
+  } finally { await app.close(); await server.close() }
+})

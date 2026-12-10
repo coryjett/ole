@@ -943,6 +943,11 @@ app.whenReady().then(() => {
       const m = store.meeting(id)
       return m ? { title: m.title, startedAt: m.startedAt, attendees: m.attendees, segments: store.segments(id) } : null
     },
+    // an internal meeting (every attendee on the person's own domain) gets no briefing subject picked from names heard
+    meetingPeople: (id) => {
+      const m = store.meeting(id)
+      return m ? { attendees: m.attendees, ownEmails: [m.ownEmail, ...store.ownEmails()] } : null
+    },
     saveExport: async (name, content) => {
       const opts = { title: 'Export for replay', defaultPath: join(app.getPath('documents'), name), filters: [{ name: 'JSON', extensions: ['json'] }] }
       const r = win && !win.isDestroyed() ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)

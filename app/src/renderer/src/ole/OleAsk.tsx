@@ -7,7 +7,7 @@ import type { OleAnswer, OleChatAction } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
 import { SourceName } from './OleBullets'
 import { aboutPrefix, newAskRequestId, registerOleAskDock, shownAnswers, type ChatAbout } from './oleAskDock'
-import { ASK_COLUMN_WIDTH, ASK_STRIP_WIDTH, readAskColumnCollapsed, writeAskColumnCollapsed } from './oleAskColumn'
+import { ASK_COLUMN_WIDTH, ASK_DOCK_MAX_HEIGHT, ASK_STRIP_WIDTH, readAskColumnCollapsed, writeAskColumnCollapsed } from './oleAskColumn'
 import { appendQuickNote, withoutQuickNote } from './oleTabs'
 import { scrollBehavior } from '../motion'
 
@@ -168,12 +168,18 @@ export function OleAskPanel({ state, docked = false, meetingId, defaultExpanded 
   const answers = state.answers ?? []
   const shown = shownAnswers(answers, expanded)
   const earlier = answers.length - 1
-  return <section data-testid={docked ? 'ole-ask-dock' : 'ole-ask'} aria-label="Chat with Ole" className={docked ? 'note-page-width' : 'mt-2'} style={docked ? { paddingTop: 8 } : undefined}>
-    {above && <div data-testid="ole-ask-above" className="mb-2" style={{ maxHeight: '35vh', overflowY: 'auto', overscrollBehavior: 'contain' }}>{above}</div>}
+  // docked: never taller than ASK_DOCK_MAX_HEIGHT, so the page above it (the Live tab) always shows; the cards and
+  // the answers scroll inside it and the chat box keeps its place
+  return <section data-testid={docked ? 'ole-ask-dock' : 'ole-ask'} aria-label="Chat with Ole" className={docked ? 'note-page-width flex flex-col' : 'mt-2'}
+    style={docked ? { paddingTop: 8, maxHeight: ASK_DOCK_MAX_HEIGHT } : undefined}>
+    {above && <div data-testid="ole-ask-above" className="mb-2" style={docked
+      ? { flex: '0 1 auto', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }
+      : { maxHeight: '35vh', overflowY: 'auto', overscrollBehavior: 'contain' }}>{above}</div>}
     {earlier > 0 && <button data-testid="ole-ask-earlier" className="text-action text-[12px]" aria-expanded={expanded} onClick={() => setExpanded(e => !e)}>
       {expanded ? 'Show only the latest' : `Show ${earlier} earlier`}</button>}
     {shown.length > 0 && <ul data-testid="ole-ask-answers" role="list" className="mb-1 flex flex-col gap-1"
-      style={expanded ? { maxHeight: '30vh', overflowY: 'auto', overscrollBehavior: 'contain' } : undefined}>
+      style={docked ? { flex: '0 1 auto', minHeight: '3em', overflowY: 'auto', overscrollBehavior: 'contain' }
+        : expanded ? { maxHeight: '30vh', overflowY: 'auto', overscrollBehavior: 'contain' } : undefined}>
       {shown.map(a => <AnswerItem key={a.id} a={a} onUndo={box.undo} />)}
     </ul>}
     <p data-testid="ole-ask-label" className="text-[11px] leading-[16px] text-muted">{OLE_ASK_LABEL}</p>

@@ -71,9 +71,11 @@ function fakeHost() {
 
 beforeEach(() => { callTool.mockClear(); openaiChat.mockClear(); openWorld = false; askSource = 'account: Globex' })
 
-async function unmatchedCall() {
+type People = ReturnType<NonNullable<OleHost['meetingPeople']>>
+async function unmatchedCall(people?: People) {
   const { createOleSession } = await import('../../src/main/ole/core/session')
   const h = fakeHost()
+  if (people !== undefined) h.host.meetingPeople = (id) => id === ID ? people : null
   const s = createOleSession(h.host, { checkEveryMs: 0, autoEveryMs: 0, summaryEveryMs: 0 })
   s.meetingStarted({ id: ID, title: 'Weekly sync' })
   await vi.waitFor(() => expect(s.handlers.state().prepared?.text).toContain('No matching record'), { timeout: 3000 })
@@ -180,6 +182,33 @@ describe('picking up the subject from the call (#126)', () => {
     askSource = 'account: Globex'
     const b = await s.handlers.ask('And the other one?')
     expect(b.answers[0].source).not.toContain('Globex')
+    s.meetingStopped(ID)
+  })
+
+  it('an internal meeting (every attendee on the user\'s own domain) never picks; the heard names stay choices', async () => {
+    const own = 'me@ourco.example'
+    const team = Array.from({ length: 28 }, (_, i) => ({ email: `person${i}@ourco.example` }))
+    const { s, advance } = await unmatchedCall({ attendees: [...team, { email: null }, { email: 'room-1@resource.calendar.google.com' }], ownEmails: [own] })
+    s.segment({ meetingId: ID, track: 'them', text: 'We also talked to Globex about this', startMs: 1 })
+    await vi.waitFor(() => expect(s.handlers.state().subjectCandidates).toEqual([{ name: 'Globex', resolved: true }]), { timeout: 3000 })
+    advance(60_000)
+    advance(120_000)
+    await new Promise(r => setTimeout(r, 20))
+    expect(prepares('Globex')).toBe(0)
+    expect(s.handlers.state().subject).toBeNull()
+    // the user can still pick it
+    const st = await s.handlers.chooseSubject('Globex')
+    expect(st.subject).toEqual({ name: 'Globex', auto: false })
+    expect(prepares('Globex')).toBe(1)
+    s.meetingStopped(ID)
+  })
+
+  it('one outside attendee is enough: Ole picks as before', async () => {
+    const { s, advance } = await unmatchedCall({ attendees: [{ email: 'me@ourco.example' }, { email: 'colleague@ourco.example' }, { email: 'buyer@globex.example' }], ownEmails: ['me@ourco.example'] })
+    s.segment({ meetingId: ID, track: 'them', text: 'We also talked to Globex about this', startMs: 1 })
+    await vi.waitFor(() => expect(s.handlers.state().subjectCandidates).toHaveLength(1), { timeout: 3000 })
+    advance(60_000)
+    await vi.waitFor(() => expect(s.handlers.state().subject).toEqual({ name: 'Globex', auto: true }), { timeout: 3000 })
     s.meetingStopped(ID)
   })
 
