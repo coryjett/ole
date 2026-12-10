@@ -19,9 +19,11 @@ export const LIVE_TIMEOUT_MAX_MS = 10_000
 /**
  * the shorter budget of a quick lookup (#198, alpha.54 call: a slow search tool held cards for its whole 2.5 s): the
  * proactive lookups and a fast turn's. Never longer than the setting. Go deeper, the chat and the usual turns keep the
- * setting. Past it the caller goes on as with any timeout, and the late result fills the card in
+ * setting. Past it the caller goes on as with any timeout, and the late result fills the card in. 2 s since the
+ * alpha.62 call: a search answering in 1.6 s timed out twice and was benched; replays of three calls showed half the
+ * timeouts and more sourced cards at 2 s, with card timing unchanged
  */
-export const QUICK_TIMEOUT_MS = 1_500
+export const QUICK_TIMEOUT_MS = 2_000
 /** how long a request that timed out may keep running for its late result */
 export const LATE_TIMEOUT_MS = 15_000
 /** a call's cached lookups stay this long */

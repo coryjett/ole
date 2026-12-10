@@ -45,12 +45,12 @@ export function latencyFor(profile: LatencyProfile, name: string): ToolLatency |
 
 /**
  * One request's time from a profile entry, drawn from `r`: log-normal with the entry's median and 95th percentile; a
- * slow one (timeoutRate) takes from QUICK_TIMEOUT_MS to max(p95, 2 s), so it misses the quick budget and answers late
+ * slow one (timeoutRate) takes from QUICK_TIMEOUT_MS to max(p95, QUICK_TIMEOUT_MS + 0.5 s), so it misses the quick budget and answers late
  */
 export function drawLatency(t: ToolLatency, r: () => number): number {
   const p50 = Math.max(1, t.p50Ms), p95 = Math.max(p50, t.p95Ms)
   if (t.timeoutRate && r() < t.timeoutRate) {
-    const lo = QUICK_TIMEOUT_MS + 1, hi = Math.max(p95, 2_000)
+    const lo = QUICK_TIMEOUT_MS + 1, hi = Math.max(p95, QUICK_TIMEOUT_MS + 500)
     return Math.round(lo + r() * (hi - lo))
   }
   const sigma = Math.log(p95 / p50) / 1.645
