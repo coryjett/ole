@@ -13,7 +13,7 @@
 
 **Needs:** a Mac with Apple silicon and macOS 14.4 or later.
 
-1. **Download** `Ole-mac-arm64.dmg` from the newest release at https://github.com/coryjett/ole/releases (beta builds are marked Pre-release).
+1. **Download** `Ole-mac-arm64.dmg` from the newest release at https://github.com/coryjett/ole/releases.
 2. **Install:** open the DMG and drag Ole to Applications.
 3. **First launch is blocked** because the app is not notarized. Open Ole once, then go to **System Settings › Privacy & Security** and click **Open Anyway**.
    - **Older macOS:** Control-click Ole in Applications, choose **Open**, then **Open** again.
