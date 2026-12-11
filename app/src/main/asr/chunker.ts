@@ -13,6 +13,8 @@ export type Chunk = {
   track: Track; /** meeting time of the first sample */ startMs: number; samples: Float32Array
   /** how much of it is clearly speech (well over the track's noise floor): under 300 ms is a faint sound, not someone talking */
   clearMs?: number
+  /** each 100 ms window's loudness over the track's level of clear speech then (1 and up: clearly speech), so a line can be judged by its own audio */
+  levels?: number[]
 }
 
 const RATE = 16000
@@ -57,7 +59,7 @@ export const LIVE_PAUSE_WINS = 6
 export const LIVE_MAX_WINS = 30
 export type LivePoint = 'pause' | 'max'
 
-type Win = { samples: Float32Array; rms: number; voiced: boolean; clear: boolean }
+type Win = { samples: Float32Array; rms: number; voiced: boolean; clear: boolean; level: number }
 type State = {
   /** meeting time where the next frame should start, or null before the first */
   next: number | null
@@ -78,6 +80,22 @@ const join = (wins: Win[]) => {
   return out
 }
 
+/** how loud speech may be (voiced) and clearly is (clear) on this track, judged against what it sounds like when nobody talks */
+const thresholdsOf = (history: number[], rms: number): { voiced: number; clear: number } => {
+  history.push(rms)
+  if (history.length > HISTORY_WINS) history.shift()
+  if (history.length < WARMUP_WINS) return { voiced: START_THRESHOLD, clear: START_THRESHOLD * CLEAR_FACTOR }
+  const floor = [...history].sort((a, b) => a - b)[Math.floor(history.length * FLOOR_SHARE)]
+  const level = (factor: number) => Math.min(MAX_THRESHOLD, Math.max(MIN_THRESHOLD, floor * factor))
+  return { voiced: level(SPEECH_FACTOR), clear: level(LOUD_FACTOR) * CLEAR_FACTOR }
+}
+
+/** The call-end detector needs only loudness while transcription is off. */
+export function hasVoice(samples: Float32Array, history: number[]) {
+  const rms = rmsOf(samples)
+  return rms > thresholdsOf(history, rms).voiced
+}
+
 /** onPartial: the open chunk so far, from its start; onLive (Ole, #198): the open chunk so far at a live point */
 export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => void, onLive?: (c: Chunk, why: LivePoint) => void) {
   const tracks: Record<Track, State> = {
@@ -87,7 +105,7 @@ export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => v
 
   const emit = (track: Track, startMs: number, wins: Win[]) => {
     if (wins.filter((w) => w.voiced).length < MIN_VOICED_WINS) return
-    onChunk({ track, startMs, samples: join(wins), clearMs: wins.filter((w) => w.clear).length * 100 })
+    onChunk({ track, startMs, samples: join(wins), clearMs: wins.filter((w) => w.clear).length * 100, levels: wins.map((w) => w.level) })
   }
 
   /** a chunk ended: trailing quiet beyond a little is cut off */
@@ -98,16 +116,6 @@ export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => v
     let end = o.wins.length
     while (end > 0 && !o.wins[end - 1].voiced) end--
     emit(track, o.startMs, o.wins.slice(0, Math.min(o.wins.length, end + KEEP_SILENCE_WINS)))
-  }
-
-  /** how loud speech may be (voiced) and clearly is (clear) on this track, judged against what it sounds like when nobody talks */
-  const thresholdsOf = (st: State, rms: number): { voiced: number; clear: number } => {
-    st.history.push(rms)
-    if (st.history.length > HISTORY_WINS) st.history.shift()
-    if (st.history.length < WARMUP_WINS) return { voiced: START_THRESHOLD, clear: START_THRESHOLD * CLEAR_FACTOR }
-    const floor = [...st.history].sort((a, b) => a - b)[Math.floor(st.history.length * FLOOR_SHARE)]
-    const level = (factor: number) => Math.min(MAX_THRESHOLD, Math.max(MIN_THRESHOLD, floor * factor))
-    return { voiced: level(SPEECH_FACTOR), clear: level(LOUD_FACTOR) * CLEAR_FACTOR }
   }
 
   const addWindow = (track: Track, st: State, w: Win) => {
@@ -158,6 +166,8 @@ export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => v
     /** ms is meeting time of samples[0]; frames may be any size */
     push(track: Track, ms: number, samples: Float32Array) {
       const st = tracks[track]
+      // A recorder boundary ends only this input, even for a mute shorter than GAP_MS.
+      if (!samples.length) { flushTrack(track); return }
       if (st.next !== null && Math.abs(ms - st.next) > GAP_MS) flushTrack(track)
       if (st.next === null) { st.winStart = ms; st.rest = new Float32Array(0) }
       st.next = ms + samples.length / 16
@@ -167,8 +177,8 @@ export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => v
       for (; i + WIN <= buf.length; i += WIN) {
         const w = buf.slice(i, i + WIN)
         const rms = rmsOf(w)
-        const t = thresholdsOf(st, rms)
-        addWindow(track, st, { samples: w, rms, voiced: rms >= t.voiced, clear: rms >= t.clear })
+        const t = thresholdsOf(st.history, rms)
+        addWindow(track, st, { samples: w, rms, voiced: rms >= t.voiced, clear: rms >= t.clear, level: rms / t.clear })
       }
       st.rest = buf.slice(i)
     },

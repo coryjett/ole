@@ -8,6 +8,7 @@ import { LOCALES, setLanguage, t } from '../src/shared/i18n'
 
 // SSR supplies settled hook states; interactions and async reads are covered by the CI spec.
 const state = vi.hoisted(() => ({ values: [] as unknown[], index: 0, keyboard: false, details: undefined as any, focusEffect: undefined as undefined | { run: () => void; previous: { current: unknown } } }))
+vi.mock('../src/renderer/src/components/PopupLayer', () => ({ PopupLayer: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('../src/renderer/src/useNoteCalendar', () => ({ useNoteCalendar: () => ({ details: state.details, refresh: vi.fn() }) }))
 vi.mock('react', async importOriginal => {
   const react = await importOriginal<typeof import('react')>()
@@ -51,7 +52,7 @@ it.each([
     expect(html).not.toContain('class="underline"')
   }
 })
-it.each([null, 'event'])('keeps the recording date inside the sole picker trigger (event %s)', eventId => {
+it.each([null, 'event'])('shows the linked event date or the unlinked recording date in the sole picker trigger (event %s)', eventId => {
   state.values = []
   state.index = 0
   const nextDay = +new Date(2026, 10, 11, 12)
@@ -61,7 +62,7 @@ it.each([null, 'event'])('keeps the recording date inside the sole picker trigge
   const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? []
   expect(buttons).toHaveLength(1)
   expect(buttons[0]).toContain('aria-haspopup="dialog"')
-  expect(buttons[0]?.replace(/<[^>]*>/g, '')).toBe(eventId ? 'Tue, Nov 10 · Launch planning' : 'Tue, Nov 10')
+  expect(buttons[0]?.replace(/<[^>]*>/g, '')).toBe(eventId ? 'Launch planning, 11 Nov' : 'Tue, Nov 10')
 })
 
 it('shows empty-day choices and navigation immediately', () => {
@@ -102,11 +103,11 @@ it('shows a choice on a one-event day and only the event details once linked', (
   const choose = render('granted', { events: [event] })
   expect(choose).not.toContain('No event linked')
   expect(choose).toContain('Select calendar event')
-  expect(choose).toContain('lucide-plus')
+  expect(choose).toContain('data-icon="Plus"')
   expect(choose).not.toMatch(/aria-(checked|selected)="true"|Linked event|note-date-unlink/)
   for (const html of [choose, render('granted')]) expect(html).not.toContain('Only calendars enabled in Settings appear here.')
   const linked = render('granted', { linked: true, event, picking: true, snapshot: { title: 'Therapy' } })
-  expect(linked).not.toMatch(/Linked event|lucide-check/)
+  expect(linked).not.toMatch(/Linked event|data-icon="Check"/)
   expect(linked).toContain('Eric Busy')
   expect(linked).toContain('Unlink calendar event')
   expect(linked).not.toContain('No event linked')
@@ -154,7 +155,7 @@ it('heads the linked card with the event day and keeps navigation in the unlinke
   const start = +new Date(2026, 10, 11, 12)
   const snapshot = { eventStartedAt: start, eventTitle: 'Eric Busy', eventCalendarName: 'Work' }
   const html = render('granted', { linked: true, snapshot })
-  expect(html).toMatch(/>Tue, Nov 10<.*>Eric Busy<\/span><\/button>/)
+  expect(html).toContain('aria-label="Eric Busy, 11 Nov"')
   expect(html).toMatch(/>Wednesday, November 11<\/h3>.*>Eric Busy<\/strong>.*>Work</)
   expect(html).not.toContain('note-date-next')
   expect(html).not.toContain('note-date-previous')
@@ -284,8 +285,8 @@ it('joins calendar color by id without a gray fallback and keeps the active call
   vi.setSystemTime(at)
   const event = { id: 'event', title: 'Planning', start: at, end: at + 1_800_000, attendees: [], url: 'https://call.example/meeting', calendar: { id: 'work', name: 'Work', source: 'Account' } }
   const html = render('granted', { linked: true, event, colors: { work: '#438879', other: '#112233' } })
-  expect(html).toContain('aria-label="Today Planning"')
-  expect(html).toContain('<span aria-hidden="true" class="note-date-chip-dot" style="background-color:#438879"></span>')
+  expect(html).toContain(`aria-label="Planning, 10 Nov, ${eventTimeRange(at, at + 1_800_000)}"`)
+  expect(html).toContain('<span class="note-date-chip-dot" style="background-color:#438879"></span>')
   expect(html).toContain('class="note-date-color note-date-reveal" data-ready="true" aria-hidden="true" style="background-color:#438879"')
   expect(html).toContain('href="https://call.example/meeting"')
   expect(html).toContain('Join meeting')
@@ -294,8 +295,8 @@ it('joins calendar color by id without a gray fallback and keeps the active call
   expect(html).not.toContain('Open calendar')
   const missing = render('granted', { linked: true, event, colors: { other: '#112233' } })
   expect(missing).toContain('class="note-date-color note-date-reveal" data-ready="false"')
-  expect(missing).toContain('<span aria-hidden="true"> · </span>')
-  expect(missing).toContain('aria-label="Today Planning"')
+  expect(missing).toMatch(/<span class="note-date-chip-icon" aria-hidden="true"><svg[^>]*data-icon="CalendarDays"/)
+  expect(missing).toContain(`aria-label="Planning, 10 Nov, ${eventTimeRange(at, at + 1_800_000)}"`)
   expect(missing).not.toContain('note-date-chip-dot')
   expect(missing).not.toContain('background-color:var(--muted)')
 })

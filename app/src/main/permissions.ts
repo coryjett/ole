@@ -2,7 +2,7 @@ import type { Helper } from './calendar'
 
 /**
  * What Yogurt may use. unknown: not asked yet. restricted: the Mac is managed by an organization, which decides.
- * asked: notifications only, requested already (this bridge does not read the person's answer).
+ * asked: notifications only, allowed quietly or without banners; check System Settings.
  */
 export type Access = 'granted' | 'denied' | 'unknown' | 'restricted' | 'asked'
 /** accessibility: optional, for names from calls (callNames): who is talking in Zoom, Meet and Teams */
@@ -40,8 +40,8 @@ export const WINDOWS_SETTINGS: Partial<Record<PermissionKind, string>> = { mic: 
 const ASK: Record<Exclude<PermissionKind, 'notifications'>, string> = { mic: 'mic-auth', systemAudio: 'audio-auth', calendar: 'calendar-auth', accessibility: 'ax-auth' }
 
 /**
- * Reads and asks for what Yogurt needs. The helper asks with the Mac's own prompts; notifications go through Electron,
- * whose first notification makes the Mac ask. Nothing here throws: a helper that fails reads as unknown.
+ * Reads and asks for what Yogurt needs. Notifications use the app's in-process macOS bridge; other prompts use the helper.
+ * A helper that fails reads as unknown.
  */
 export function createPermissions(d: { helper: Helper; notifications(): Access | Promise<Access>; askNotifications(): Promise<Access>; open(url: string): void
   /** Accessibility was asked for once already (the Mac's prompt only shows the first time) */

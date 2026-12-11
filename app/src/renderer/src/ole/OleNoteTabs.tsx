@@ -6,7 +6,8 @@
 // meeting has no Ole tabs but Commitments (#170, #184); its sources sit under the Summary (OleCallSources).
 import { loudBullets } from '../../../main/ole/core/spotlight'
 import { useEffect, useRef, useState } from 'react'
-import { BookOpen, ListChecks, MessageSquareText, Radio } from 'lucide-react'
+// Yogurt's own icon set (lucide-react left the app with Yogurt 0.3.11x): Live is the sound bars, Context a speech bubble
+import { AudioLines as Radio, BookOpen, ListChecks, MessageCircle as MessageSquareText } from '../components/Icons'
 import type { OleAnswer, OleBullet, OleCallMemory } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
 import { BeforeYouJoinStrip, OleBriefing } from './OleBriefing'

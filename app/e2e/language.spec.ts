@@ -1,3 +1,4 @@
+import { openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -21,7 +22,7 @@ test('the interface follows the Mac’s language until one is picked', async () 
   const { app, page } = await launch('ja-JP,en-US')
   try {
     await expect(page.locator('html')).toHaveAttribute('lang', 'ja')
-    await page.getByTestId('settings-open').click()
+    await openFromCorner(page, 'settings-open')
     await expect(page.getByTestId('settings-heading')).toHaveText('設定')
     const picker = page.getByTestId('settings-app-language')
     await expect(picker).toHaveValue('')
@@ -35,7 +36,7 @@ test('picking a language in Settings changes everything at once, menus too, and 
   const a = await launch('en-US')
   let { app, page } = a
   try {
-    await page.getByTestId('settings-open').click()
+    await openFromCorner(page, 'settings-open')
     await expect(page.getByTestId('settings-heading')).toHaveText('Settings')
     expect(await tray(app)).toContain('Open Yogurt')
     expect(await menuBar(app)).toContain('Edit')
@@ -45,7 +46,9 @@ test('picking a language in Settings changes everything at once, menus too, and 
     // no reload: the same page, now in German
     await expect(page.getByTestId('settings-heading')).toHaveText('Einstellungen')
     await expect(page.locator('html')).toHaveAttribute('lang', 'de')
+    await page.getByRole('navigation', { name: 'Einstellungen' }).getByRole('button', { name: 'Zurück zur App', exact: true }).click()
     await expect(page.getByRole('navigation', { name: 'Arbeitsbereich' })).toBeVisible()
+    await openFromCorner(page, 'settings-open')
     await expect.poll(() => tray(app)).toContain('Yogurt öffnen')
     await expect.poll(() => menuBar(app)).toContain('Bearbeiten')
 
@@ -62,7 +65,7 @@ test('picking a language in Settings changes everything at once, menus too, and 
     ;({ app, page } = await launch('en-US', a.userData))
     await expect(page.locator('html')).toHaveAttribute('lang', 'ar')
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
-    await page.getByTestId('settings-open').click()
+    await openFromCorner(page, 'settings-open')
     await expect(page.getByTestId('settings-app-language')).toHaveValue('ar')
 
     // back to the Mac's language
@@ -77,18 +80,20 @@ test('summary language defaults to the meeting and persists independently of app
   const a = await launch('en-US')
   let { app, page } = a
   try {
-    await page.getByTestId('settings-open').click()
+    await openFromCorner(page, 'settings-open', 'recording')
     const picker = page.getByTestId('settings-summary-language')
     await expect(picker).toHaveValue('')
     await expect(picker.locator('option').first()).toHaveText('Same as the meeting')
     await expect(picker.locator('option')).toHaveCount(33)
     await picker.selectOption('fr')
+    await page.getByTestId('settings-nav-general').click()
     await expect(page.getByTestId('settings-app-language')).toHaveValue('')
-    await expect(page.getByTestId('settings-spoken-en')).toHaveAttribute('aria-checked', 'true')
+    await page.getByTestId('settings-nav-recording').click()
+    await expect(page.getByTestId('settings-spoken')).toHaveText('English only')
     await expect.poll(() => page.evaluate(() => window.yogurt.settings.get().then(s => s.summaryLanguage))).toBe('fr')
     await app.close()
     ;({ app, page } = await launch('en-US', a.userData))
-    await page.getByTestId('settings-open').click()
+    await openFromCorner(page, 'settings-open', 'recording')
     await expect(page.getByTestId('settings-summary-language')).toHaveValue('fr')
     await page.getByTestId('settings-summary-language').selectOption('')
     await expect.poll(() => page.evaluate(() => window.yogurt.settings.get().then(s => s.summaryLanguage))).toBe('')

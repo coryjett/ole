@@ -99,6 +99,24 @@ export function attendeeDomains(attendees: { email: string | null }[], ownEmails
   return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, DOMAINS_MAX).map(([d]) => d)
 }
 
+/**
+ * Whether a meeting is internal: at least one attendee has an email, and every attendee email is on one of the
+ * person's own domains (calendar resource addresses, such as rooms, left out). Unknown own emails: never internal.
+ * A personal mail address, or any other domain, is an external attendee.
+ */
+export function ownDomainOnly(attendees: { email?: string | null }[], ownEmails: (string | null | undefined)[] = []): boolean {
+  const own = new Set(ownEmails.map(domainOf).filter(Boolean))
+  if (!own.size) return false
+  let seen = 0
+  for (const a of attendees) {
+    const d = domainOf(a.email)
+    if (!d || d.endsWith('calendar.google.com')) continue
+    if (!own.has(d)) return false
+    seen++
+  }
+  return seen > 0
+}
+
 export type SourceCall = (name: string, argsJson: string, opts?: { timeoutMs?: number; signal?: AbortSignal }) => Promise<string>
 
 export function createMeetingSource(o: {

@@ -1,11 +1,12 @@
+import { openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-test('the compact sidebar keeps navigation and folder actions available, including at narrow widths', async () => {
+test('the hidden sidebar peeks over a full-width page and keeps folder actions available, including at narrow widths', async () => {
   const app = await electron.launch({ args: [join(import.meta.dirname, '../out/main/index.js')], env: {
-    ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: mkdtempSync(join(tmpdir(), 'yogurt-rail-')),
+    ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: mkdtempSync(join(tmpdir(), 'yogurt-peek-')),
   } })
   try {
     const page = await app.firstWindow()
@@ -14,65 +15,89 @@ test('the compact sidebar keeps navigation and folder actions available, includi
     await page.getByTestId('folder-create').click()
     await page.getByTestId('folder-name-input').fill('Standup')
     await page.getByTestId('folder-name-save').click()
-    const trashY = (await page.getByTestId('nav-trash').boundingBox())!.y
-    const settingsY = (await page.getByTestId('settings-open').boundingBox())!.y
+    const corner = page.getByTestId('corner-menu-button')
+    const footer = page.locator('.workspace-corner')
+    await expect(footer).toHaveCSS('border-top-width', '0px')
+    const markInset = () => corner.locator('svg path').evaluate(mark =>
+      Math.round(mark.getBoundingClientRect().left - mark.closest('.workspace-corner')!.getBoundingClientRect().left))
+    await expect.poll(markInset).toBe(21)
+    const panel = page.getByRole('complementary', { name: 'Main navigation' })
+    const content = page.locator('.workspace-content')
     await page.getByTestId('sidebar-collapse').click()
-    await expect(page.getByTestId('nav-chat')).toBeVisible()
-    await expect.poll(async () => (await page.locator('#workspace-sidebar').boundingBox())!.width).toBe(56)
-    await expect(page.locator('.workspace-wordmark')).toHaveCSS('opacity', '1')
-    expect((await page.locator('.workspace-wordmark').boundingBox())!.width).toBeGreaterThan(16)
-    expect((await page.getByTestId('nav-trash').boundingBox())!.y).toBeCloseTo(trashY, 0)
-    expect((await page.getByTestId('settings-open').boundingBox())!.y).toBeCloseTo(settingsY, 0)
+    await expect(panel).toHaveCount(0)
+    await expect.poll(() => content.evaluate(el => el.getBoundingClientRect().width)).toBe(await page.evaluate(() => innerWidth))
+    await expect(corner).not.toBeInViewport()
+    await expect(page.getByRole('button', { name: 'Help and settings' })).toHaveCount(0)
+    const toggle = page.getByTestId('sidebar-expand')
+    await page.mouse.move(500, 200)
+    await toggle.hover()
+    await expect(page.getByRole('tooltip')).toHaveText('Show sidebar (⌃⌘S)')
+    await expect(panel).toBeVisible()
+    await expect(panel.getByTestId('search-open')).toHaveCSS('pointer-events', 'auto')
+    // Pause beyond the old 80ms deadline in the strip above the panel, outside the 124px window bar.
+    await page.mouse.move(190, 47, { steps: 5 })
+    await page.waitForTimeout(180)
+    await expect(panel).toBeVisible()
+    await panel.getByTestId('search-open').hover()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await page.mouse.move(500, 200)
+    await expect(panel).toHaveCount(0)
+    await page.mouse.move(12, 200)
+    await expect(panel).toBeVisible()
+    await expect(panel.getByTestId('corner-menu-button')).toBeInViewport()
+    await expect.poll(() => footer.evaluate(el => innerHeight - el.getBoundingClientRect().bottom)).toBe(0)
+    expect(await content.evaluate(el => el.getBoundingClientRect().x)).toBe(0)
+    await expect(page.getByTestId('nav-trash')).toHaveCount(0)
+    await expect(page.getByTestId('settings-open')).toHaveCount(0)
     await expect(page.getByTestId('nav-chat')).toHaveAccessibleName('Ask')
     await page.getByTestId('nav-chat').click()
-    await expect(page.getByTestId('workspace-heading')).toHaveText('Ask')
+    await expect(page.getByRole('region', { name: 'Ask', exact: true }).getByTestId('chat-page')).toBeVisible()
+    await expect(panel).toHaveCount(0)
+    await toggle.press('ArrowDown')
     await page.getByTestId('sidebar-folder-open').click({ button: 'right' })
     await expect(page.getByTestId('sidebar-folder-rename')).toBeVisible()
     await expect.poll(async () => (await page.getByTestId('sidebar-folder-menu').boundingBox())!.width).toBeGreaterThanOrEqual(180)
     await page.getByTestId('sidebar-folder-rename').click()
     await expect(page.getByTestId('folder-name-input')).toBeFocused()
     await page.keyboard.press('Escape')
-    await expect(page.getByTestId('sidebar-folder-open')).toBeFocused()
-    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('sidebar-folder-more')).toBeFocused()
+    await page.getByTestId('sidebar-folder-open').press('Enter')
     await expect(page.getByTestId('folder-title')).toHaveText('Standup')
+    await toggle.press('ArrowDown')
     await page.getByTestId('search-open').click()
     await expect(page.getByTestId('search-input')).toBeVisible()
     await page.keyboard.press('Escape')
-    await page.getByTestId('settings-open').click()
+    await openFromCorner(page, 'settings-open')
     await expect(page.getByTestId('settings')).toBeVisible()
-    await page.getByTestId('nav-trash').click()
-    await expect(page.getByTestId('workspace-heading')).toHaveText('Trash')
-    await page.getByTestId('nav-chat').hover()
-    const sidebar = page.locator('#workspace-sidebar')
-    // Sample an actual transition at its midpoint, independent of runner frame scheduling.
-    await sidebar.evaluate(el => el.addEventListener('transitionrun', function pauseWidth(event) {
-      if (event.target !== el || (event as TransitionEvent).propertyName !== 'width') return
-      for (const animation of el.getAnimations()) { animation.pause(); animation.currentTime = 100 }
-      el.removeEventListener('transitionrun', pauseWidth)
-    }))
-    await page.getByTestId('sidebar-expand').click()
-    await expect.poll(() => sidebar.evaluate(el => el.getAnimations().some(a => a.playState === 'paused'))).toBe(true)
-    const intermediate = (await sidebar.boundingBox())!.width
-    expect(intermediate).toBeGreaterThan(56)
-    expect(intermediate).toBeLessThan(208)
-    await page.getByTestId('sidebar-collapse').click()
-    await expect.poll(async () => (await page.locator('#workspace-sidebar').boundingBox())!.width).toBe(56)
+    await page.getByTestId('settings-back').click()
+    await openFromCorner(page, 'nav-trash')
+    await expect(page.getByTestId('trash-page').getByRole('heading', { level: 1 })).toHaveText('Trash')
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await page.getByTestId('sidebar-expand').click()
+    await toggle.click()
     await page.getByTestId('sidebar-collapse').click()
     expect(await page.locator('#workspace-sidebar').evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s')
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(720, 700))
+    await toggle.press('ArrowDown')
     await page.getByTestId('nav-home').click()
-    const rail = await page.locator('#workspace-sidebar').boundingBox()
-    const content = await page.locator('.workspace-content').boundingBox()
-    expect(content!.x).toBe(rail!.x + rail!.width)
+    await expect(panel).toHaveCount(0)
+    expect((await content.boundingBox())!.width).toBe(await page.evaluate(() => innerWidth))
     expect(await page.locator('.workspace').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    // The hidden sidebar's hover zone leaves hit testing to the meeting list, including its scroll area.
+    const library = page.locator('.native-home > .native-library')
+    expect(await library.evaluate(el => [2, 12, 15].every(x => el.contains(document.elementFromPoint(x, 200))))).toBe(true)
     expect(await page.locator('.workspace-sidebar-body').evaluate(el => getComputedStyle(el).overflowX)).toBe('hidden')
-    await page.evaluate(() => { document.documentElement.dir = 'rtl' })
-    const logoClip = (await page.locator('.workspace-wordmark').boundingBox())!
-    const mark = (await page.getByTestId('wordmark').locator('path').first().boundingBox())!
-    expect(mark.x).toBeGreaterThanOrEqual(logoClip.x)
-    expect(mark.x + mark.width).toBeLessThanOrEqual(logoClip.x + logoClip.width)
-
+    await page.evaluate(() => window.yogurt.settings.setLanguage('ar'))
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
+    await toggle.press('ArrowDown')
+    const box = (await corner.boundingBox())!
+    const mark = (await corner.locator('svg path').boundingBox())!
+    expect(mark.x).toBeGreaterThanOrEqual(box.x)
+    expect(mark.x + mark.width).toBeLessThanOrEqual(box.x + box.width)
+    await corner.click()
+    const menu = page.getByTestId('corner-menu')
+    await expect(menu).toBeVisible()
+    const popup = (await menu.boundingBox())!
+    expect(popup.x).toBeGreaterThanOrEqual(0)
+    expect(popup.y + popup.height).toBeLessThanOrEqual(box.y)
   } finally { await app.close() }
 })

@@ -19,11 +19,15 @@ import { openDb } from '../../sqlite'
 
 import { testServer as testOver } from '../core/serverTest'
 import { mcpFetch } from './mcpFetch'
+import { isFake } from '../../paths'
+
+/** MCP requests over Chromium (mcpFetch.ts); in test mode Node's fetch, which the end-to-end specs' fake server stands in for */
+const mcpTransport = (): typeof globalThis.fetch | undefined => (isFake() ? undefined : mcpFetch)
 
 export { TEST_TIMEOUT_MS } from '../core/serverTest'
 
 /** Settings' Test button, over the same connection path as the call's lookups */
-export const testServer: typeof testOver = (server, key, o = {}) => testOver(server, key, { fetch: mcpFetch, ...o })
+export const testServer: typeof testOver = (server, key, o = {}) => { const fetch = mcpTransport(); return testOver(server, key, { ...(fetch ? { fetch } : {}), ...o }) }
 
 type Deps = {
   file: string; send: (s: OleLiveState) => void; save?: (meetingId: string, bullets: OleBullet[]) => void
@@ -60,6 +64,8 @@ type Deps = {
   loadOrg?: (meetingId: string) => string | null
   /** a saved meeting's title, start, attendees and transcript, for Export for replay (#70); null when it is gone */
   meetingForExport?: (meetingId: string) => { title: string; startedAt: number; attendees: Array<{ name: string; email?: string | null }>; segments: ExportSegment[] } | null
+  /** the meeting's attendees and the person's own email addresses (an internal meeting gets no subject picked for it); null when gone */
+  meetingPeople?: (meetingId: string) => { attendees: Array<{ email?: string | null }>; ownEmails: Array<string | null | undefined> } | null
   /** shows the save panel with this file name and writes the content where the person picks */
   saveExport?: (defaultName: string, content: string) => Promise<'saved' | 'cancelled' | 'failed'>
   /** Ole's context database (#198); default ole-context.db beside the settings file (the data folder), null for none */
@@ -80,6 +86,7 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
       saveTurns: d.saveTurns, loadTurns: d.loadTurns, saveOrg: d.saveOrg, loadOrg: d.loadOrg,
     },
     meetingForExport: d.meetingForExport,
+    meetingPeople: d.meetingPeople,
     saveExport: d.saveExport,
     // the interface language's default titles (titles.ts, set by index.ts once the language is known)
     genericTitle,
@@ -92,7 +99,7 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
     // an error's kind, never its message (#201): messages can carry what was said or a server's values
     log: { warn: (message, error) => { if (error === undefined) console.warn(message); else console.warn(message, errorForLog(error)) } },
     // MCP requests keep their connection between lookups (mcpFetch.ts)
-    fetch: mcpFetch,
+    fetch: mcpTransport(),
     // prefetched records and the docs index (#198): Ole's own file beside yogurt.db, encrypted with its key (#201);
     // openSiblingDatabase is null when this run isn't encrypted, and then nothing is written
     contextDb: d.contextFile === null ? undefined : createContextDb({ file: d.contextFile ?? join(dirname(d.file), 'ole-context.db'), open: (file) => openSiblingDatabase(file, { cache: true }), memory: () => openDb(':memory:') }),

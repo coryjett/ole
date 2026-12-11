@@ -16,6 +16,9 @@ describe('each helper gets only what it uses', () => {
   it('yogurt-mac: calendars, Apple events (browsers, Music, Spotify) and the microphone question', () => {
     expect(keys(helperEntitlements(`${bin}/yogurt-mac`, build))).toEqual(['com.apple.security.automation.apple-events', 'com.apple.security.device.audio-input', 'com.apple.security.personal-information.calendars'])
   })
+  it('notification bridge runs inside the signed app with no extra entitlements', () => {
+    expect(keys(helperEntitlements(`${bin}/yogurt-notifications.node`, build))).toEqual([])
+  })
   it('whisper-server: nothing', () => {
     expect(keys(helperEntitlements(`${bin}/whisper-server`, build))).toEqual([])
   })

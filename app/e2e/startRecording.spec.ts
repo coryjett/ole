@@ -47,19 +47,19 @@ test('a live event resumes the same note from the title bar and menu, keeping th
     await app.evaluate(() => { process.env.YOGURT_FAKE_LLM_MS = '120' })
     await stop(page)
     await expect.poll(() => page.evaluate(id => window.yogurt.notes.get(id).then(notes => notes.status), id)).toBe('writing')
+    await page.getByTestId('note-summary-tab').click()
+    // The tab changes in a view-transition callback; establish the reading state before leaving.
+    await expect(page.getByTestId('note-summary-tab')).toHaveAttribute('aria-selected', 'true')
     const prior = await page.evaluate(id => window.yogurt.transcript.get(id), id)
     await page.getByTestId('nav-home').click()
-    await expect(page.getByTestId('new-note')).toHaveText('Resume notes · Resume fixture')
+    await expect(page.getByTestId('new-note')).toHaveText('Resume recording')
     await page.getByTestId('new-note').click()
-    await expect(page.getByTestId('note-resume')).toHaveAccessibleName('Stop summary')
-    await expect(page.getByTestId('note-resume')).toBeEnabled()
-    await expect(page.getByTestId('note-resume')).toHaveAttribute('aria-busy', 'true')
-    await expect(page.getByTestId('note-state')).not.toHaveAttribute('data-state', 'recording')
-    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording', { timeout: 30_000 })
+    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+    await expect(page.getByTestId('summary-stop')).toHaveCount(0)
     await app.evaluate(() => { process.env.YOGURT_FAKE_LLM_MS = '1' })
     expect(await meetingId(page)).toBe(id)
     await expect(page.getByTestId('resume-confirm')).toHaveCount(0)
-    await expect(page.getByTestId('note-notes-tab')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('note-transcript-toggle')).toHaveAttribute('aria-selected', 'true')
     const continued = await page.evaluate(id => window.yogurt.transcript.get(id), id)
     for (const line of prior) expect(continued.find(next => next.id === line.id)).toEqual(line)
     expect(await page.evaluate(() => window.yogurt.meetings.cards({ limit: 10 }))).toHaveLength(1)
@@ -86,66 +86,53 @@ test('a live event resumes the same note from the title bar and menu, keeping th
     await page.getByTestId('new-note').click()
     await page.getByTestId('resume-yes').click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
-    await expect(page.getByTestId('note-notes-tab')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('note-transcript-toggle')).toHaveAttribute('aria-selected', 'true')
+    await page.getByTestId('note-notes-tab').click()
     await expect(page.getByRole('textbox', { name: 'My notes', exact: true })).toHaveText('Keep this earlier decision.')
     expect(await meetingId(page)).toBe(id)
     expect(await page.evaluate(() => window.yogurt.meetings.cards({ limit: 10 }))).toHaveLength(1)
   } finally { await app.close() }
 })
 
-test('a folder starts recording immediately and only files the note after a successful confirmation', async () => {
+test('recording from a folder files the note immediately and keeps it there after navigation', async () => {
   const { app, page } = await launch()
   try {
     const folder = await folderPage(page)
-    await expect(page.getByTestId('folder-empty')).toContainText('You can record here')
+    const empty = page.getByTestId('folder-empty')
+    for (const name of ['Add meetings', 'New note', 'Record']) {
+      await expect(empty.getByRole('button', { name, exact: true })).toBeVisible()
+    }
     await page.getByTestId('start-recording').click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
     const id = await meetingId(page)
-    const proposal = page.getByTestId('folder-suggestion')
-    await expect(proposal).toHaveText('Therapy')
-    expect(await foldersOf(page, id)).toEqual([])
-    // The recording reminder is a nonmodal toast, not a folder confirmation.
+    await expect(page.getByTestId('note-folders-summary')).toHaveText('Therapy')
+    await expect(page.getByTestId('folder-suggestion')).toHaveCount(0)
+    expect(await foldersOf(page, id)).toMatchObject([{ id: folder.id }])
     await expect(page.locator('[role="dialog"]').filter({ hasNot: page.getByText("Let everyone know you're recording.", { exact: true }) })).toHaveCount(0)
-
-    // Navigating away does not silently accept or lose the pending choice.
-    await page.getByTestId('nav-home').click()
-    await page.evaluate(id => window.yogurt.nav.go(`/note/${id}`), id)
-    await expect(proposal).toBeVisible()
-    expect(await foldersOf(page, id)).toEqual([])
-    await app.evaluate(({ ipcMain }) => {
-      const handlers = (ipcMain as typeof ipcMain & { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers
-      const add = handlers.get('folders:add')!
-      let failed = false
-      ipcMain.removeHandler('folders:add')
-      ipcMain.handle('folders:add', (...args) => {
-        if (!failed) { failed = true; throw new Error('fixture write failed') }
-        return add(...args)
-      })
-    })
-    await page.getByTestId('folder-suggestion-confirm').click()
-    await expect(page.getByTestId('folder-suggestion-error')).toBeVisible()
-    await expect(proposal).toBeVisible()
-    expect(await foldersOf(page, id)).toEqual([])
-    await page.getByTestId('folder-suggestion-confirm').click()
-    await expect(proposal).toHaveCount(0)
+    await stop(page)
+    await page.evaluate(id => window.yogurt.nav.go(`/folder/${id}`), folder.id)
+    await page.getByTestId('past-note').click()
+    await page.reload()
     await expect(page.getByTestId('note-folders-summary')).toHaveText('Therapy')
     expect(await foldersOf(page, id)).toMatchObject([{ id: folder.id }])
-    await stop(page)
   } finally { await app.close() }
 })
 
-test('cancelling the folder suggestion leaves the recording unfiled; Meetings and Chat suggest no folder', async () => {
+test('a folder note can record later in the same folder; Meetings and Chat create unfiled recordings', async () => {
   const { app, page } = await launch()
   try {
-    await folderPage(page)
-    await page.getByTestId('start-recording').click()
-    await expect(page.getByTestId('folder-suggestion')).toBeVisible()
+    const folder = await folderPage(page)
+    await page.keyboard.press('ControlOrMeta+n')
+    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'prepared')
+    await expect(page.getByTestId('note-folders-summary')).toHaveText('Therapy')
     const id = await meetingId(page)
-    await page.getByTestId('folder-suggestion-cancel').click()
-    await expect(page.getByTestId('note-folders-summary')).toHaveText('Add to folder')
-    await expect(page.getByTestId('note-folders')).toBeFocused()
-    expect(await foldersOf(page, id)).toEqual([])
+    const editor = page.getByRole('textbox', { name: 'My notes', exact: true })
+    await editor.fill('Written before recording.')
+    await page.getByTestId('note-start').click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+    expect(await meetingId(page)).toBe(id)
+    await expect(editor).toHaveText('Written before recording.')
+    expect(await foldersOf(page, id)).toMatchObject([{ id: folder.id }])
     await stop(page)
 
     await page.getByTestId('nav-home').click()
@@ -164,7 +151,11 @@ test('cancelling the folder suggestion leaves the recording unfiled; Meetings an
     const chat = await page.evaluate(() => window.yogurt.conversations.ask(null, 'What was discussed?'))
     await page.evaluate(id => window.yogurt.nav.go(`/chat/${id}`), chat)
     await expect(page.getByTestId('chat-page')).toBeVisible()
-    await expect(page.getByTestId('start-recording')).toHaveCount(0)
+    await expect(page.locator('#workspace-actions').getByTestId('start-recording')).toBeEnabled()
+    await page.getByTestId('start-recording').click()
+    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+    expect(await foldersOf(page, await meetingId(page))).toEqual([])
+    await stop(page)
   } finally { await app.close() }
 })
 
@@ -194,7 +185,7 @@ test('an active recording replaces start actions and a raced start identifies th
       const handlers = (ipcMain as typeof ipcMain & { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers
       const start = handlers.get('meetings:start')!
       ipcMain.removeHandler('meetings:start')
-      ipcMain.handle('meetings:start', async (...args) => { await start(...args); return start(...args) })
+      ipcMain.handle('meetings:start', async (...args) => { await start(args[0], null); return start(...args) })
     })
     await page.getByTestId('start-recording').click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
@@ -237,13 +228,13 @@ test('localized recording actions leave room for a long folder title at the smal
       const action = page.getByTestId('start-recording')
       await expect(action).toBeVisible()
       await expect.poll(async () => {
-        const heading = (await page.getByTestId('workspace-heading').boundingBox())!
-        const button = (await action.boundingBox())!
-        return locale === 'ar' ? heading.x - (button.x + button.width) : button.x - (heading.x + heading.width)
+        const heading = (await page.getByTestId('folder-title').boundingBox())!
+        const toolbar = (await page.locator('.workspace-toolbar').boundingBox())!
+        return heading.y - (toolbar.y + toolbar.height)
       }).toBeGreaterThanOrEqual(12)
       const split = (await page.locator('.recording-split').boundingBox())!
       expect(split.width).toBeLessThanOrEqual(276)
-      expect(await action.locator('.recording-label').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+      expect(await action.locator('.recording-label-text:not(.recording-label-leaving)').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
       await expect(action).toHaveAttribute('title', new RegExp(title.trim()))
       const button = split
       expect(button.x).toBeGreaterThanOrEqual(locale === 'ar' ? 132 : 0)
@@ -269,17 +260,17 @@ test('two live meetings open the title-bar menu; arrows, Enter and Escape choose
     }, now)
     await page.reload()
     const action = page.getByTestId('new-note')
-    const menu = page.getByRole('menu', { name: 'Start recording', exact: true })
-    await expect(action).toHaveText('Take notes · 2 now')
+    const menu = page.getByRole('menu', { name: 'Record', exact: true })
+    await expect(action).toHaveText('Record')
     await expect(page.getByTestId('event-start')).toHaveCount(0)
-    await action.click()
+    await page.getByTestId('recording-choices').click()
     await expect(menu).toBeVisible()
     await expect(page.getByTestId('note-state')).toHaveCount(0)
     await expect(menu.getByTestId('recording-meeting')).toHaveText(['Planning reviewRobin ValeNow', 'Project reviewNow', 'Release reviewin 8 min'])
     await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
-    await expect(action).toBeFocused()
-    await action.press('ArrowDown')
+    await expect(page.getByTestId('recording-choices')).toBeFocused()
+    await page.getByTestId('recording-choices').press('ArrowDown')
     await expect(menu.getByTestId('recording-meeting').first()).toBeFocused()
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
@@ -294,6 +285,8 @@ test('two live meetings open the title-bar menu; arrows, Enter and Escape choose
     await stop(page)
     await page.getByTestId('nav-home').click()
     await page.getByTestId('recording-choices').press('ArrowUp')
+    await expect(menu.getByTestId('recording-mic-choice')).toBeFocused()
+    await page.keyboard.press('ArrowUp')
     await expect(menu.getByTestId('recording-upload')).toBeFocused()
     await page.keyboard.press('ArrowUp')
     await expect(menu.getByTestId('recording-unattached')).toBeFocused()

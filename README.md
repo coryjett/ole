@@ -129,6 +129,10 @@ npx -y pnpm@10.7.0 dev
 
 Releasing, the fork rules and how Yogurt's updates are merged in: [OLE.md](OLE.md).
 
+## Models
+
+Local transcription uses Yogurt's models: Parakeet TDT 0.6B v3 (NVIDIA, CC BY 4.0) for the 25 languages it covers and Whisper for the rest, both through whisper.cpp. After a meeting, the other side's speakers can be told apart by voice with TitaNet Large (NVIDIA, CC BY 4.0) through sherpa-onnx and ONNX Runtime (a Beta setting). Local summaries use an open-weight model run through llama.cpp. Their licenses ship in the app (`resources/licenses`) and in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## License
 
 [MIT](LICENSE). Ole is built on [Yogurt](https://github.com/FrigadeHQ/yogurt), copyright 2026 Frigade. Ole's changes copyright 2026 the Ole contributors.

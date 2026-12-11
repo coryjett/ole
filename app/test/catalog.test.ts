@@ -20,12 +20,14 @@ describe('the catalog', () => {
 /** every file under a folder */
 const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : [join(dir, f)]))
 
-describe('nothing leaves the Mac', () => {
-  it('only model downloads (pinned URLs) and whisper-server on 127.0.0.1 make requests; the update check is electron-updater', () => {
+describe('network access', () => {
+  it('only documented services make requests', () => {
     const src = join(__dirname, '../src')
     // files allowed to make requests: model downloads from the catalog's pinned URLs, whisper-server on 127.0.0.1
     // and the person's own calendar link (Windows and Linux), straight from this computer to their calendar provider
-    const allowed = new Set(['main/downloader.ts', 'main/asr/server.ts', 'main/asr/transcribe.ts', 'main/calendarLink/get.ts',
+    // Granola import reads notes only on request, through the public API or the signed-in MCP connection.
+    // proxyFetch carries the downloader's requests through the system proxy when one is set; it adds no destination.
+    const allowed = new Set(['main/downloader.ts', 'main/proxyFetch.ts', 'main/asr/server.ts', 'main/asr/transcribe.ts', 'main/calendarLink/get.ts', 'main/granola.ts', 'main/granolaMcp.ts', 'main/granolaOAuth.ts',
       // Ole: OpenAI (the person's own key, when they pick it) and the MCP server over MCP
       'main/ole/core/openai.ts', 'main/ole/core/openaiTest.ts', 'main/ole/yogurt/openaiTranscribe.ts', 'main/ole/core/mcp.ts',
       // Ole (#200): Google Calendar, once the person connects it (sign-in, its loopback on 127.0.0.1, and the events)

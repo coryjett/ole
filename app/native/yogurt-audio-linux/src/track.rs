@@ -26,8 +26,6 @@ pub struct Track {
     sum_sq: f64,
     count: usize,
     start_offset_ms: f64,
-    /// false: no pcm frames out (join writes files only)
-    pub stream: bool,
     out: Out,
 }
 
@@ -43,17 +41,14 @@ impl Track {
     /// a recording's track: DIR/me.ogg, or DIR/me.N.ogg for part N
     pub fn new(name: &'static str, dir: &std::path::Path, part: u32, start_offset_ms: f64, out: Out) -> Self {
         let file = if part == 0 { format!("{name}.ogg") } else { format!("{name}.{part}.ogg") };
-        Self::with(name, dir.join(file), part == 0, start_offset_ms, out)
+        Track { name, path: dir.join(file), fresh: part == 0, writer: None, pts: 0, down: Down3::new(), base_ms: None, sent_since: 0,
+            pending: Vec::new(), last_heard_end: None, sum_sq: 0.0, count: 0, start_offset_ms, out }
     }
-    /// a track that writes to a given file (join)
+
+    /// Ole (#204 follow-up): a track that writes to a given file (a sealed run's join), its audio sent nowhere
     pub fn file(name: &'static str, path: PathBuf) -> Self {
-        let mut t = Self::with(name, path, true, 0.0, Box::new(|_| {}));
-        t.stream = false;
-        t
-    }
-    fn with(name: &'static str, path: PathBuf, fresh: bool, start_offset_ms: f64, out: Out) -> Self {
-        Track { name, path, fresh, writer: None, pts: 0, down: Down3::new(), base_ms: None, sent_since: 0, pending: Vec::new(),
-            last_heard_end: None, sum_sq: 0.0, count: 0, start_offset_ms, stream: true, out }
+        Track { name, path, fresh: true, writer: None, pts: 0, down: Down3::new(), base_ms: None, sent_since: 0,
+            pending: Vec::new(), last_heard_end: None, sum_sq: 0.0, count: 0, start_offset_ms: 0.0, out: Box::new(|_| {}) }
     }
 
     pub fn open_writer(&mut self) -> bool {
@@ -80,7 +75,7 @@ impl Track {
             self.last_heard_end = Some(heard + dur);
         }
         if self.base_ms.is_none() {
-            let ms = heard_ms.unwrap_or(arrived_ms - dur).max(0.0);
+            let ms = heard_ms.unwrap_or((self.pts as f64 / 48.0).max(arrived_ms - dur)).max(0.0);
             self.base_ms = Some(ms);
             self.sent_since = 0;
             self.pad_to((ms * 48.0) as u64);
@@ -101,7 +96,6 @@ impl Track {
         let chunk: Vec<f32> = self.pending.drain(..k).collect();
         let ms = (self.start_offset_ms + base + self.sent_since as f64 / 16.0).round();
         self.sent_since += k as i64;
-        if !self.stream { return }
         (self.out)(pcm_frame(self.name, ms, &chunk));
     }
     pub fn flush_pending(&mut self) { let k = self.pending.len(); self.emit(k) }
@@ -135,6 +129,7 @@ impl Track {
         (((db + 60.0) / 60.0).clamp(0.0, 1.0) * 1000.0).round() / 1000.0
     }
 
+    /// Ole (#204 follow-up): drops what was written (a sealed run's join that failed)
     pub fn cancel(&mut self) { self.writer = None; let _ = std::fs::remove_file(&self.path); }
 
     /// true when the file is complete (or there was nothing to write and it is gone)
@@ -195,6 +190,19 @@ mod tests {
         assert_eq!(f, vec![(500.0, 1600), (600.0, 1600)]);
         assert!(t.finish());
         assert_eq!(crate::ogg_opus::info(&d.join("me.ogg")).unwrap().samples, 700 * 48);
+    }
+
+    #[test]
+    fn a_short_mute_keeps_the_next_pcm_on_the_saved_timeline() {
+        let d = dir();
+        let (mut t, _) = track(&d, 0, 0.0);
+        t.append(&[0.1; 4800], None, 100.0);
+        t.resync();
+        t.pad_to(150 * 48);
+        t.append(&[0.1; 4800], None, 240.0);
+        assert_eq!(t.base_ms, Some(150.0));
+        assert_eq!(t.pts, 250 * 48);
+        assert!(t.finish());
     }
 
     #[test]

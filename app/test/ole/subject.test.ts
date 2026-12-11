@@ -45,6 +45,8 @@ describe('when Ole picks a subject itself (#126)', () => {
     expect(autoPickDue({ ...d, autoPicked: true })).toBe(false)
     expect(autoPickDue({ ...d, matched: true })).toBe(false)
     expect(autoPickDue({ ...d, preparing: true })).toBe(false)
+    expect(autoPickDue({ ...d, internal: true })).toBe(false)
+    expect(autoPickDue({ ...d, internal: false })).toBe(true)
   })
 })
 

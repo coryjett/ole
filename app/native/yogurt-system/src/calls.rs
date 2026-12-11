@@ -186,7 +186,9 @@ fn program_name(pid: u32) -> Option<String> {
 fn program_name_of(cmdline: &[u8]) -> Option<String> {
     let first = cmdline.split(|b| *b == 0).next()?;
     let first = String::from_utf8_lossy(first);
-    let base = first.rsplit('/').next().unwrap_or("");
+    // a launcher can pass the whole command line as one argument ("/opt/app/app --flag", #238): the program is before its options
+    let program = first.split(" -").next().unwrap_or("");
+    let base = program.rsplit('/').next().unwrap_or("").trim_end();
     (!base.is_empty()).then(|| base.to_string())
 }
 
@@ -217,5 +219,8 @@ mod tests {
         assert_eq!(program_name_of(b"/app/teams-for-linux/teams-for-linux\0--ozone-platform=wayland\0").as_deref(), Some("teams-for-linux"));
         assert_eq!(program_name_of(b"/usr/lib/firefox/firefox\0").as_deref(), Some("firefox"));
         assert_eq!(program_name_of(b"\0"), None);
+        // #238: a launcher that puts the whole Exec line in argv[0]
+        assert_eq!(program_name_of(b"/opt/teams-for-linux/teams-for-linux --gtk-version=3\0").as_deref(), Some("teams-for-linux"));
+        assert_eq!(program_name_of(b"/opt/app/app --config=/etc/app/x.conf\0").as_deref(), Some("app"));
     }
 }

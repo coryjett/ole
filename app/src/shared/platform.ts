@@ -44,10 +44,10 @@ export function platformOf(real: string, env: Record<string, string | undefined>
   return fake === 'darwin' || fake === 'win32' || fake === 'linux' ? fake : real
 }
 
-export type HelperKind = 'system' | 'audio' | 'mcp' | 'whisper'
+export type HelperKind = 'system' | 'audio' | 'mcp' | 'whisper' | 'parakeet'
 /** The helper programs in resources/bin. The Mac's system helper is yogurt-mac; on Windows and Linux it is yogurt-system. */
 export function helperFile(kind: HelperKind, platform: string): string {
-  const base = { system: platform === 'darwin' ? 'yogurt-mac' : 'yogurt-system', audio: 'yogurt-audio', mcp: 'yogurt-mcp', whisper: 'whisper-server' }[kind]
+  const base = { system: platform === 'darwin' ? 'yogurt-mac' : 'yogurt-system', audio: 'yogurt-audio', mcp: 'yogurt-mcp', whisper: 'whisper-server', parakeet: 'parakeet-server' }[kind]
   return platform === 'win32' ? `${base}.exe` : base
 }
 
@@ -61,7 +61,7 @@ export function supportedKinds(c: Capabilities): PermissionKind[] {
 }
 
 /** keys a Mac shortcut means something else on Windows and Linux (⌃⌘ is no pair there; full screen is F11) */
-const PC_KEYS: Record<string, string> = { '⌃⌘S': 'Ctrl+Shift+S', '⌃⌘F': 'F11', '⌥⇧⌘V': 'Ctrl+Shift+V' }
+const PC_KEYS: Record<string, string> = { '⌃⌘S': 'Ctrl+Shift+S', '⌃⌘A': 'Ctrl+Shift+A', '⌃⌘F': 'F11', '⌥⇧⌘V': 'Ctrl+Shift+V' }
 /** A shortcut written the Mac's way (⌘K, ⇧⌘C) as this computer writes it: the same on a Mac, Ctrl+K and Ctrl+Shift+C elsewhere */
 export function shortcutLabel(mac: string, platform: string): string {
   if (platform === 'darwin') return mac

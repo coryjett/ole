@@ -1,9 +1,10 @@
 # By hand only (Actions → Preview builds → Run workflow): unsigned Windows and Linux installers, attached to the run
 # for testers. Nothing is published, and the Mac release (release.yml) is not touched.
-# The installers carry the recorder, the system and AI apps helpers (Rust) and whisper-server with its backends, built
+# The installers carry the recorder, the system and AI apps helpers (Rust) and whisper-server and parakeet-server with their backends, built
 # here by scripts/native.mjs. Each one is installed on the runner and its helpers are run from the install folder.
 # Linux builds on Ubuntu 22.04, so the AppImage's helpers run on glibc 2.35 and later.
-# release.yml calls this same workflow for a release's Windows and Linux files (installer, latest*.yml, blockmap).
+# release.yml calls this same workflow for a release's Windows and Linux files (installer, latest*.yml, blockmap, and
+# the website's copy of the installer).
 name: Preview builds
 
 on:
@@ -25,6 +26,8 @@ env:
   VULKAN_SDK_SHA256_LINUX: 3bf0f762afb6c79bc6a9d9fb5998745ccff928800a29619b501ed9de7fd9789b
   VULKAN_SDK_SHA256_WINDOWS: bcf2d75aa9556889ab974858666e20b3655b6055a0db704ccb47279ff33b5bfe
   MODELS_URL: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1
+  # ggml-org/parakeet-GGUF at the commit the catalog uses
+  PARAKEET_URL: https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -49,11 +52,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -71,7 +74,7 @@ jobs:
           done
           exit 1
       - name: Rust build cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -80,7 +83,7 @@ jobs:
           # per image: a build from one Ubuntu restored on another broke the 0.3.8 release ("can't find crate for zbus")
           key: helpers-build-${{ matrix.os }}-${{ hashFiles('app/native/*/Cargo.lock', 'app/native/*/rust-toolchain.toml') }}
       - name: Vulkan SDK (cached)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/vulkansdk-dl
           key: vulkansdk-${{ runner.os }}-${{ env.VULKAN_SDK_VERSION }}
@@ -155,8 +158,19 @@ jobs:
           $unsigned | ForEach-Object { Write-Host "::warning::not signed: $($_.FullName)" }
           $ours = $unsigned | Where-Object { $_.FullName -match '\\resources\\bin\\' }
           if ($ours) { throw "Yogurt's own helpers are not all signed: $($ours.Name -join ', ')" }
+      # a release also carries a website-only copy of the installer under its own name, so GitHub's download counts tell
+      # new installs (the website's links) from updates (latest.yml / latest-linux.yml keep the plain name; never change it)
+      - name: Website copy (release)
+        if: inputs.release
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then from=Yogurt-windows-x64.exe; to=Yogurt-windows-x64-setup.exe
+          else from=Yogurt-linux-x86_64.AppImage; to=Yogurt-linux-x86_64-setup.AppImage; fi
+          cp "app/dist/$from" "app/dist/$to"
+          cmp "app/dist/$from" "app/dist/$to"
+          if grep -q -- "$to" app/dist/latest*.yml; then echo "::error::latest*.yml must name $from, not $to"; exit 1; fi
+          grep -q -- "$from" app/dist/latest*.yml || { echo "::error::latest*.yml doesn't name $from"; exit 1; }
       # kept before the checks below, so testers get the installer even when one of them fails
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: yogurt-preview-${{ runner.os }}
           # what installed copies update from goes too: latest.yml / latest-linux.yml and the installer's blockmap
@@ -198,6 +212,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/models" && cd "$RUNNER_TEMP/models"
           curl -sSfL --retry 3 -o ggml-tiny.en.bin "$MODELS_URL/ggml-tiny.en.bin"
           echo "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f  ggml-tiny.en.bin" | sha256sum -c -
+      - name: Parakeet model for the check (cached)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/parakeet
+          key: parakeet-tdt-0.6b-v3-q8_0-35156454
+      - name: Parakeet model for the check
+        run: |
+          mkdir -p "$RUNNER_TEMP/parakeet" && cd "$RUNNER_TEMP/parakeet"
+          f=ggml-parakeet-tdt-0.6b-v3-q8_0.bin; sum=4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e
+          echo "$sum  $f" | sha256sum -c - >/dev/null 2>&1 || curl -sSfL --retry 3 -o "$f" "$PARAKEET_URL/$f"
+          echo "$sum  $f" | sha256sum -c -
       - name: The installed helpers run
         timeout-minutes: 5
         run: |
@@ -210,3 +235,11 @@ jobs:
           exe="$INSTALLED/bin/whisper-server"; [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
           node app/scripts/whisper-smoke.mjs --bin "$exe" --model "$RUNNER_TEMP/models/ggml-tiny.en.bin" \
             --vad "$INSTALLED/vad/ggml-silero-v6.2.0.bin" --wav app/native/.whisper-build/samples/jfk.wav --expect country,ask --runs 1 --label installed
+      # the way the app starts it on Windows and Linux: on the processor alone
+      - name: The installed parakeet-server transcribes
+        if: always() && env.INSTALLED != ''
+        timeout-minutes: 10
+        run: |
+          exe="$INSTALLED/bin/parakeet-server"; [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
+          node app/scripts/whisper-smoke.mjs --engine parakeet --cpu --bin "$exe" --model "$RUNNER_TEMP/parakeet/ggml-parakeet-tdt-0.6b-v3-q8_0.bin" \
+            --wav app/native/.whisper-build/samples/jfk.wav --expect country,ask --silence --runs 1 --label installed-parakeet

@@ -1,3 +1,4 @@
+import { openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,17 +13,67 @@ async function launch(env: Record<string, string> = {}) {
   return { app, page }
 }
 
+test('@everywhere search returns focus with the same ring the opener had', async () => {
+  const { app, page } = await launch({ YOGURT_BACKGROUND: process.env.YOGURT_BACKGROUND ?? '1' })
+  try {
+    const opener = page.getByTestId('nav-home'), search = page.getByTestId('search')
+    await opener.click()
+    for (const keyboard of [false, true]) {
+      if (keyboard) {
+        await page.keyboard.press('Tab')
+        await page.keyboard.press('Shift+Tab')
+        await expect(opener).toBeFocused()
+        await expect(opener).toHaveCSS('outline-style', 'solid')
+      }
+      await page.keyboard.press('ControlOrMeta+k')
+      await expect(page.getByTestId('search-input')).toBeFocused()
+      await page.keyboard.type('meet')
+      await page.keyboard.press('ArrowDown')
+      await page.keyboard.press('Escape')
+      await expect(search).toHaveCount(0)
+      await expect(opener).toBeFocused()
+      await expect(opener).toHaveCSS('outline-style', keyboard ? 'solid' : 'none')
+    }
+    await opener.click()
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.getByTestId('search-input').fill('trash')
+    await expect(page.getByTestId('command-trash')).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('trash-page')).toBeVisible()
+    await expect(search).toHaveCount(0)
+    await expect(opener).toBeFocused()
+    await expect(opener).toHaveCSS('outline-style', 'none')
+
+    // A shortcut from an unfocused page must not pick the first sidebar button.
+    await opener.evaluate(el => (el as HTMLElement).blur())
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(page.getByTestId('search-input')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(search).toHaveCount(0)
+    await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true)
+
+    if (await page.evaluate(() => window.yogurt.capabilities.calendarLink)) {
+      await openFromCorner(page, 'settings-open', 'connections')
+      await expect(page.getByTestId('calendar-link-add')).toHaveAttribute('aria-expanded', 'true')
+      const input = page.getByTestId('calendar-link-input')
+      await expect(input).toBeVisible()
+      await expect(input).not.toBeFocused()
+    }
+  } finally { await app.close() }
+})
+
 test('a future date command opens Meetings on that agenda day and its week', async () => {
   const { app, page } = await launch()
   try {
-    await page.clock.install({ time: new Date(2026, 10, 14, 12) })
+    await page.clock.setFixedTime(new Date(2026, 10, 14, 12))
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('calendar:day')
       ipcMain.handle('calendar:day', (_event, at: number) => ({ status: 'granted', events: [
         { id: 'example', title: 'Example event', start: at, end: at + 60_000, attendees: [], url: null },
       ] }))
     })
-    await page.getByTestId('nav-trash').click()
+    await page.getByRole('button', { name: 'Hide Agenda' }).click()
+    await openFromCorner(page, 'nav-trash')
     const jump = async () => {
       await page.keyboard.press('Meta+k')
       await page.getByTestId('search-input').fill('November 11, 2028')
@@ -47,6 +98,14 @@ test('a future date command opens Meetings on that agenda day and its week', asy
     await expect(agenda.getByRole('button', { name: 'Sunday, November 12', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await jump()
     await expect(agenda.getByRole('button', { name: 'Saturday, November 11', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await openFromCorner(page, 'nav-trash')
+    await page.getByTestId('nav-home').click()
+    await expect(page.getByRole('button', { name: 'Hide Agenda' })).toBeVisible()
+    await expect(agenda.getByRole('button', { name: 'Saturday, November 11', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    // A date jump persists across pages without changing the saved hidden preference.
+    await page.reload()
+    await expect(page.getByTestId('home')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Show Agenda' })).toBeVisible()
   } finally { await app.close() }
 })
 
@@ -64,7 +123,8 @@ test('the sidebar shortcut, native View menu, command palette and shortcut refer
     })
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await expect(toggle).toHaveAttribute('aria-keyshortcuts', 'Control+Meta+S')
-    await expect(toggle).toHaveAttribute('title', /⌃⌘S/)
+    await toggle.hover()
+    await expect(page.getByRole('tooltip', { name: 'Hide sidebar (⌃⌘S)', exact: true })).toBeVisible()
     await expect.poll(menu).toEqual({ label: 'Hide Sidebar', accelerator: 'Control+Command+S', enabled: true })
     await page.keyboard.press('Control+Meta+s')
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -72,9 +132,10 @@ test('the sidebar shortcut, native View menu, command palette and shortcut refer
     await clickMenu()
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await page.keyboard.press('Meta+k')
+    await page.getByTestId('search-input').fill('sidebar')
     const command = page.getByTestId('command-sidebar')
     await expect(command).toContainText('Hide Sidebar')
-    await expect(command.locator('.search-shortcut')).toHaveText('⌃⌘S')
+    await expect(command.locator('.search-shortcut > .sr-only')).toHaveText('⌃⌘S')
     await command.click()
     await expect(page.getByTestId('search')).toHaveCount(0)
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -111,8 +172,10 @@ test('page shortcuts are taught in the palette, work there, and respect modal ed
       ['settings', '⌘,', 'Meta+,', 'settings'], ['meetings', '⌘1', 'Meta+1', 'home'],
     ]) {
       await page.keyboard.press('Meta+k')
+      await page.getByTestId('search-input').fill(id)
       const command = page.getByTestId(`command-${id}`)
-      await expect(command.locator('.search-shortcut')).toHaveText(shortcut)
+      await command.hover()
+      await expect(command.locator('.search-shortcut > .sr-only')).toHaveText(shortcut)
       expect((await command.locator('.search-shortcut').boundingBox())!.x).toBeGreaterThan((await command.locator('.command-label').boundingBox())!.x)
       await page.keyboard.press(key)
       await expect(page.getByTestId('search')).toHaveCount(0)
@@ -212,30 +275,34 @@ test('command ranking controls visible order, selection and Enter alongside matc
     const results = page.getByRole('listbox', { name: 'Results' })
     const options = results.getByRole('option')
     for (const [query, expected] of [
-      ['', `search-${id}`], ['dark', `command-folder-${folder!.id}`], ['light', 'command-theme-light'],
+      ['', `search-${id}`], ['dark', 'command-theme-dark'], ['light', 'command-theme-light'],
       ['set', 'command-settings'], ['trash', 'command-trash'], ['budget review', `search-${id}`],
-      ['theme', `search-${id}`], ['mode', `search-${id}`],
+      ['theme', 'command-theme-light'], ['mode', 'command-theme-light'],
     ]) {
       await input.fill(query)
       await expect(results).toHaveAttribute('aria-busy', 'false')
-      await expect(options.first()).toHaveAttribute('id', query ? 'search-ask' : expected)
+      await expect(options.first()).toHaveAttribute('id', expected)
+      if (query) await expect(options.last()).toHaveAttribute('id', 'command-all-meetings')
       await expect(results.locator('[aria-selected="true"]')).toHaveAttribute('id', expected)
       await expect(input).toHaveAttribute('aria-activedescendant', expected)
-      await expect(results.locator('[aria-selected="true"] .search-return')).toBeVisible()
+      await expect(results.locator('[aria-selected="true"] .search-return, [aria-selected="true"] .search-shortcut')).toBeVisible()
       await expect(page.getByTestId('search-result')).toHaveCount(1)
     }
-    // Clearing resets settling; equal command scores keep their original order, including folders.
+    // Commands, folders and meetings retain a single keyboard order across the fixed and scrolling sections.
     await input.fill('')
     await expect(results).toHaveAttribute('aria-busy', 'false')
     await input.fill('dark')
     await expect(options).toHaveCount(4)
-    await expect(input).toHaveAttribute('aria-activedescendant', `command-folder-${folder!.id}`)
-    await expect(options.nth(1)).toHaveAttribute('id', `command-folder-${folder!.id}`)
-    await expect(options.nth(2)).toHaveAttribute('id', 'command-theme-dark')
-    await expect(options.nth(3)).toHaveAttribute('id', `search-${id}`)
-    await page.keyboard.press('ArrowDown')
     await expect(input).toHaveAttribute('aria-activedescendant', 'command-theme-dark')
+    await expect(options.nth(1)).toHaveAttribute('id', `command-folder-${folder!.id}`)
+    await expect(options.nth(2)).toHaveAttribute('id', `search-${id}`)
+    await expect(options.last()).toHaveAttribute('id', 'command-all-meetings')
     await page.keyboard.press('ArrowDown')
+    await expect(input).toHaveAttribute('aria-activedescendant', `command-folder-${folder!.id}`)
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    await expect(input).toHaveAttribute('aria-activedescendant', 'command-all-meetings')
+    await page.keyboard.press('ArrowUp')
     await expect(input).toHaveAttribute('aria-activedescendant', `search-${id}`)
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('search')).toHaveCount(0)
@@ -255,7 +322,8 @@ test('Enter during a pending search follows command ranking', async () => {
     await page.evaluate(id => window.yogurt.meetings.rename(id, 'Dark mode planning'), id)
     await page.evaluate(() => window.yogurt.settings.setTheme('light'))
     await page.keyboard.press('Meta+k')
-    await expect(page.getByTestId('command-theme-dark')).toBeVisible()
+    await expect(page.getByTestId('search-input')).toBeFocused()
+    await expect(page.getByTestId('command-theme-dark')).toHaveCount(0)
     await page.getByTestId('search-input').fill('dark')
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('search')).toHaveCount(0)
@@ -265,7 +333,8 @@ test('Enter during a pending search follows command ranking', async () => {
     await page.getByTestId('search-input').fill('mode')
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('search')).toHaveCount(0)
-    expect(await page.evaluate(() => window.yogurt.nav.current())).toBe(`/note/${id}`)
+    expect((await page.evaluate(() => window.yogurt.settings.get())).theme).toBe('light')
+    await expect(page.getByTestId('home')).toBeVisible()
   } finally { await app.close() }
 })
 
@@ -316,39 +385,25 @@ test('a parsed date chip can be removed with its button or Backspace', async () 
   } finally { await app.close() }
 })
 
-test('the input stays icon-free, row icons and hints stay fixed, and the secondary shortcut sends to Ask', async () => {
+test('selection updates the shortcut and footer, and the secondary shortcut sends to Ask', async () => {
   const { app, page } = await launch()
   try {
     await page.keyboard.press('Meta+k')
     const input = page.getByTestId('search-input')
     await expect(input).toBeFocused()
-    const glyphs = await page.locator('.search-row>svg, .search-row>.folder-glyph>svg').evaluateAll(icons => icons.map(icon => {
-      const style = getComputedStyle(icon)
-      return [parseFloat(style.width), parseFloat(style.height), icon.getAttribute('stroke-width'), style.color]
-    }))
-    expect(glyphs.length).toBeGreaterThan(0)
-    for (const glyph of glyphs) expect(glyph).toEqual([16, 16, '1.75', glyphs[0][3]])
-    const hints = await page.locator('.search-footer').textContent()
-    for (const query of ['s', 'se', 'set', 'settings', 'why', 'why now?']) {
-      await input.fill(query)
-      await expect(page.locator('.search-footer')).toHaveText(hints!)
-      await expect(page.locator('.search-input-row svg')).toHaveCount(0)
-    }
     await input.fill('settings')
-    await expect(page.getByTestId('command-settings')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator('.search-input-row svg')).toHaveCount(0)
-    const settingsIcon = await page.getByTestId('command-settings').locator('svg').innerHTML()
-    const askIcon = await page.getByTestId('search-ask').locator('svg').innerHTML()
-    await expect(page.getByTestId('search-primary-hint')).toHaveText('↵Select')
-    await expect(page.getByTestId('search-secondary-hint')).toContainText('Ask')
-    await page.keyboard.press('ArrowUp')
-    await expect(page.getByTestId('search-ask')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator('.search-input-row svg')).toHaveCount(0)
-    expect(await page.getByTestId('command-settings').locator('svg').innerHTML()).toBe(settingsIcon)
-    expect(await page.getByTestId('search-ask').locator('svg').innerHTML()).toBe(askIcon)
-    await expect(page.getByTestId('search-primary-hint')).toHaveText('↵Select')
+    const settings = page.getByTestId('command-settings')
+    await expect(settings).toHaveAttribute('aria-selected', 'true')
+    await expect(settings.locator('.search-shortcut > .sr-only')).toHaveText('⌘,')
+    await expect(settings.locator('svg')).toHaveCount(0)
+    await expect(page.getByTestId('search-primary-hint')).toHaveText('↵Go to')
     await expect(page.getByTestId('search-secondary-hint')).toContainText('Ask')
     await page.keyboard.press('ArrowDown')
+    await expect(settings.locator('kbd')).toHaveCount(0)
+    await expect(page.locator('[data-testid^="command-settings-"]')).toHaveCount(0)
+    await expect(page.getByTestId('command-all-meetings')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('search-primary-hint')).toHaveText('↵Search')
+    await expect(page.locator('[role=option] kbd')).toHaveCount(1)
     await page.keyboard.press('Meta+Enter')
     await expect(page.getByTestId('search')).toHaveCount(0)
     await expect(page.getByTestId('chat-page-question')).toHaveText('settings')
@@ -404,7 +459,8 @@ test('people filters recognize exact identities and require a choice for partial
       await input.evaluate((el: HTMLInputElement) => el.setSelectionRange(0, 0))
       await page.keyboard.press('Backspace')
       await expect(page.getByTestId('search-person-filter')).toHaveCount(0)
-      await expect(page.getByTestId('search-result')).toHaveCount(3)
+      await expect(input).toHaveValue('')
+      await expect(page.getByTestId('search-result')).toHaveCount(2)
     }
   } finally { await app.close() }
 })
@@ -473,51 +529,54 @@ test('bracket history works in both directions, branches correctly, and keeps a 
   } finally { await app.close() }
 })
 
-test('typing keeps the palette frame steady and replaces meeting and command results together', async () => {
-  const { app, page } = await launch({ YOGURT_FAKE_SEARCH_SLOW: '1' })
+test('typing keeps the settled rows, hints and panel height between keystrokes', async () => {
+  const { app, page } = await launch()
   try {
-    await app.evaluate(() => (globalThis as unknown as { __fake__: { manyMeetings(n: number): void } }).__fake__.manyMeetings(8))
+    await app.evaluate(() => (globalThis as unknown as { __fake__: { manyMeetings(n: number): void } }).__fake__.manyMeetings(1))
     await page.reload()
-    await expect(page.getByTestId('past-note').first()).toBeVisible()
+    await expect(page.getByTestId('past-note')).toBeVisible()
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.keyboard.press('Meta+k')
-    const palette = page.getByTestId('search')
-    const input = page.getByTestId('search-input')
-    await expect(palette.getByTestId('search-result')).toHaveCount(3)
-    await page.evaluate(() => {
-      const frames: number[][] = []
-      const measure = () => {
-        const panel = document.querySelector('[data-testid=search]')
-        if (!panel) return
-        const p = panel.getBoundingClientRect(), footer = panel.querySelector('.search-footer')!.getBoundingClientRect()
-        frames.push([p.y, p.height, footer.y])
-        requestAnimationFrame(measure)
+    const panel = page.getByTestId('search'), input = panel.getByRole('combobox'), list = panel.getByRole('listbox')
+    for (const [prefix, suffix, marker, label, hint] of [
+      ['uncr', 'ates', 'search-none', 'No matches', '↵Search'],
+      ['bud', 'get', 'search-result', 'Budget review', '↵Open note'],
+    ]) {
+      await input.fill(prefix)
+      await expect(list).toHaveAttribute('aria-busy', 'false')
+      await expect(panel.getByTestId(marker)).toContainText(label)
+      await expect(panel.getByTestId('search-primary-hint')).toHaveText(hint)
+      const observation = await panel.evaluateHandle((el, marker) => {
+        const row = el.querySelector(`[data-testid="${marker}"]`)!
+        const footer = el.querySelector('.search-footer')!
+        const height = el.getBoundingClientRect().height, hints = footer.textContent
+        const changes = new Set<string>()
+        let searches = 0
+        const observer = new MutationObserver(records => {
+          searches += records.filter(r => r.attributeName === 'aria-busy' && r.oldValue === 'false').length
+          if (!row.isConnected) changes.add('result detached')
+          if (el.getBoundingClientRect().height !== height) changes.add('panel height changed')
+          if (footer.textContent !== hints) changes.add('footer hints changed')
+        })
+        observer.observe(el, { subtree: true, childList: true, characterData: true, attributeFilter: ['aria-busy'], attributeOldValue: true })
+        return () => { observer.disconnect(); return { searches, changes: [...changes] } }
+      }, marker)
+      for (const key of suffix) {
+        await input.press(key)
+        await expect(list).toHaveAttribute('aria-busy', 'false')
       }
-      ;(window as unknown as { paletteFrames: number[][] }).paletteFrames = frames
-      requestAnimationFrame(measure)
-    })
-    await input.fill('sett')
-    // While the delayed search is pending, retain one coherent result set instead of clearing its rows.
-    await page.waitForTimeout(250)
-    await expect(palette.getByTestId('search-result')).toHaveCount(3)
-    await expect(palette.getByTestId('command-meetings')).toHaveCount(1)
-    await expect(palette.getByTestId('search-result')).toHaveCount(0)
-    await expect(palette.getByTestId('command-settings')).toBeVisible()
-    await expect(palette.getByTestId('command-meetings')).toHaveCount(0)
-    await input.fill('zzqx')
-    await expect(palette.getByRole('option')).toHaveCount(1)
-    await expect(palette.getByTestId('search-ask')).toHaveAttribute('aria-selected', 'true')
-    const frames = await page.evaluate(() => (window as unknown as { paletteFrames: number[][] }).paletteFrames)
-    for (const i of [0, 1, 2]) expect(Math.max(...frames.map(f => f[i])) - Math.min(...frames.map(f => f[i]))).toBeLessThan(1)
-    // Enter during a pending query uses the new command, not the retained results.
-    await input.fill('settings')
-    await page.keyboard.press('Enter')
-    await expect(page.getByTestId('settings')).toBeVisible()
+      expect(await observation.evaluate(finish => finish())).toEqual({ searches: suffix.length, changes: [] })
+      await expect(input).toHaveValue(prefix + suffix)
+      await observation.dispose()
+    }
   } finally { await app.close() }
 })
 
 test('shortcut help opens from the palette and its footer, is searchable, and closes with Escape', async () => {
   const { app, page } = await launch()
   try {
+    const opener = page.getByTestId('nav-home')
+    await opener.click()
     await page.keyboard.press('Meta+k')
     await page.getByTestId('search-input').fill('shortcuts')
     await expect(page.getByTestId('command-shortcuts')).toBeVisible()
@@ -530,6 +589,8 @@ test('shortcut help opens from the palette and its footer, is searchable, and cl
     await expect(help).toContainText('⌘]')
     await page.keyboard.press('Escape')
     await expect(help).toHaveCount(0)
+    await expect(opener).toBeFocused()
+    await expect(opener).toHaveCSS('outline-style', 'none')
     await page.keyboard.press('Meta+k')
     await page.getByTestId('search-shortcuts').click()
     await expect(help).toBeVisible()
@@ -556,9 +617,9 @@ test('back and forward restore Settings and a paged meeting list to the same scr
     await page.keyboard.press('Meta+,')
     const settings = page.locator('.settings-scroll')
     await expect(page.getByTestId('settings')).toBeVisible()
-    await page.getByTestId('settings-shortcuts').scrollIntoViewIfNeeded()
+    await page.getByRole('link', { name: 'View on GitHub' }).scrollIntoViewIfNeeded()
     const settingsTop = await settings.evaluate(el => el.scrollTop)
-    expect(settingsTop).toBeGreaterThan(500)
+    expect(settingsTop).toBeGreaterThan(0)
     await page.keyboard.press('Meta+[')
     await expect.poll(() => library.evaluate(el => el.scrollTop)).toBeCloseTo(homeTop, 0)
     await page.keyboard.press('Meta+]')
@@ -575,7 +636,7 @@ test('returning to a note keeps its reading tab and scroll position', async () =
     await page.getByTestId('past-note').click()
     await page.getByTestId('note-notes-tab').click()
     await page.getByTestId('note-mine').fill(Array.from({ length: 70 }, (_, i) => `Discussion point ${i + 1}.`).join('\n\n'))
-    const pane = page.locator('.note-notes-pane')
+    const pane = page.getByTestId('note-page-scroll')
     await pane.evaluate(el => el.scrollTop = 640)
     await expect.poll(() => pane.evaluate(el => el.scrollTop)).toBe(640)
     await page.keyboard.press('Meta+,')
@@ -601,5 +662,30 @@ test("a mouse's back and forward buttons move through pages like ⌘[ and ⌘]",
     await expect(page.getByTestId('home')).toBeVisible()
     await side('forward')
     await expect(page.getByTestId('chat-page')).toBeVisible()
+  } finally { await app.close() }
+})
+
+test('the palette recovers from a rejected read', async () => {
+  const { app, page } = await launch({ YOGURT_BACKGROUND: process.env.YOGURT_BACKGROUND ?? '1' })
+  try {
+    const setAvailable = (available: boolean) => app.evaluate(({ ipcMain }, available) => {
+      ipcMain.removeHandler('search:query')
+      ipcMain.handle('search:query', (_event, q: string) => {
+        if (q !== 'Planning') return []
+        if (!available) throw new Error('Read failed')
+        return [{ meetingId: 'planning', title: 'Planning review', startedAt: 1, parts: [], attendees: [], preview: '' }]
+      })
+    }, available)
+    await setAvailable(false)
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.getByTestId('search-input').fill('Planning')
+    const retry = page.getByTestId('search-retry')
+    await expect(retry).toBeVisible()
+    await expect(page.getByTestId('search-result')).toHaveCount(0)
+    await setAvailable(true)
+    await retry.click()
+    await expect(page.getByTestId('search-result')).toContainText('Planning review')
+    await expect(page.getByTestId('search-retry')).toHaveCount(0)
+    await expect(page.getByRole('listbox')).toHaveAttribute('aria-busy', 'false')
   } finally { await app.close() }
 })

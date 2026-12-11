@@ -10,7 +10,7 @@ Download Yogurt from [GitHub Releases](https://github.com/FrigadeHQ/yogurt/relea
 - **Windows:** Windows 10 version 2004 or later, x64. Run the `.exe` installer. It's signed by Frigade Inc.
 - **Linux:** x64, Ubuntu 22.04 or a compatible newer system, with PulseAudio or PipeWire. Make the `.AppImage` executable in its file properties, then open it. If it doesn't open, install FUSE 2 first: `sudo apt install libfuse2` on Ubuntu 22.04, `sudo apt install libfuse2t64` on 24.04 and newer. GNOME needs the AppIndicator extension to show the tray icon.
 
-On first run, Yogurt downloads the models it needs. Windows and Linux also check transcription speed and stop setup if the computer cannot keep up. Recording works as soon as setup finishes. The notes model keeps downloading in the background, and notes and questions work offline once it's in. Calendar access and speaker names from calls are available on Mac only.
+On first run, Yogurt downloads the models it needs. Windows and Linux also check transcription speed; a computer that can't transcribe live still records, and its meetings are transcribed right after they end. Where only a small speech model keeps up live, meetings in other languages are transcribed right after they end with a better one. Recording works as soon as setup finishes. The notes model keeps downloading in the background, and notes and questions work offline once it's in. On a Mac, Yogurt reads your calendar with the system's calendar permission; on Windows and Linux, you connect a private calendar link instead. Speaker names come from the call window of Zoom, Teams or Meet on all three.
 
 ## Mac permissions
 
@@ -23,6 +23,20 @@ The other permissions are optional:
 - **Accessibility:** read speaker names from supported call apps.
 
 If a permission is off, use its button in Yogurt's Settings to open the right system pane. After changing it, return to Yogurt. Recording always waits for your click.
+
+## Linux: Bluetooth headsets
+
+With PipeWire, a Bluetooth headset switches from music mode to hands-free mode when an app records from its microphone. The headset's sound output is rebuilt during the switch, so the call app can lose its devices for a moment, and both sides sound lower quality while hands-free is on. Yogurt keeps recording through the switch.
+
+If your call keeps dropping its devices, turn the automatic switch off and use your computer's built-in microphone. Create `~/.config/wireplumber/wireplumber.conf.d/51-no-bt-autoswitch.conf` with:
+
+```
+wireplumber.settings = {
+  bluetooth.autoswitch-to-headset-profile = false
+}
+```
+
+Then run `systemctl --user restart wireplumber` and reconnect the headset. This is for WirePlumber 0.5 and newer (`wireplumber --version`). On 0.4, set `["media-role.use-headset-profile"] = false` in `bluetooth_policy.policy` in a copy of `policy.lua.d/10-default-policy.lua` under `~/.config/wireplumber/`.
 
 ## Privacy
 
@@ -50,9 +64,13 @@ Import a backup from the same section. It adds meetings that are missing and lea
 
 ## Connect an AI app
 
-In **Settings → AI apps**, turn on access, copy the helper command, and add it as a local MCP server in your AI app. MCP lets that app read your meetings, notes and transcripts; it cannot change them. Yogurt does not edit the other app's configuration.
+In **Settings → AI apps**, turn on access, copy the helper command, and add it as a local MCP server in your AI app. MCP lets that app read your meetings, notes and transcripts. It can make changes (filing, renaming, notes, recording and a few settings) only if you also turn on **Let AI apps make changes**, which is off by default; it can never delete meetings for good or change privacy settings. Yogurt does not edit the other app's configuration.
 
 Access is off by default. A connected AI app may send what it reads to its own online model. Turn access off in Yogurt to stop further reads.
+
+## Dictation
+
+Mac and Windows. Turn on **Settings → Dictation**, then press the shortcut (⌘⇧Space on a Mac, Ctrl+Shift+Space on Windows) in any app and hold it while you talk, or tap it to start and again to stop. Yogurt types what you said where you were typing, with the same speech model your meetings use, and keeps a list of what you dictated in Settings. Press Escape twice to cancel. Names and words you added in Language settings are spelled your way. On a Mac, Yogurt needs Accessibility to paste for you; until it has it, you can copy your words from Recent dictations. Nothing you say leaves your computer. Not available on Linux.
 
 ## Uninstall
 
@@ -63,3 +81,5 @@ Removing the app keeps your data. To remove that too, export a backup if you wan
 ## Report a problem
 
 [Open a GitHub issue](https://github.com/FrigadeHQ/yogurt/issues) with your operating system, Yogurt version, what you did, what you expected and what happened. Leave private meeting content out of screenshots and reports.
+
+Yogurt keeps a log on your computer, in the `logs` folder inside the Yogurt data folder listed above: `main.log` is the newest, and `main.old.log` holds what came before it. Attaching both helps a lot.

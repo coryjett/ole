@@ -4,6 +4,7 @@ import { statfs } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import type { Fetch } from './proxyFetch'
 
 export class DiskSpaceError extends Error {
   name = 'DiskSpaceError'
@@ -28,7 +29,7 @@ const DISK_HEADROOM_GB = 10
 
 // plain names only: no "..", no leading dot or slash. Nested parts allowed for model folders
 const SAFE_PART = /^(?!\.)[\w.-]+$/
-const SAFE_URL_NAME = /^[\w.-]+\.(gguf|bin)$/
+const SAFE_URL_NAME = /^[\w.-]+\.(gguf|bin|onnx)$/
 
 /** Throws on anything that could leave the models folder */
 export function safeRelPath(p: string): string {
@@ -37,7 +38,7 @@ export function safeRelPath(p: string): string {
   return p
 }
 
-/** Local file name for a model URL. Throws on anything that isn't a plain `.gguf` or `.bin` name. */
+/** Local file name for a model URL. Throws on anything that isn't a plain `.gguf`, `.bin` or `.onnx` name. */
 export function fileNameFor(url: string): string {
   const name = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '')
   if (!SAFE_URL_NAME.test(name) || name.startsWith('.')) throw new Error(`Unsafe model file name: ${name}`)
@@ -90,7 +91,7 @@ export async function retryStalled(
 }
 
 /** Downloads into `<file>.part` and renames when whole; a later attempt continues from the part with a Range request. */
-export async function fetchResumable(url: string, path: string, onProgress: (p: Progress) => void, signal: AbortSignal, progressed: () => void, fetchFn: typeof fetch = fetch) {
+export async function fetchResumable(url: string, path: string, onProgress: (p: Progress) => void, signal: AbortSignal, progressed: () => void, fetchFn: Fetch = fetch) {
   const part = path + '.part'
   mkdirSync(dirname(path), { recursive: true })
   const have = existsSync(part) ? statSync(part).size : 0
@@ -114,9 +115,33 @@ export async function fetchResumable(url: string, path: string, onProgress: (p: 
   renameSync(part, path)
 }
 
-export const realDeps: DownloadDeps = {
+/**
+ * Why a download failed, for main.log: the host, the message and the error codes under it ("fetch failed" alone says
+ * nothing). Never the address itself: a download is sent on to addresses that carry a signature.
+ */
+export function describeFailure(url: string, err: unknown): string {
+  let host = '?'
+  try { host = new URL(url).host } catch { /* no host to name */ }
+  const parts: string[] = []
+  for (let e: unknown = err, depth = 0; e != null && depth < 4; depth++) {
+    const code = (e as { code?: unknown }).code
+    const msg = (e instanceof Error ? e.message : String(e)).replace(/https?:\/\/([^\s/?#]+)\S*/g, '$1')
+    parts.push(typeof code === 'string' && !msg.includes(code) ? `${msg} [${code}]` : msg)
+    e = e instanceof Error ? e.cause : undefined
+  }
+  return `${host}: ${parts.join(' <- ')}`
+}
+
+/** fetchFn: how a file is asked for (index.ts gives the one that goes through the system proxy when there is one) */
+export const downloadDeps = (fetchFn: Fetch = fetch): DownloadDeps => ({
   async download(url, dir, fileName, onProgress, signal) {
-    await retryStalled((attemptSignal, progressed) => fetchResumable(url, join(dir, fileName), onProgress, attemptSignal, progressed), { signal })
+    try {
+      await retryStalled((attemptSignal, progressed) => fetchResumable(url, join(dir, fileName), onProgress, attemptSignal, progressed, fetchFn), { signal })
+    } catch (err) {
+      // a download stopped by the person is not a failure
+      if (!signal?.aborted) console.warn('DOWNLOAD', `${fileName} did not download from ${describeFailure(url, err)}`)
+      throw err
+    }
   },
   hashFile: (path) => new Promise((resolve, reject) => {
     const h = createHash('sha256')
@@ -127,13 +152,21 @@ export const realDeps: DownloadDeps = {
     const s = await statfs(dir)
     return (s.bavail * s.bsize) / 1e9
   },
-}
+})
+export const realDeps: DownloadDeps = downloadDeps()
 
 export async function ensureFile(opts: EnsureOpts, deps: DownloadDeps = realDeps): Promise<string> {
   opts.signal?.throwIfAborted()
   const fileName = safeRelPath(opts.fileName ?? fileNameFor(opts.url))
   const path = join(opts.dir, fileName)
   if (isVerified(opts.dir, fileName, opts.sha256)) return path
+  // already here without its marker (put there by hand, or a marker lost): checked once, then kept. A blocked
+  // download (HTTP 403 behind a proxy) must not stop setup when the right file is in place (#233)
+  if (existsSync(path) && (await deps.hashFile(path)) === opts.sha256) {
+    opts.signal?.throwIfAborted()
+    writeFileSync(marker(opts.dir, fileName), opts.sha256)
+    return path
+  }
 
   const free = await deps.freeDiskGB(opts.dir)
   const need = opts.sizeGB - partialDownloadGB(opts.dir, fileName) + DISK_HEADROOM_GB - free

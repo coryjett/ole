@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Search, X } from './Icons'
 import { t } from '../../../shared/i18n'
 import { stepTranscriptMatch, transcriptMatchIndex, transcriptFindScrollTop, type TranscriptMatch } from '../../../shared/transcriptFind'
 import { useLanguage } from '../i18n'
@@ -10,8 +10,9 @@ import { transcriptFindRanges } from '../transcriptFindRanges'
 
 type Props = {
   lines: ReadonlyArray<{ track: string; startMs: number; text: string }>
-  list: RefObject<HTMLOListElement | null>
+  list: RefObject<HTMLElement | null>
   active: boolean
+  pageScroll?: boolean
   playbackInset: number
   /** called before find scrolls the list itself, so the player can tell it from the person's own scroll */
   beforeScroll?: () => void
@@ -21,7 +22,7 @@ type Props = {
 }
 
 /** Search owns its state and paints native text ranges; keystrokes never redraw the transcript. */
-export function TranscriptFind({ lines, list, active, playbackInset, beforeScroll, onFinding, toolbar, onClose }: Props) {
+export function TranscriptFind({ lines, list, active, pageScroll = false, playbackInset, beforeScroll, onFinding, toolbar, onClose }: Props) {
   useLanguage()
   const countId = useId(), fieldId = useId()
   const [open, setOpen] = useState(false), [query, setQuery] = useState('')
@@ -94,13 +95,14 @@ export function TranscriptFind({ lines, list, active, playbackInset, beforeScrol
     if (reveal.current && range && el) {
       const r = range.getBoundingClientRect(), box = el.getBoundingClientRect()
       const field = input.current?.getBoundingClientRect()
-      const top = field && field.bottom > box.top && r.right > field.left && r.left < field.right ? field.bottom + 8 : box.top
+      const pinned = box.top + (pageScroll ? parseFloat(getComputedStyle(el).scrollPaddingTop) || 0 : 0)
+      const top = field && field.bottom > pinned && r.right > field.left && r.left < field.right ? field.bottom + 8 : pinned
       const target = transcriptFindScrollTop(r, { top, bottom: box.bottom - playbackInset, scrollTop: el.scrollTop })
       if (r.height && target !== null) { beforeScroll?.(); el.scrollTo({ top: target, behavior: scrollBehavior() }) }
     }
     reveal.current = false
     return () => { if (CSS.highlights.get('transcript-find-current') === highlight) CSS.highlights.delete('transcript-find-current') }
-  }, [ranges, index, selected, navigation, active, playbackInset, list, found.query, query])
+  }, [ranges, index, selected, navigation, active, pageScroll, playbackInset, list, found.query, query])
 
   useEffect(() => {
     if (!active) return
@@ -111,6 +113,8 @@ export function TranscriptFind({ lines, list, active, playbackInset, beforeScrol
         if (event.code === 'KeyF') show()
         else if (searching) move(event.shiftKey ? -1 : 1)
       } else if (event.key === 'Escape' && open && (controlRef.current?.contains(event.target as Node) || list.current?.contains(event.target as Node))) {
+        // The page scroller also contains metadata menus, which own their Escape.
+        if ((event.target as Element | null)?.closest?.('[role="menu"], [role="dialog"]')) return
         event.preventDefault(); event.stopPropagation(); close()
       }
     }
@@ -121,10 +125,10 @@ export function TranscriptFind({ lines, list, active, playbackInset, beforeScrol
   const control = <div ref={controlRef} className="transcript-toolbar"><div className="transcript-find" data-open={open} onBlur={event => {
     if (open && !event.currentTarget.contains(event.relatedTarget) && !searching) { setOpen(false); onFinding(false) }
   }}>
-    <button ref={trigger} type="button" data-testid="transcript-find-open" className="ghost-btn transcript-find-trigger" aria-label={t('Search the transcript')} title={`${t('Search the transcript')} (${keys('⌘F')})`} aria-expanded={open} aria-hidden={open} aria-controls={fieldId} tabIndex={open ? -1 : 0} onClick={show}><Search size={14} strokeWidth={1.75} aria-hidden="true" /></button>
+    <button ref={trigger} type="button" data-testid="transcript-find-open" className="ghost-btn transcript-find-trigger" aria-label={t('Search the transcript')} title={`${t('Search the transcript')} (${keys('⌘F')})`} aria-expanded={open} aria-hidden={open} aria-controls={fieldId} tabIndex={open ? -1 : 0} onClick={show}><Search size={14} aria-hidden="true" /></button>
     <div id={fieldId} className="transcript-find-clip" inert={!open} aria-hidden={!open}>
       <div className="transcript-search-field">
-        <Search size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-muted" />
+        <Search size={14} aria-hidden="true" className="shrink-0 text-muted" />
         <input ref={input} data-testid="transcript-search" value={query} onChange={event => { reveal.current = true; setSelected(null); setQuery(event.target.value) }} onKeyDown={event => {
           if (event.nativeEvent.isComposing) return
           if (event.key === 'Enter') { event.preventDefault(); move(event.shiftKey ? -1 : 1) }
@@ -137,11 +141,11 @@ export function TranscriptFind({ lines, list, active, playbackInset, beforeScrol
           <span id={countId} data-testid="transcript-find-count" role="status" aria-live="polite" aria-atomic="true">{searching ? matches.length ? t('{current} of {count}', { current: index + 1, count: matches.length }) : t('No matches') : ''}</span>
         </span>
         <span className="transcript-find-arrows">
-          <button type="button" data-testid="transcript-find-previous" className="ghost-btn workspace-icon" disabled={!matches.length} aria-label={t('Previous match')} title={`${t('Previous match')} (⇧Enter · ${keys('⇧⌘G')})`} aria-keyshortcuts={`Shift+Enter ${onMac() ? 'Meta' : 'Control'}+Shift+G`} onClick={() => move(-1)}><ChevronUp size={14} strokeWidth={1.75} aria-hidden="true" /></button>
-          <button type="button" data-testid="transcript-find-next" className="ghost-btn workspace-icon" disabled={!matches.length} aria-label={t('Next match')} title={`${t('Next match')} (Enter · ${keys('⌘G')})`} aria-keyshortcuts={`Enter ${onMac() ? 'Meta' : 'Control'}+G`} onClick={() => move(1)}><ChevronDown size={14} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button type="button" data-testid="transcript-find-previous" className="ghost-btn workspace-icon" disabled={!matches.length} aria-label={t('Previous match')} title={`${t('Previous match')} (⇧Enter · ${keys('⇧⌘G')})`} aria-keyshortcuts={`Shift+Enter ${onMac() ? 'Meta' : 'Control'}+Shift+G`} onClick={() => move(-1)}><ChevronUp size={14} aria-hidden="true" /></button>
+          <button type="button" data-testid="transcript-find-next" className="ghost-btn workspace-icon" disabled={!matches.length} aria-label={t('Next match')} title={`${t('Next match')} (Enter · ${keys('⌘G')})`} aria-keyshortcuts={`Enter ${onMac() ? 'Meta' : 'Control'}+G`} onClick={() => move(1)}><ChevronDown size={14} aria-hidden="true" /></button>
         </span>
         </span>
-        <button type="button" data-testid="transcript-find-close" className="ghost-btn workspace-icon transcript-find-close" aria-label={t('Close')} title={`${t('Close')} (Esc)`} aria-keyshortcuts="Escape" onClick={close}><X size={14} strokeWidth={1.75} aria-hidden="true" /></button>
+        <button type="button" data-testid="transcript-find-close" className="ghost-btn workspace-icon transcript-find-close" aria-label={t('Close')} title={`${t('Close')} (Esc)`} aria-keyshortcuts="Escape" onClick={close}><X size={14} aria-hidden="true" /></button>
         </span>
       </div>
     </div>

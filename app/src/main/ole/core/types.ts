@@ -245,8 +245,11 @@ export type OleLiveState = {
   matched?: boolean
   /** who the matched briefing is for: the matched record, else the focus or meeting title it was prepared for (#138) */
   matchedName?: string | null
-  /** names the other side said that resolved to a record, in the order heard, while the call is unmatched (#126) */
-  subjectCandidates?: Array<{ name: string; resolved: true }>
+  /**
+   * names the other side said that resolved to a record, in the order heard, while the call is unmatched (#126); on an
+   * internal meeting, the record its title matched comes first (from: 'title'), offered rather than used
+   */
+  subjectCandidates?: Array<{ name: string; resolved: true; from?: 'title' }>
   /** who Ole prepared this call for from the conversation: a name the user chose, or one Ole picked itself (auto) (#126) */
   subject?: { name: string; auto: boolean } | null
   /**

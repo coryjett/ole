@@ -36,7 +36,9 @@ if [ "${OLE_SKIP_BUILD:-0}" != 1 ]; then
 fi
 grep -q "^version: $VERSION\$" dist/latest-mac.yml || { echo "dist/latest-mac.yml is not for $VERSION; rebuild" >&2; exit 1; }
 git fetch -q origin main
-gh release create "$TAG" --repo "$REPO" --draft --target "$(git rev-parse origin/main)" --title "Ole $VERSION" $PRE --notes "${OLE_NOTES:-Ole $VERSION}" \
+# the commit the tag points at: main by default; a release candidate built from a branch passes OLE_RELEASE_TARGET
+TARGET=${OLE_RELEASE_TARGET:-$(git rev-parse origin/main)}
+gh release create "$TAG" --repo "$REPO" --draft --target "$TARGET" --title "Ole $VERSION" $PRE --notes "${OLE_NOTES:-Ole $VERSION}" \
   dist/latest-mac.yml dist/Ole-*.dmg dist/Ole-*.zip dist/*.blockmap
 if ! node scripts/release-check.mjs verify "$TAG" "$IDENTITY" "$REPO"; then
   gh release delete "$TAG" --repo "$REPO" --yes

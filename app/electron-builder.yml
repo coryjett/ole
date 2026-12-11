@@ -21,21 +21,24 @@ files:
   - package.json
 extraResources:
   # the helpers (scripts/native.mjs): on a Mac native.sh's calendar, call detection and names in calls, recording,
-  # speech to text; on Windows and Linux the Rust recorder, system helper and AI apps relay, and whisper-server
+  # speech to text; on Windows and Linux the Rust recorder, system helper and AI apps relay, and whisper-server and parakeet-server
   - from: resources/bin
     to: bin
   # Silero VAD for whisper-server (native.sh or whisper-build.mjs fetch it, checked against its sha256)
   - from: resources/vad
     to: vad
   # the Mac's menu bar icon (tray.ts reads it from Resources; @2x is picked up next to it)
-  - from: resources/tray.png
-    to: tray.png
-  - from: resources/tray@2x.png
-    to: tray@2x.png
-  # licenses of things bundled or downloaded: fonts, whisper.cpp, Silero VAD, libopus, the native recorders' crates,
-  # whisper-server's headers, animate-ui and the CUDA runtime
+  - { from: resources, to: ., filter: ["tray.png", "tray@2x.png", "tray-titled.png", "tray-titled@2x.png"] }
+  # licenses of things bundled or downloaded: fonts, whisper.cpp, Silero VAD, Parakeet and TitaNet (CC BY 4.0, with their credits), sherpa-onnx and ONNX Runtime, libopus, the native recorders' crates,
+  # whisper-server's headers, animate-ui, the CUDA runtime and the echo canceller (webrtcaec3.js)
   - from: resources/licenses
     to: licenses
+  # the speed check's clip (src/main/asr/speedCheck.ts): Windows and Linux time their speech models on it, and every
+  # system tries Parakeet on it before using it
+  - { from: resources/speed, to: speed }
+  # dictation's start and done sounds (scripts/dictation-sounds.py makes them): the Mac and Windows helpers play them
+  # from here, and the app reads the start one to take its echo out of the recording (src/main/dictation/startCue.ts)
+  - { from: resources/sounds, to: sounds }
   # the Mac's About window shows Resources/Credits.html under the version, with its link
   - from: resources/about/Credits.html
     to: Credits.html
@@ -48,14 +51,18 @@ electronFuses:
   enableNodeCliInspectArguments: false
   onlyLoadAppFromAsar: true
   enableEmbeddedAsarIntegrityValidation: true
-# Linux: `yogurt` becomes a launcher that starts Electron on X11 on a Wayland desktop (build/linux-launcher.sh)
-afterPack: scripts/linux-launcher.cjs
+# Mac gets its own executable UUID before signing; Linux gets its X11 launcher.
+afterPack: scripts/after-pack.cjs
 asarUnpack:
   # the notes model's engine loads native binaries; they can't run from inside the asar archive
   - "**/node_modules/node-llama-cpp/**"
   - "**/node_modules/@node-llama-cpp/**"
   # Ole #201: the encrypted database's SQLite (an N-API prebuild, one per platform, the same for Node and Electron)
   - "**/node_modules/better-sqlite3-multiple-ciphers/prebuilds/**"
+  # telling voices apart after a meeting (src/main/voices): sherpa-onnx's addon and its onnxruntime libraries load
+  # from disk too. On a Mac they are signed with the app (every binary in the bundle is); on Windows as .node and .dll (signExts)
+  - "**/node_modules/sherpa-onnx-node/**"
+  - "**/node_modules/sherpa-onnx-*/**"
 # Ole #201: better-sqlite3-multiple-ciphers ships prebuilt N-API binaries for every platform (no gypfile, no install
 # script); never rebuild it against Electron's headers
 npmRebuild: false
@@ -70,6 +77,8 @@ mac:
     # Ole #201: only the Apple Silicon SQLite binary; not its C sources
     - "!**/node_modules/better-sqlite3-multiple-ciphers/prebuilds/{linux,win32,darwin-x64}*"
     - "!**/node_modules/better-sqlite3-multiple-ciphers/{deps,src}/**"
+    # and only the Apple Silicon build of sherpa-onnx (telling speakers apart)
+    - "!**/node_modules/sherpa-onnx-{linux,win,darwin-x64}*/**"
   artifactName: Ole-mac-${arch}.${ext}
   target:
     - target: dmg
@@ -94,12 +103,17 @@ mac:
     NSCalendarsFullAccessUsageDescription: ¡ole! reads your calendar to name your notes after the meeting and to know who is in it. Nothing leaves your Mac.
     NSCalendarsUsageDescription: ¡ole! reads your calendar to name your notes after the meeting and to know who is in it. Nothing leaves your Mac.
     NSAppleEventsUsageDescription: ¡ole! checks the browser tab's name to tell when you're in a call, and pauses your music while it records.
+    # macOS 15 and later ask before an app can be found on the local network (Bonjour), which the iPhone app needs
+    NSLocalNetworkUsageDescription: ¡ole! lets your iPhone find this computer on your Wi-Fi so your notes can sync. Nothing goes through the internet.
+    NSBonjourServices:
+      - _yogurt._tcp
     # Electron's own defaults ("This app needs access to..."): Yogurt never asks for these, so plain words instead
     NSCameraUsageDescription: ¡ole! doesn't use the camera.
     NSBluetoothAlwaysUsageDescription: ¡ole! doesn't use Bluetooth.
     NSBluetoothPeripheralUsageDescription: ¡ole! doesn't use Bluetooth.
   # signs with the Developer ID certificate in the keychain (or CSC_LINK on CI); notarized by scripts/release-mac.sh or CI
-# Windows and Linux: unsigned, built by .github/workflows/preview.yml (by hand, or for a release from release.yml).
+# Windows and Linux: built by .github/workflows/preview.yml (by hand, or for a release from release.yml); a release's
+# Windows build is signed with Azure Artifact Signing when the repository's Azure settings are present.
 win:
   # a platform's files list replaces the one above, so it repeats it
   files:
@@ -111,11 +125,10 @@ win:
     # Ole #201: only the x64 Windows SQLite binary; not its C sources
     - "!**/node_modules/better-sqlite3-multiple-ciphers/prebuilds/{linux,darwin,win32-arm64}*"
     - "!**/node_modules/better-sqlite3-multiple-ciphers/{deps,src}/**"
+    - "!**/node_modules/sherpa-onnx-{linux,darwin,win-arm64,win-ia32}*/**"
   # added to the extra resources above (unlike files, these merge): the word list for lowercase respelling (scripts/native.mjs; a Mac has its own)
   extraResources:
     - { from: resources/dict, to: dict }
-    # the speed check's clip (src/main/asr/speedCheck.ts): a Mac never times its speech model
-    - { from: resources/speed, to: speed }
     # the tray's colour icons (tray.ts; @2x next to them), a Mac uses its template tray.png
     - { from: resources, to: ., filter: ["tray-color*.png", "tray-recording*.png"] }
   artifactName: Yogurt-windows-${arch}.${ext}
@@ -127,7 +140,13 @@ win:
       arch: [x64]
   icon: build/icon.png
 nsis:
-  oneClick: true
+  # an installer with pages (not one click): where Yogurt goes, then where its AI models go (build/installer.nsh), for a
+  # small C: drive. Still per user, no admin prompt; updates install silently as before. The include also carries on
+  # when an update's old uninstaller fails (#126)
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  allowElevation: false
+  include: build/installer.nsh
   perMachine: false
   # never true: uninstalling would delete every meeting, transcript and recording with the models
   deleteAppDataOnUninstall: false
@@ -141,15 +160,16 @@ linux:
     # Ole #201: only the x64 glibc Linux SQLite binary; not its C sources
     - "!**/node_modules/better-sqlite3-multiple-ciphers/prebuilds/{darwin,win32,linuxmusl,linux-arm64}*"
     - "!**/node_modules/better-sqlite3-multiple-ciphers/{deps,src}/**"
+    - "!**/node_modules/sherpa-onnx-{darwin,win,linux-arm64}*/**"
   # the default comes from the package name, which isn't a good file name
   executableName: yogurt
   # added to the extra resources above (unlike files, these merge): the word list for lowercase respelling (scripts/native.mjs; a Mac has its own)
   extraResources:
     - { from: resources/dict, to: dict }
-    # the speed check's clip (src/main/asr/speedCheck.ts): a Mac never times its speech model
-    - { from: resources/speed, to: speed }
     # the tray's colour icons (tray.ts; @2x next to them), a Mac uses its template tray.png
     - { from: resources, to: ., filter: ["tray-color*.png", "tray-recording*.png"] }
+    # the window's own icon (index.ts linuxWindowIcon): the dock shows it when no installed .desktop file names one
+    - { from: build/icons/256x256.png, to: icon.png }
   artifactName: Yogurt-linux-${arch}.${ext}
   target:
     - target: AppImage

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 const main = join(import.meta.dirname, '../out/main/index.js')
 const zoom = { bundleId: 'us.zoom.xos', name: 'zoom.us' }
 
-/** askFirst: "Finish recording when the call ends" off, so the end of a call asks (autoStop.spec.ts has it on) */
+/** askFirst: "Stop recording when the call ends" off, so the end of a call asks (autoStop.spec.ts has it on) */
 async function launch(o: { askFirst?: boolean; background?: boolean } = {}) {
   const userData = mkdtempSync(join(tmpdir(), 'yogurt-e2e-'))
   if (o.askFirst) writeFileSync(join(userData, 'settings.json'), JSON.stringify({ stopWhenCallEnds: false }))
@@ -30,7 +30,7 @@ const card = async (app: ElectronApplication): Promise<Page> => {
 }
 const event = () => {
   const start = Date.now() - 60_000
-  return { id: 'ev1', title: 'Design review', start, end: start + 30 * 60_000, attendees: [{ name: 'Ann Lee', email: 'ann@example.com' }], url: 'https://zoom.us/j/1' }
+  return { id: 'ev1', title: 'Design review', start, end: start + 30 * 60_000, attendees: [{ name: 'Guest', email: 'guest@example.test' }], url: 'https://zoom.us/j/1' }
 }
 
 test('a call starts: the card offers notes, and Take notes opens the meeting recording', async () => {
@@ -43,7 +43,7 @@ test('a call starts: the card offers notes, and Take notes opens the meeting rec
     await expect(p.getByTestId('prompt-title')).toHaveCSS('font-size', '12px')
     await expect(p.getByTestId('prompt-take-notes')).toHaveText('Start recording')
     await expect(p.getByTestId('prompt-take-notes')).not.toHaveClass(/primary/)
-    await expect(p.getByTestId('prompt-title')).toHaveText('Zoom call')
+    await expect(p.getByTestId('prompt-title')).toHaveText('Design review')
     await p.getByTestId('prompt-take-notes').click()
     await expect(page.getByTestId('note-title')).toHaveText('Design review')
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
@@ -62,7 +62,7 @@ test('a call with no event is named after the app', async () => {
   } finally { await app.close() }
 })
 
-test('the compact start offer follows appearance and dismisses only after twelve idle seconds', async () => {
+test('the compact start offer follows appearance and stays open after interaction', async () => {
   const { app, page } = await launch()
   try {
     await page.evaluate(() => window.yogurt.settings.setTheme('light'))
@@ -87,11 +87,31 @@ test('the compact start offer follows appearance and dismisses only after twelve
     await p.clock.fastForward(20_000)
     expect(p.isClosed()).toBe(false)
     await p.getByTestId('prompt-take-notes').evaluate(el => (el as HTMLElement).blur())
-    await p.clock.fastForward(11_900)
+    await p.clock.fastForward(60_000)
     expect(p.isClosed()).toBe(false)
-    await p.clock.fastForward(101)
+    await expect(p.getByTestId('prompt')).toHaveAttribute('data-paused', 'true')
+    await expect(p.getByTestId('prompt-countdown')).toHaveCSS('opacity', '0')
+    await p.getByTestId('prompt-close').click()
     await expect.poll(() => p.isClosed()).toBe(true)
     await signals(app, { micApps: [zoom], events: [event()] })
+    expect(app.windows().filter(w => w.url().includes('#prompt'))).toHaveLength(0)
+  } finally { await app.close() }
+})
+
+test('an untouched start offer dismisses after twelve seconds and stays quiet for that meeting', async () => {
+  const { app } = await launch()
+  try {
+    const ev = event()
+    await signals(app, { micApps: [zoom], events: [ev] })
+    const p = await card(app)
+    await p.mouse.move(-10, -10)
+    await p.clock.install({ time: 0 }); await p.clock.pauseAt(60_000); await p.reload()
+    await expect(p.getByTestId('prompt')).toHaveAttribute('data-paused', 'false')
+    await p.clock.fastForward(11_999)
+    expect(p.isClosed()).toBe(false)
+    await p.clock.fastForward(1)
+    await expect.poll(() => p.isClosed()).toBe(true)
+    await signals(app, { micApps: [zoom], events: [ev] })
     expect(app.windows().filter(w => w.url().includes('#prompt'))).toHaveLength(0)
   } finally { await app.close() }
 })
@@ -152,31 +172,5 @@ test('when the call ends the card asks, and Stop stops the meeting; Keep going w
     const q = await card(app)
     await q.getByTestId('prompt-stop').click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', /^(stopped|done)$/)
-  } finally { await app.close() }
-})
-
-test('the window is away: clicking the "Take notes?" notification starts the notes and opens them; the stop one stops', async () => {
-  const { app, page } = await launch({ askFirst: true, background: true })
-  const notice = () => app.evaluate(() => (globalThis as unknown as { __fake__: { notice(): unknown } }).__fake__.notice()) as Promise<{ title: string; body: string } | null>
-  const clickNotice = () => app.evaluate(() => (globalThis as unknown as { __fake__: { noticeClick(): void } }).__fake__.noticeClick())
-  try {
-    // test runs keep the window hidden: away, as far as Yogurt can tell
-    await signals(app, { micApps: [zoom], events: [event()] })
-    await card(app)
-    await expect.poll(notice).toEqual({ title: 'Take notes?', body: 'Design review' })
-    await clickNotice()
-    await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
-    await expect(page.getByTestId('note-title')).toHaveText('Design review')
-    // the card closed with it
-    await expect.poll(() => app.windows().filter((w) => !w.isClosed() && w.url().includes('#prompt')).length).toBe(0)
-    expect(await notice()).toBeNull()
-    // the call ends quietly: the stop card and its notification
-    await app.evaluate(() => (globalThis as any).__fake__.silence(60_000))
-    await signals(app, { micApps: [], events: [event()] })
-    await advance(app, 31_000)
-    await expect.poll(notice).toMatchObject({ title: 'Stop recording?' })
-    await clickNotice()
-    await expect(page.getByTestId('note-state')).not.toHaveAttribute('data-state', 'recording')
-    expect(await notice()).toBeNull()
   } finally { await app.close() }
 })

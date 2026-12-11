@@ -50,11 +50,12 @@ export function subjectTerms(o: {
 
 /**
  * Whether Ole should now prepare for the first resolved name by itself (pure): a minute after it resolved, only when
- * the user has chosen nothing, Ole hasn't already done so this call, the briefing is still unmatched and no Prepare is
- * running.
+ * the user has chosen nothing, Ole hasn't already done so this call, the briefing is still unmatched, no Prepare is
+ * running and the meeting is not internal (every attendee on the person's own domain: a name heard there is talked
+ * about, not met, so it is only offered as a choice).
  */
-export function autoPickDue(o: { firstResolvedAt: number | null; now: number; chosen: boolean; autoPicked: boolean; matched: boolean; preparing: boolean; afterMs?: number }): boolean {
-  if (o.firstResolvedAt === null || o.chosen || o.autoPicked || o.matched || o.preparing) return false
+export function autoPickDue(o: { firstResolvedAt: number | null; now: number; chosen: boolean; autoPicked: boolean; matched: boolean; preparing: boolean; internal?: boolean; afterMs?: number }): boolean {
+  if (o.firstResolvedAt === null || o.chosen || o.autoPicked || o.matched || o.preparing || o.internal) return false
   return o.now - o.firstResolvedAt >= (o.afterMs ?? SUBJECT_AUTO_PICK_MS)
 }
 

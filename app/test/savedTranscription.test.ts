@@ -1,7 +1,12 @@
-import {afterEach,beforeEach,expect,it,vi} from 'vitest'
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {openStore,type Store} from '../src/main/store'
 import {createSavedTranscriptions} from '../src/main/savedTranscription'
 import {feedRecording} from '../src/main/asr/backfill'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {renderToStaticMarkup} from 'react-dom/server'
+import {noteTranscriptNotice,TranscriptionNotice} from '../src/renderer/src/components/Transcription'
 let store:Store,model=true,recording=false
 const transcribe=vi.fn(),summarize=vi.fn(),changed=vi.fn()
 let jobs:ReturnType<typeof createSavedTranscriptions>
@@ -74,4 +79,118 @@ it('cancelling a queued replacement also restores whether the original was parti
 it('retains a complete original when a replacement finishes without usable words',async()=>{
  const id=note().id;store.addSegments([line(id,0,300,'Original')]);await jobs.start(id,true)
  await vi.waitFor(()=>expect(jobs.owns(id)).toBe(false));expect(store.segments(id).map(l=>l.text)).toEqual(['Original']);expect(store.meeting(id)?.transcriptionAgain).not.toBe(true);expect(summarize).not.toHaveBeenCalled()
+})
+
+it('rewrites the notes of a phone recording once its transcript is replaced, then never again over them',async()=>{
+ const id=note().id;store.addSegments([line(id,0,300,'Phone line')]);store.setNotes(id,{enhanced:'Phone draft'});store.updateMeeting(id,{sourceId:`phone-draft:${id}`})
+ transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{options.save([line(id,0,300,'Computer line')]);return true})
+ await jobs.start(id,true);await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('done'))
+ expect(store.segments(id).map(s=>s.text)).toEqual(['Computer line']);expect(summarize).toHaveBeenCalledExactlyOnceWith(id)
+ expect(store.meeting(id)?.sourceId).toBe(`phone:${id}`)
+ transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{options.save([line(id,0,300,'Again')]);return true})
+ await jobs.start(id,true);await vi.waitFor(()=>expect(store.segments(id)[0]?.text).toBe('Again'));expect(summarize).toHaveBeenCalledOnce()
+})
+
+it("a phone recording is transcribed in the language the phone said it was spoken in; other meetings follow the setting", async () => {
+ const phone=note().id;store.updateMeeting(phone,{language:'german',sourceId:`phone:${phone}`})
+ const other=note().id;store.updateMeeting(other,{language:'french'})
+ await jobs.start(phone);await vi.waitFor(()=>expect(store.meeting(phone)?.transcriptionState).toBe('done'))
+ await jobs.start(other);await vi.waitFor(()=>expect(store.meeting(other)?.transcriptionState).toBe('done'))
+ expect(transcribe.mock.calls[0][2].language).toBe('de')
+ expect(transcribe.mock.calls[1][2].language).toBeUndefined()
+})
+
+it('leaves a meeting alone while its live transcript is still being finished (#127)',async()=>{
+ const id=note().id;store.updateMeeting(id,{transcriptionPending:true});let live=true
+ jobs=createSavedTranscriptions({store,ready:()=>model,recording:()=>recording,live:()=>live,tracks:async()=>({them:(async function*(){yield new Float32Array(1600)})()}),transcribe,summarize,changed})
+ recording=true;await jobs.pump();recording=false;await jobs.pump()
+ expect(transcribe).not.toHaveBeenCalled();expect(store.meeting(id)?.transcriptionState).toBeUndefined()
+ live=false;await jobs.pump();await vi.waitFor(()=>expect(store.meeting(id)?.transcriptionState).toBe('done'))
+})
+it('clears a waiting label left on a meeting whose transcript is already done (#127)',async()=>{
+ const id=note().id;store.updateMeeting(id,{state:'done',transcriptionPending:false,transcriptionState:'waiting-recording'})
+ const upload=note().id;store.db.prepare('UPDATE meetings SET source=? WHERE id=?').run('audio-file',upload);store.updateMeeting(upload,{transcriptionPending:false,transcriptionState:'preparing'})
+ await jobs.pump()
+ expect(store.meeting(id)?.transcriptionState).toBeUndefined();expect(changed).toHaveBeenCalledWith(id)
+ expect(store.meeting(upload)?.transcriptionState).toBe('preparing')
+})
+
+
+it('does not spin while a live transcript is the only thing holding a queued meeting',async()=>{
+  const id=note().id
+  store.updateMeeting(id,{transcriptionPending:true,transcriptionState:'queued'})
+  const spy=vi.spyOn(store,'untranscribedMeetings')
+  const local=createSavedTranscriptions({store,ready:()=>true,recording:()=>false,live:()=>true,
+    tracks:async()=>({them:(async function*(){yield new Float32Array(1600)})()}),transcribe,summarize,changed})
+  await local.pump()
+  await new Promise(r=>setTimeout(r,30))
+  expect(transcribe).not.toHaveBeenCalled()
+  expect(spy.mock.calls.length).toBeLessThanOrEqual(2)
+  local.shutdown()
+})
+
+describe('a live transcript cut off by a quit or crash',()=>{
+ let dir:string,db:Store
+ const meeting=(daysAgo:number)=>{const startedAt=Date.now()-daysAgo*86_400_000;return db.createMeeting({title:'Standup',startedAt,endedAt:startedAt+100,state:'recording',attendees:[],eventId:null,app:null}).id}
+ /** the next launch, as main/index.ts does it: the store opened again, interrupted work marked, then the saved queue */
+ const launch=(o:{tracks?:()=>Promise<Record<string,AsyncIterable<Float32Array>>>}={})=>{
+  db.close();db=openStore(join(dir,'y.db'));db.markInterrupted()
+  return createSavedTranscriptions({store:db,ready:()=>model,recording:()=>recording,live:()=>false,tracks:o.tracks??(async()=>({them:(async function*(){yield new Float32Array(1600)})()})),transcribe,summarize,changed})
+ }
+ beforeEach(()=>{dir=mkdtempSync(join(tmpdir(),'yogurt-resume-'));db=openStore(join(dir,'y.db'))})
+ afterEach(()=>{db.close();rmSync(dir,{recursive:true,force:true})})
+ it('is finished once from where its lines end, after the recording in progress, and summarized from the whole of it',async()=>{
+  // as a quit leaves it: some lines, still pending, no job; and an earlier one the person stopped
+  const cut=meeting(2);db.updateMeeting(cut,{transcriptionPending:true});db.addSegments([line(cut,0,100,'Before the quit')])
+  const kept=meeting(3);db.updateMeeting(kept,{transcriptionPending:true,transcriptionState:'stopped'});db.addSegments([line(kept)])
+  const jobs=launch()
+  try {
+   // queued at once, so its summary waits for the whole transcript and the note says Transcribing… with Stop
+   expect(db.meeting(cut)).toMatchObject({state:'stopped',transcriptionState:'queued'})
+   recording=true;await Promise.all([jobs.pump(),jobs.pump()])
+   expect(transcribe).not.toHaveBeenCalled();expect(db.meeting(cut)?.transcriptionState).toBe('waiting-recording')
+   let release=()=>{}
+   transcribe.mockImplementationOnce(async(_id,_tracks,options)=>{expect(options.fromMs).toEqual({them:100});await new Promise<void>(r=>{release=r});db.addSegments([line(cut,100,200,'After the restart')]);return true})
+   recording=false;jobs.resume();await vi.waitFor(()=>expect(jobs.owns(cut)).toBe(true))
+   await Promise.all([jobs.pump(),jobs.start(cut)]);release()
+   await vi.waitFor(()=>expect(db.meeting(cut)?.transcriptionState).toBe('done'));await jobs.pump()
+   expect(transcribe).toHaveBeenCalledOnce();expect(transcribe.mock.calls[0][0]).toBe(cut)
+   expect(db.segments(cut).map(l=>l.text)).toEqual(['Before the quit','After the restart']);expect(summarize).toHaveBeenCalledExactlyOnceWith(cut)
+   expect(db.meeting(kept)).toMatchObject({transcriptionState:'stopped',transcriptionPending:true})
+  } finally {jobs.shutdown()}
+ })
+ it('one the person stopped stays stopped across restarts',async()=>{
+  const id=meeting(1);db.updateMeeting(id,{state:'stopped',transcriptionPending:true,transcriptionState:'stopped'});db.addSegments([line(id)])
+  for(let i=0;i<2;i++){const jobs=launch();await jobs.pump();jobs.shutdown()}
+  expect(transcribe).not.toHaveBeenCalled();expect(db.meeting(id)).toMatchObject({transcriptionState:'stopped',transcriptionPending:true})
+ })
+ it('with its audio gone, lands in the error state once instead of trying on every launch',async()=>{
+  const id=meeting(1);db.updateMeeting(id,{transcriptionPending:true});db.addSegments([line(id)])
+  const tracks=vi.fn(async()=>({}))
+  const quiet=vi.spyOn(console,'error').mockImplementation(()=>{})
+  try {
+   for(let i=0;i<2;i++){const jobs=launch({tracks});await jobs.pump();await jobs.pump();jobs.shutdown()}
+  } finally {quiet.mockRestore()}
+  expect(tracks).toHaveBeenCalledOnce();expect(transcribe).not.toHaveBeenCalled()
+  expect(db.meeting(id)).toMatchObject({transcriptionState:'error',transcriptionPending:true})
+ })
+ it("finishes only last week's on its own; an older one is stopped once, offers Continue and never runs by itself (Y690b)",async()=>{
+  const recent=meeting(2),old=meeting(10),silent=meeting(30)
+  for(const id of [recent,old,silent])db.updateMeeting(id,{transcriptionPending:true})
+  db.addSegments([line(recent,0,100,'Recent words'),line(old,0,100,'Old words')])
+  // silent: no lines, as a meeting recorded before transcripts were tracked is marked (#30); not a cut-off live
+  // transcript, so it is still transcribed once whatever its age
+  transcribe.mockImplementation(async(id,_tracks,options)=>{if(id===recent)expect(options.fromMs).toEqual({them:100});return true})
+  for(const restart of [1,2]){
+   const jobs=launch()
+   if(restart===1)expect([recent,old,silent].map(id=>db.meeting(id)?.transcriptionState)).toEqual(['queued','stopped',undefined])
+   await jobs.pump();await jobs.pump();jobs.shutdown()
+  }
+  expect(transcribe.mock.calls.map(c=>c[0])).toEqual([silent,recent])
+  expect(summarize.mock.calls.filter(c=>c[0]===recent)).toHaveLength(1)
+  expect(db.meeting(old)).toMatchObject({transcriptionState:'stopped',transcriptionPending:true})
+  const notice=noteTranscriptNotice(db.meeting(old)!,{recording:false,hasAudio:true,hasTranscript:true,run:()=>{},upload:()=>{}})!
+  const html=renderToStaticMarkup(TranscriptionNotice({notice,centered:false,hasLines:true}))
+  expect(html).toContain('Transcription stopped.');expect(html).toContain('Continue transcription</button>')
+ })
 })
