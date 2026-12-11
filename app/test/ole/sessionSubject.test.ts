@@ -203,6 +203,53 @@ describe('picking up the subject from the call (#126)', () => {
     s.meetingStopped(ID)
   })
 
+  it('an internal meeting whose title names a record gets no briefing for it: the record is offered as a choice', async () => {
+    const { createOleSession } = await import('../../src/main/ole/core/session')
+    const h = fakeHost()
+    h.host.meetingPeople = () => ({ attendees: [{ email: 'me@ourco.example' }, { email: 'colleague@ourco.example' }], ownEmails: ['me@ourco.example'] })
+    const s = createOleSession(h.host, { checkEveryMs: 0, autoEveryMs: 0, summaryEveryMs: 0 })
+    s.meetingStarted({ id: ID, title: 'Globex planning' })
+    await vi.waitFor(() => expect(s.handlers.state().subjectCandidates).toEqual([{ name: 'Globex', resolved: true, from: 'title' }]), { timeout: 3000 })
+    const st = s.handlers.state()
+    expect(st.matched).toBe(false)
+    expect(st.matchedName).toBeNull()
+    expect(st.prepared).toBeNull()
+    expect(st.subject).toBeNull()
+    // picking it is the person's choice: then the briefing is for it
+    const picked = await s.handlers.chooseSubject('Globex')
+    expect(picked.matched).toBe(true)
+    expect(picked.matchedName).toBe('Globex')
+    expect(picked.subject).toEqual({ name: 'Globex', auto: false })
+    s.meetingStopped(ID)
+  })
+
+  it('an internal meeting holds back the title match once its attendees fill in', async () => {
+    const { createOleSession } = await import('../../src/main/ole/core/session')
+    const h = fakeHost()
+    let people: People = null
+    h.host.meetingPeople = () => people
+    const s = createOleSession(h.host, { checkEveryMs: 0, autoEveryMs: 0, summaryEveryMs: 0 })
+    s.meetingStarted({ id: ID, title: 'Globex planning' })
+    await vi.waitFor(() => expect(s.handlers.state().matched).toBe(true), { timeout: 3000 })
+    people = { attendees: [{ email: 'colleague@ourco.example' }], ownEmails: ['me@ourco.example'] }
+    s.meetingRenamed({ id: ID, title: 'Globex planning' })
+    expect(s.handlers.state().matched).toBe(false)
+    expect(s.handlers.state().subjectCandidates).toEqual([{ name: 'Globex', resolved: true, from: 'title' }])
+    s.meetingStopped(ID)
+  })
+
+  it('a meeting with an outside attendee keeps the title match as its briefing', async () => {
+    const { createOleSession } = await import('../../src/main/ole/core/session')
+    const h = fakeHost()
+    h.host.meetingPeople = () => ({ attendees: [{ email: 'me@ourco.example' }, { email: 'buyer@globex.example' }], ownEmails: ['me@ourco.example'] })
+    const s = createOleSession(h.host, { checkEveryMs: 0, autoEveryMs: 0, summaryEveryMs: 0 })
+    s.meetingStarted({ id: ID, title: 'Globex planning' })
+    await vi.waitFor(() => expect(s.handlers.state().matched).toBe(true), { timeout: 3000 })
+    expect(s.handlers.state().matchedName).toBe('Globex')
+    expect(s.handlers.state().subjectCandidates).toEqual([])
+    s.meetingStopped(ID)
+  })
+
   it('one outside attendee is enough: Ole picks as before', async () => {
     const { s, advance } = await unmatchedCall({ attendees: [{ email: 'me@ourco.example' }, { email: 'colleague@ourco.example' }, { email: 'buyer@globex.example' }], ownEmails: ['me@ourco.example'] })
     s.segment({ meetingId: ID, track: 'them', text: 'We also talked to Globex about this', startMs: 1 })

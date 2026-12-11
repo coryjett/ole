@@ -75,6 +75,8 @@ function NameInput({ testId, placeholder, label, onSubmit, onCleared, disabled, 
 export function OleSubject({ state }: { state: OleLiveState }) {
   const [open, setOpen] = useState(false)
   const candidates = state.subjectCandidates ?? []
+  // an internal meeting's title match is offered on its own, apart from the names heard
+  const titled = candidates.filter(c => c.from === 'title'), heard = candidates.filter(c => c.from !== 'title')
   const unmatched = state.matched === false && !state.preparing
   const choose = (name: string) => { if (name) void window.yogurt.ole.chooseSubject(name) }
   const showInput = open || unmatched || candidates.length > 0
@@ -87,9 +89,14 @@ export function OleSubject({ state }: { state: OleLiveState }) {
     {unmatched && !state.blocked && <p data-testid="ole-unmatched" role="status" className="settings-description">Ole hasn't matched this call yet. It will pick up who it's with from the conversation.</p>}
     {state.subject && <p data-testid="ole-subject-updated" role="status" className="settings-description">Briefing updated for {state.subject.name}</p>}
     <div className="flex flex-wrap items-center gap-2">
-      {candidates.length > 0 && <span data-testid="ole-heard" className="flex flex-wrap items-center gap-1">
+      {titled.length > 0 && <span data-testid="ole-from-title" className="flex flex-wrap items-center gap-1">
+        <span className="opacity-70">From the title:</span>
+        {titled.map(c => <button key={c.name} data-testid="ole-title-chip" className="workspace-button" aria-pressed={state.subject?.name === c.name}
+          disabled={state.preparing || !!state.blocked} onClick={() => choose(c.name)}>{c.name}</button>)}
+      </span>}
+      {heard.length > 0 && <span data-testid="ole-heard" className="flex flex-wrap items-center gap-1">
         <span className="opacity-70">Heard:</span>
-        {candidates.map((c, i) => <span key={c.name} className="flex items-center gap-1">
+        {heard.map((c, i) => <span key={c.name} className="flex items-center gap-1">
           {i > 0 && <span aria-hidden="true" className="opacity-50">·</span>}
           <button data-testid="ole-heard-chip" className="workspace-button" aria-pressed={state.subject?.name === c.name} disabled={state.preparing || !!state.blocked}
             onClick={() => choose(c.name)}>{c.name}</button>

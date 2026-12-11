@@ -499,7 +499,8 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
           <Title id={id} title={m.title} editing={renaming} onEdit={setRenaming} />
         </header>
         <div className="note-details note-page-width">
-          <dl className="note-properties" data-testid="note-metadata">
+          {/* Ole: while this note records, the rows sit on one compact line so the Live tab keeps the height */}
+          <dl className="note-properties" data-testid="note-metadata" data-compact={recordingHere || undefined}>
             <div><dt>{t('Meeting')}</dt><dd><NoteDate m={m} /></dd></div>
             <div><dt>{t('People')}</dt><dd><People m={m} /></dd></div>
             <div><dt>{t('Folder')}</dt><dd><FolderChip meetingId={id} onNew={() => setNamingFolder(true)} suggestion={folderSuggestion} /></dd></div>

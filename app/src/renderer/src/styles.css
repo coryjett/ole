@@ -698,6 +698,12 @@ input::selection, textarea::selection, .note-prose ::selection { background: var
 .note-properties .note-folder-actions .workspace-icon:last-child { border-start-end-radius:5px;border-end-end-radius:5px; }
 .note-properties :is([data-testid=note-attendees-summary],[data-testid=note-folders]) { min-width:0;max-width:100%; }
 .note-properties [data-testid=note-attendees-summary]>span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+/* Ole: while the note records, Meeting, People and Folder share one compact line (labels for screen readers only), so
+   the Live tab keeps the height on a short window */
+.note-properties[data-compact] { display:flex;align-items:center;gap:8px;min-width:0;margin-top:8px; }
+.note-properties[data-compact]>div { display:flex;align-items:center;flex:0 1 auto;min-width:0;min-height:0;padding-block:0; }
+.note-properties[data-compact]>div:first-child { flex:0 0 auto; }
+.note-properties[data-compact] dt { position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0; }
 @media (max-height:640px) {
   .note-layout { --note-property-gap:10px;--note-tab-gap:10px; }
   .note-properties>div { min-height:36px; }

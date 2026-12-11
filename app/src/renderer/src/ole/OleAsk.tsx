@@ -187,6 +187,9 @@ export function OleAskPanel({ state, docked = false, meetingId, defaultExpanded 
   </section>
 }
 
+/** in the side column, the replies under the cards take at most this much of its height */
+export const ANSWERS_COLUMN_MAX = '45%'
+
 /**
  * The chat (#185; Ask before) as a column on the right of a wide call note (#148), on every tab: every message, oldest at the top and
  * newest at the bottom next to the box, scrolled to the newest as replies come. Collapses to a slim "Chat" strip with
@@ -251,8 +254,11 @@ export function OleAskColumn({ state, meetingId, notes, above }: { state: OleLiv
         <PanelRightClose size={14} strokeWidth={1.75} aria-hidden="true" />
       </button>
     </div>
-    {above && <div data-testid="ole-ask-above" className="mb-2 min-h-0 overflow-y-auto border-b border-line px-3 pb-3" style={{ flex: '0 1 auto', maxHeight: '62%', overscrollBehavior: 'contain' }}>{above}</div>}
-    <ul ref={list} data-testid="ole-ask-answers" role="list" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 pb-2" style={{ overscrollBehavior: 'contain' }}>
+    {/* the cards fill the column down to the chat box and scroll inside it; the replies under them take what they need,
+        at most ANSWERS_COLUMN_MAX of the column, and scroll too */}
+    {above && <div data-testid="ole-ask-above" className="mb-2 min-h-0 overflow-y-auto border-b border-line px-3 pb-3" style={{ flex: '1 1 0%', overscrollBehavior: 'contain' }}>{above}</div>}
+    <ul ref={list} data-testid="ole-ask-answers" role="list" className="flex min-h-0 flex-col gap-1 overflow-y-auto px-3 pb-2"
+      style={above ? { flex: '0 1 auto', maxHeight: ANSWERS_COLUMN_MAX, overscrollBehavior: 'contain' } : { flex: '1 1 0%', overscrollBehavior: 'contain' }}>
       {shownAnswers(answers, true).map(a => <AnswerItem key={a.id} a={a} onUndo={box.undo} />)}
     </ul>
     <div className="border-t border-line px-3 py-2">{askRow(box)}</div>

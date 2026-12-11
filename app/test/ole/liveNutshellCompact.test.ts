@@ -150,3 +150,16 @@ describe('the Before you join strip folds once the call is underway (#198)', () 
     expect(html).toContain('Bedrock fix still owed')
   })
 })
+
+describe('Key statements in call-time order (rc.4)', () => {
+  // the record listed them out of order: 01:51, 00:42, 00:00, 06:28, then three more
+  const said = (what: string, at: number) => ({ who: 'Dana', what, at })
+  const keyStatements = [said('S111', 111_000), said('S42', 42_000), said('S0', 0), said('S388', 388_000), said('S400', 400_000), said('S410', 410_000)]
+  const order = (html: string) => [...html.matchAll(/title="(S\d+)"/g)].map(m => m[1])
+  it('the tile shows the newest few by time, oldest first', () => {
+    expect(order(renderToStaticMarkup(createElement(OleNutshell, { state: live({ keyStatements }) })))).toEqual(['S42', 'S111', 'S388', 'S400', 'S410'])
+  })
+  it('Show all lists every one by time', () => {
+    expect(order(renderToStaticMarkup(createElement(OleNutshell, { state: live({ keyStatements }), expanded: { statements: true } })))).toEqual(['S0', 'S42', 'S111', 'S388', 'S400', 'S410'])
+  })
+})

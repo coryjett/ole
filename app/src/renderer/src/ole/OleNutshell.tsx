@@ -8,7 +8,7 @@ import type { OleCommitment, OleStatement } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
 import { timeOf } from '../../../main/ole/core/itemTimes'
 import { callTime } from './oleTabs'
-import { shownTopics } from './oleTopics'
+import { shownStatements, shownTopics } from './oleTopics'
 import { useState, type ReactNode } from 'react'
 
 const heading = 'mb-1 text-[11px] font-semibold uppercase leading-[16px] tracking-wide'
@@ -100,7 +100,8 @@ export function OleNutshell({ state, expanded: initial }: { state: OleLiveState;
   const topics = shownTopics(state.topics)
   const decisions = state.decisions ?? []
   const questions = questionsSplit(state.openQuestions, state.answeredQuestions)
-  const statements: OleStatement[] = state.keyStatements ?? []
+  // in call-time order, like the topics: in the tile and in Show all
+  const statements: OleStatement[] = shownStatements(state.keyStatements)
   return <div data-testid="ole-nutshell" className="flex flex-col gap-2">
     <button data-testid="ole-nutshell-commitments" className="text-action self-start text-[12px]" onClick={openCommitmentsTab}
       title="Open the Commitments tab">Commitments: {commitmentsLine(state.commitments ?? [])}</button>

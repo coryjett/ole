@@ -14,7 +14,7 @@ export const ASK_STRIP_WIDTH = 36
  * the docked panel's tallest (a narrow note during a call): at most this much of the window, its cards and answers
  * scrolling inside, so it never covers the Live tab above it
  */
-export const ASK_DOCK_MAX_HEIGHT = '40vh'
+export const ASK_DOCK_MAX_HEIGHT = '30vh'
 /** where the collapsed choice is kept on this Mac */
 export const ASK_COLUMN_KEY = 'ole:ask-column-collapsed'
 

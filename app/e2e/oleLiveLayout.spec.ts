@@ -10,6 +10,17 @@ const resize = async (app: ElectronApplication, id: number, page: Page, width: n
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width)
 }
 const noteWidth = (page: Page) => page.getByTestId('note-state').evaluate(el => el.getBoundingClientRect().width)
+/** a screenshot of the window during the call, when OLE_E2E_SHOTS names a folder (a person checking the layout) */
+const shot = async (page: Page, name: string) => {
+  const dir = process.env.OLE_E2E_SHOTS
+  if (dir) await page.screenshot({ path: `${dir}/${name}.png` })
+}
+/** while recording, Meeting, People and Folder share one compact line, so the Live tab keeps the height */
+const compactProperties = async (page: Page) => {
+  const rows = page.getByTestId('note-metadata')
+  await expect(rows).toHaveAttribute('data-compact', 'true')
+  expect((await rows.boundingBox())!.height).toBeLessThanOrEqual(44)
+}
 const setAgenda = async (page: Page, open: boolean) => {
   const toggle = page.locator('#home-agenda-toggle')
   if (await toggle.count() === 0) return false
@@ -28,18 +39,21 @@ test('@everywhere the docked chat never covers the Live tab; a wide note column 
     await expect(page.getByTestId('ole-nutshell')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('ole-card').filter({ hasText: CARD_TEXT }).first()).toBeVisible({ timeout: 30_000 })
 
-    // narrow note column: the dock, at most 40% of the window, with the Live tab's tiles above it
+    await compactProperties(page)
+
+    // narrow note column: the dock, at most 30% of the window, with the Live tab's tiles above it
     await setAgenda(page, false)
     await resize(app, win, page, 900, 760)
+    await compactProperties(page)
     await expect.poll(() => noteWidth(page)).toBeLessThan(1000)
     const dock = page.getByTestId('ole-ask-dock')
     await expect(dock).toBeVisible()
     await expect(page.getByTestId('ole-ask-column')).toHaveCount(0)
     const inner = await page.evaluate(() => window.innerHeight)
     const dockBox = (await dock.boundingBox())!
-    expect(dockBox.height).toBeLessThanOrEqual(inner * 0.4 + 1)
+    expect(dockBox.height).toBeLessThanOrEqual(inner * 0.3 + 1)
     // capped however many cards come: the cap is on the panel itself, not on what it holds today
-    expect(parseFloat(await dock.evaluate(el => getComputedStyle(el).maxHeight))).toBeCloseTo(inner * 0.4, 0)
+    expect(parseFloat(await dock.evaluate(el => getComputedStyle(el).maxHeight))).toBeCloseTo(inner * 0.3, 0)
     // the note page scrolls above the dock: a short screen may need a scroll to reach the tiles, but they never sit under it
     const scroll = (await page.getByTestId('note-page-scroll').boundingBox())!
     expect(scroll.y + scroll.height).toBeLessThanOrEqual(dockBox.y + 1)
@@ -48,18 +62,30 @@ test('@everywhere the docked chat never covers the Live tab; a wide note column 
     await expect(tile).toBeVisible()
     const tileBox = (await tile.boundingBox())!
     expect(tileBox.y).toBeLessThan(dockBox.y)
+    // the tiles' items show, not only their headings
+    await expect(page.getByTestId('ole-nutshell-topics')).toBeVisible()
+    await page.getByTestId('note-page-scroll').evaluate(el => el.scrollTo(0, 0))
+    await shot(page, 'rc4-900x760-docked')
 
     // wide window, calendar closed: the column on the right, as on 0.1.x
     await resize(app, win, page, 1400, 860)
     await expect.poll(() => noteWidth(page)).toBeGreaterThanOrEqual(1000)
     await expect(page.getByTestId('ole-ask-column')).toBeVisible()
     await expect(dock).toHaveCount(0)
+    // the cards fill the column down to the chat box: no empty band under them
+    const above = (await page.getByTestId('ole-ask-above').boundingBox())!
+    const input = (await page.getByTestId('ole-ask-input').boundingBox())!
+    expect(input.y - (above.y + above.height)).toBeLessThanOrEqual(80)
+    expect(above.height).toBeGreaterThan((input.y - above.y) * 0.75)
+    await shot(page, 'rc4-1400x860-column')
 
     // the calendar panel narrows the note column below the breakpoint: the dock again
     if (await setAgenda(page, true)) {
       await expect.poll(() => noteWidth(page)).toBeLessThan(1000)
       await expect(dock).toBeVisible()
       await expect(page.getByTestId('ole-ask-column')).toHaveCount(0)
+      await compactProperties(page)
+      await shot(page, 'rc4-1400x860-calendar')
       await setAgenda(page, false)
       await expect(page.getByTestId('ole-ask-column')).toBeVisible()
     }
