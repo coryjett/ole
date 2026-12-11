@@ -1,5 +1,5 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { CARD_TEXT, fakeServerSettings, launchOle, record, startFakeServer } from './oleFakes'
+import { CARD_TEXT, fakeServerSettings, launchOle, MORE_CARDS, record, startFakeServer } from './oleFakes'
 
 // Ole: during a call the chat sits beside the note when the note column is wide, and docks under it when narrow,
 // including when the calendar panel takes part of the window. Docked, it never covers the Live tab.
@@ -20,6 +20,23 @@ const compactProperties = async (page: Page) => {
   const rows = page.getByTestId('note-metadata')
   await expect(rows).toHaveAttribute('data-compact', 'true')
   expect((await rows.boundingBox())!.height).toBeLessThanOrEqual(44)
+}
+/** the host's floating Ask button never sits over Ole's chat box: hidden while the chat is on screen, or clear of it */
+const pillClear = async (page: Page) => {
+  const input = (await page.getByTestId('ole-ask-input').boundingBox())!
+  const pill = page.getByTestId('chat-open')
+  const box = await pill.isVisible() ? await pill.boundingBox() : null
+  if (!box) return
+  const overlaps = box.x < input.x + input.width && input.x < box.x + box.width && box.y < input.y + input.height && input.y < box.y + box.height
+  expect(overlaps).toBe(false)
+}
+/** the four tiles sit 2x2, never three in a row with one left alone below */
+const twoByTwo = async (page: Page) => {
+  const tops = await page.getByTestId('ole-nutshell-tiles').evaluate(el => [...el.children].map(c => Math.round(c.getBoundingClientRect().top)))
+  expect(tops).toHaveLength(4)
+  expect(tops[0]).toBe(tops[1])
+  expect(tops[2]).toBe(tops[3])
+  expect(tops[2]).toBeGreaterThan(tops[0])
 }
 const setAgenda = async (page: Page, open: boolean) => {
   const toggle = page.locator('#home-agenda-toggle')
@@ -65,6 +82,8 @@ test('@everywhere the docked chat never covers the Live tab; a wide note column 
     // the tiles' items show, not only their headings
     await expect(page.getByTestId('ole-nutshell-topics')).toBeVisible()
     await page.getByTestId('note-page-scroll').evaluate(el => el.scrollTo(0, 0))
+    await pillClear(page)
+    await twoByTwo(page)
     await shot(page, 'rc4-900x760-docked')
 
     // wide window, calendar closed: the column on the right, as on 0.1.x
@@ -77,6 +96,8 @@ test('@everywhere the docked chat never covers the Live tab; a wide note column 
     const input = (await page.getByTestId('ole-ask-input').boundingBox())!
     expect(input.y - (above.y + above.height)).toBeLessThanOrEqual(80)
     expect(above.height).toBeGreaterThan((input.y - above.y) * 0.75)
+    await pillClear(page)
+    await twoByTwo(page)
     await shot(page, 'rc4-1400x860-column')
 
     // the calendar panel narrows the note column below the breakpoint: the dock again
@@ -85,9 +106,38 @@ test('@everywhere the docked chat never covers the Live tab; a wide note column 
       await expect(dock).toBeVisible()
       await expect(page.getByTestId('ole-ask-column')).toHaveCount(0)
       await compactProperties(page)
+      await pillClear(page)
+      await twoByTwo(page)
       await shot(page, 'rc4-1400x860-calendar')
       await setAgenda(page, false)
       await expect(page.getByTestId('ole-ask-column')).toBeVisible()
     }
+  } finally { await app.close(); await server.close() }
+})
+
+test('@everywhere in the side column, many Right now cards fill it down to the chat box and scroll inside it', async () => {
+  test.setTimeout(150_000)
+  const server = await startFakeServer({ manyCards: true })
+  const { app, page } = await launchOle({ settings: fakeServerSettings(server), server })
+  try {
+    const win = await mainWindow(app)
+    await setAgenda(page, false)
+    // the fake call gives six cards in two turns; a shorter window makes sure they overflow the column
+    await resize(app, win, page, 1400, 700)
+    await record(page)
+    const column = page.getByTestId('ole-ask-column')
+    await expect(column).toBeVisible({ timeout: 20_000 })
+    await expect(column.getByTestId('ole-card').filter({ hasText: CARD_TEXT }).first()).toBeAttached({ timeout: 30_000 })
+    await expect.poll(() => column.getByTestId('ole-card').count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(6)
+    await expect(column.getByTestId('ole-card').filter({ hasText: MORE_CARDS[2] }).first()).toBeAttached()
+    const list = page.getByTestId('ole-ask-above')
+    // more cards than fit: the list scrolls inside the column
+    await expect.poll(() => list.evaluate(el => el.scrollHeight > el.clientHeight + 1), { timeout: 60_000 }).toBe(true)
+    // and it reaches down to the chat box, with no empty band under it
+    const above = (await list.boundingBox())!
+    const input = (await page.getByTestId('ole-ask-input').boundingBox())!
+    expect(input.y - (above.y + above.height)).toBeLessThanOrEqual(80)
+    await pillClear(page)
+    await shot(page, 'rc4-1400x700-column-cards')
   } finally { await app.close(); await server.close() }
 })

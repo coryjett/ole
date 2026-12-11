@@ -29,6 +29,9 @@ export function commitmentsLine(commitments: readonly OleCommitment[]): string {
   return `${open} open${done ? `, ${done} done` : ''}`
 }
 
+/** the four tiles' grid: each column at least 240 px and at least half the width, so 2x2, or 1 column when narrow */
+export const NUTSHELL_COLUMNS = 'repeat(auto-fit, minmax(max(240px, calc(50% - 4px)), 1fr))'
+
 /** items a column shows before "Show all (N)" (#198): about five lines each keeps Key statements on screen */
 export const NUTSHELL_CAP = 5
 
@@ -105,7 +108,8 @@ export function OleNutshell({ state, expanded: initial }: { state: OleLiveState;
   return <div data-testid="ole-nutshell" className="flex flex-col gap-2">
     <button data-testid="ole-nutshell-commitments" className="text-action self-start text-[12px]" onClick={openCommitmentsTab}
       title="Open the Commitments tab">Commitments: {commitmentsLine(state.commitments ?? [])}</button>
-    <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
+    {/* two columns (2x2), one when the column is narrower than two tiles: never three with Key statements alone below */}
+    <div data-testid="ole-nutshell-tiles" className="grid gap-2" style={{ gridTemplateColumns: NUTSHELL_COLUMNS }}>
       <Section id="topics" title="Topics so far">
         {topics.length ? <Capped id="topics" items={topics} newest="last" expanded={!!expanded.topics} onToggle={toggle('topics')} render={(t, _i, clamp) =>
           <li key={t.id} data-testid="ole-nutshell-topic" className={item} dir="auto">

@@ -6,7 +6,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { OleTopic } from '../../src/main/ole/core/types'
 import type { OleLiveState } from '../../src/shared/types'
-import { NUTSHELL_CAP, OleNutshell, callUnderway, cappedItems, questionsSplit } from '../../src/renderer/src/ole/OleNutshell'
+import { NUTSHELL_CAP, NUTSHELL_COLUMNS, OleNutshell, callUnderway, cappedItems, questionsSplit } from '../../src/renderer/src/ole/OleNutshell'
 import { BeforeYouJoinStrip, STRIP_KEY, readStripCollapsed, writeStripCollapsed } from '../../src/renderer/src/ole/OleBriefing'
 import { OleLiveTab } from '../../src/renderer/src/ole/OleNoteTabs'
 
@@ -161,5 +161,14 @@ describe('Key statements in call-time order (rc.4)', () => {
   })
   it('Show all lists every one by time', () => {
     expect(order(renderToStaticMarkup(createElement(OleNutshell, { state: live({ keyStatements }), expanded: { statements: true } })))).toEqual(['S0', 'S42', 'S111', 'S388', 'S400', 'S410'])
+  })
+})
+
+describe('the four tiles (rc.4)', () => {
+  it('sit 2x2 (at most two columns, each at least half the width), one column when narrow', () => {
+    expect(NUTSHELL_COLUMNS).toBe('repeat(auto-fit, minmax(max(240px, calc(50% - 4px)), 1fr))')
+    const html = renderToStaticMarkup(createElement(OleNutshell, { state: live() }))
+    expect(html).toContain('data-testid="ole-nutshell-tiles"')
+    expect(html).toContain('minmax(max(240px, calc(50% - 4px)), 1fr)')
   })
 })

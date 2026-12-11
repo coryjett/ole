@@ -43,10 +43,25 @@ const readBody = (req: IncomingMessage): Promise<string> => new Promise((resolve
 
 type Chat = { stream?: boolean; response_format?: { type?: string }; tools?: unknown[]; messages?: Array<{ role: string; content?: unknown }> }
 
+/** the extra cards a server started with `manyCards` gives (three cards a turn), long enough to wrap */
+export const MORE_CARDS = [
+  'Release notes are owed by Friday, and the support team wants a draft by Wednesday',
+  'The launch checklist lives in the shared tracker, with one owner for each step',
+  'Security review signed off last week, with two small follow-ups still open',
+  'Two pilot teams start in February, each with its own success criteria agreed',
+  'Support hours change after launch, so the on-call rota needs a second person',
+  'The pricing page update waits on legal, who asked for one more week to review',
+  'The beta feedback survey closes Monday, and the results go to the whole team',
+  'Docs freeze is the day before launch, and translations follow a week after it',
+]
+
 /** the model: Prepare (no stream), live cards (JSON object), notes after a call (streamed text) */
-function chatReply(res: ServerResponse, body: Chat) {
+function chatReply(res: ServerResponse, body: Chat, o: { manyCards?: boolean; turn: number }) {
   if (body.response_format?.type === 'json_object') {
-    const content = JSON.stringify({ bullets: [{ text: CARD_TEXT, source: 'Fake CRM', act: true, type: 'say' }], moments: [] })
+    // manyCards: the first turn gives the usual card and two more, each later turn three more, until the list runs out
+    const texts = !o.manyCards ? [CARD_TEXT] : o.turn === 0 ? [CARD_TEXT, ...MORE_CARDS.slice(0, 2)] : MORE_CARDS.slice(2 + (o.turn - 1) * 3, 5 + (o.turn - 1) * 3)
+    const bullets = (texts.length ? texts : [CARD_TEXT]).map((text) => ({ text, source: 'Fake CRM', act: true, type: 'say' }))
+    const content = JSON.stringify({ bullets, moments: [] })
     return json(res, 200, { id: 'c1', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] })
   }
   if (body.stream) {
@@ -77,8 +92,9 @@ function mcpReply(res: ServerResponse, msg: { id?: number; method?: string; para
 }
 
 /** the fake model, MCP and Google Calendar server on 127.0.0.1, on a port of its own */
-export async function startFakeServer(o: { googleEvents?: GoogleEvent[] } = {}): Promise<FakeServer> {
+export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCards?: boolean } = {}): Promise<FakeServer> {
   const requests: FakeServer['requests'] = []
+  let turn = 0
   const self = { googleEvents: o.googleEvents ?? [] }
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -87,7 +103,16 @@ export async function startFakeServer(o: { googleEvents?: GoogleEvent[] } = {}):
     try { body = raw ? JSON.parse(raw) : null } catch { body = raw }
     requests.push({ method: req.method ?? 'GET', path: url.pathname, body })
     if (url.pathname === '/v1/models') return json(res, 200, { object: 'list', data: [{ id: 'fake-model', object: 'model' }] })
-    if (url.pathname === '/v1/chat/completions') return chatReply(res, (body ?? {}) as Chat)
+    if (url.pathname === '/v1/chat/completions') {
+      const chat = (body ?? {}) as Chat
+      const sys0 = chat.messages?.[0]?.content
+      const bulletsTurn = typeof sys0 === 'string' && sys0.includes('surfacing short context bullets')
+      const reply = chatReply(res, chat, { manyCards: o.manyCards && bulletsTurn, turn })
+      // a bullets turn (its system prompt) moves on to the next cards
+      const sys = chat.messages?.[0]?.content
+      if (chat.response_format?.type === 'json_object' && typeof sys === 'string' && sys.includes('surfacing short context bullets')) turn++
+      return reply
+    }
     if (url.pathname === '/mcp') return mcpReply(res, (body ?? {}) as Parameters<typeof mcpReply>[1])
     if (url.pathname === '/oauth2/token') return json(res, 200, { access_token: 'fake-access', expires_in: 3600, token_type: 'Bearer' })
     if (url.pathname.startsWith('/oauth2/')) return json(res, 200, {})
