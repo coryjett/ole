@@ -120,3 +120,15 @@ describe('the Live tab and the chat (#148, #198)', () => {
     for (const t of ['One.', 'Two.', 'Three.']) expect(html).not.toContain(t)
   })
 })
+
+describe('the cards fill the column (rc.4)', () => {
+  it('the cards grow to the chat box and scroll inside; the replies under them are capped', () => {
+    const above = createElement('div', { 'data-testid': 'cards' }, 'Right now')
+    const html = renderToStaticMarkup(createElement(OleAskColumn, { state: live({ answers: three }), meetingId: 'm1', above }))
+    expect(html).toMatch(/data-testid="ole-ask-above"[^>]*style="flex:1 1 0%/)
+    expect(html).not.toContain('62%')
+    expect(html).toMatch(/data-testid="ole-ask-answers"[^>]*style="flex:0 1 auto;max-height:45%/)
+    // no cards: the replies take the column
+    expect(column(live({ answers: three }))).toMatch(/data-testid="ole-ask-answers"[^>]*style="flex:1 1 0%/)
+  })
+})

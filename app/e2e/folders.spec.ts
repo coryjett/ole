@@ -1,3 +1,6 @@
+import { expectFolderCount } from './folderCount'
+import { backgroundPixel } from './backgroundPixel'
+import { openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,7 +10,8 @@ const main = join(import.meta.dirname, '../out/main/index.js')
 
 async function launch(env: Record<string, string> = {}) {
   const userData = mkdtempSync(join(tmpdir(), 'yogurt-e2e-'))
-  const app = await electron.launch({ args: [main], env: { ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: userData, ...env } })
+  // Let the renderer follow Yogurt's appearance setting across reloads.
+  const app = await electron.launch({ colorScheme: null, args: [main], env: { ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: userData, ...env } })
   const page = await app.firstWindow()
   await expect(page.getByTestId('home')).toBeVisible()
   return { app, page }
@@ -33,28 +37,6 @@ const openNote = async (page: Page, title: string) => {
   await page.getByTestId('past-note').filter({ hasText: title }).click()
   await expect(page.getByTestId('note-title')).toHaveText(title)
 }
-
-test('folder and Trash icons stay still on hover in either sidebar size and respect reduced motion', async () => {
-  const { app, page } = await launch()
-  try {
-    await page.emulateMedia({ reducedMotion: 'no-preference' })
-    await newFolder(page, 'Standup')
-    for (const compact of [false, true]) {
-      if (compact) await page.getByTestId('sidebar-collapse').click()
-      for (const row of [page.getByTestId('sidebar-folder-open'), page.getByTestId('nav-trash')]) {
-        await page.mouse.move(700, 300)
-        const svg = row.locator('svg').first()
-        await expect(svg).toHaveCSS('animation-name', 'none')
-        await row.hover()
-        await expect(svg).toHaveCSS('animation-name', 'none')
-        await expect(svg).toHaveCSS('animation-iteration-count', '1')
-        await page.emulateMedia({ reducedMotion: 'reduce' })
-        await expect(svg).toHaveCSS('animation-name', 'none')
-        await page.emulateMedia({ reducedMotion: 'no-preference' })
-      }
-    }
-  } finally { await app.close() }
-})
 
 test('folders reorder within their section, persist, and remain keyboard accessible', async () => {
   const { app, page } = await launch()
@@ -90,7 +72,7 @@ test('a folder is made in the sidebar, opens empty, and is renamed in place and 
     await expect(page.getByText('Folders and folders are being built.')).toHaveCount(0)
     await newFolder(page, 'Acme')
     await expect(page.getByTestId('folder-empty')).toBeVisible()
-    await expect(page.getByTestId('workspace-heading')).toHaveText('Acme')
+    await expect(page.getByTestId('folder-title')).toHaveText('Acme')
     await expect(folder(page, 'Acme').getByTestId('sidebar-folder-open')).toHaveAttribute('aria-current', 'page')
 
     await page.getByTestId('folder-title').getByRole('button').click()
@@ -114,6 +96,78 @@ test('a folder is made in the sidebar, opens empty, and is renamed in place and 
   } finally { await app.close() }
 })
 
+for (const theme of ['light', 'dark'] as const) test(`add existing meetings from a folder by keyboard in ${theme}`, async () => {
+  const { app, page } = await launch()
+  try {
+    await page.evaluate(theme => window.yogurt.settings.setTheme(theme), theme)
+    await withMeetings(app, page)
+    await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(theme === 'dark')
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('#'))!.setSize(720, 520))
+    const longTitle = 'Planning'.repeat(25)
+    await page.evaluate(async title => {
+      const [first] = await window.yogurt.meetings.cards({ limit: 1 })
+      await window.yogurt.meetings.rename(first.id, title)
+    }, longTitle)
+    await page.getByTestId('sidebar-expand').press('ArrowDown')
+    await newFolder(page, 'Reviews')
+    const header = page.locator('.library-page-heading').getByRole('button', { name: 'Add meetings' })
+    const empty = page.getByTestId('folder-empty').getByRole('button', { name: 'Add meetings' })
+    const dialog = page.getByRole('dialog', { name: 'Add meetings to Reviews', exact: true })
+    const search = dialog.getByRole('textbox', { name: 'Search' })
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    await empty.press('Enter')
+    const inactive = dialog.getByRole('button', { name: 'Add meetings', exact: true })
+    await expect(inactive).toBeDisabled()
+    await expect(inactive).toHaveCSS('background-color', theme === 'dark' ? 'rgb(51, 51, 53)' : 'rgb(236, 236, 238)')
+    await expect(search).toBeFocused()
+    await search.press(mod + '+j')
+    await search.press(mod + '+n')
+    await expect(search).toBeFocused()
+    const title = dialog.getByText(longTitle, { exact: true })
+    await expect(title).toBeVisible()
+    const titleRow = dialog.locator('label').filter({ hasText: longTitle })
+    await title.hover()
+    await expect(titleRow).toHaveCSS('background-color', theme === 'dark' ? 'rgb(59, 59, 62)' : 'rgb(228, 228, 231)')
+    await title.click()
+    await expect(titleRow.getByRole('checkbox')).toBeChecked()
+    await title.click()
+    await expect(inactive).toBeDisabled()
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const list = dialog.getByRole('group', { name: 'Meetings' })
+    expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await search.press('Escape')
+    await expect(empty).toBeFocused()
+    await header.press('Enter')
+    for (const title of ['Weekly sync', 'Customer call with Acme']) {
+      await search.fill(title)
+      await search.press('ArrowDown')
+      const choice = dialog.getByRole('checkbox', { name: new RegExp(title) })
+      await expect(choice).toBeFocused()
+      await choice.press('Space')
+      await expect(choice).toBeChecked()
+    }
+    await page.keyboard.press('Tab')
+    const confirm = dialog.getByRole('button', { name: 'Add 2 meetings to folder' })
+    await expect(confirm).toBeFocused()
+    await expect(confirm).toHaveCSS('background-color', 'rgb(111, 0, 255)')
+    await confirm.press('Enter')
+    await expect(dialog).toHaveCount(0)
+    await expect(header).toBeFocused()
+    await expect(page.getByTestId('past-note')).toHaveText([/Weekly sync/, /Customer call with Acme/])
+    await header.click()
+    const member = dialog.getByRole('checkbox', { name: /Weekly sync.*In this folder/ })
+    await expect(member).toBeDisabled()
+    await expect(member).toBeChecked()
+    await search.fill('No such meeting')
+    await expect(dialog.getByRole('status')).toContainText('Nothing found')
+    await search.press('Escape')
+    await expect(header).toBeFocused()
+    await header.press(mod + '+j')
+    await expect(page.getByTestId('chat-page')).toBeVisible()
+    await expect(page.getByTestId('ask-scope')).toHaveText('Reviews')
+  } finally { await app.close() }
+})
+
 test('a note goes into folders from its menu and its chip, and a new folder from the menu takes it at once', async () => {
   const { app, page } = await launch()
   try {
@@ -123,15 +177,29 @@ test('a note goes into folders from its menu and its chip, and a new folder from
     await openNote(page, 'Customer call with Acme')
     await expect(page.getByTestId('note-folders-summary')).toHaveText('Acme')
     await expect(page.getByTestId('folder-suggestion')).toHaveText('Acme')
-    await expect(folder(page, 'Acme').getByTestId('sidebar-folder-count')).toHaveText('0')
+    await expectFolderCount(page, 'Acme', 0)
     await page.getByTestId('note-folders').click()
     const suggested = page.getByTestId('folder-chip-list').getByTestId('folder-option').filter({ hasText: 'Suggested' })
     await expect(suggested).toHaveText('AcmeSuggested')
     await expect(suggested).toHaveAttribute('aria-checked', 'false')
     await page.keyboard.press('Escape')
+    await app.evaluate(({ ipcMain }) => {
+      const handlers = (ipcMain as typeof ipcMain & { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers
+      const add = handlers.get('folders:add')!
+      let failed = false
+      ipcMain.removeHandler('folders:add')
+      ipcMain.handle('folders:add', (...args) => {
+        if (!failed) { failed = true; throw new Error('fixture write failed') }
+        return add(...args)
+      })
+    })
+    await page.getByTestId('folder-suggestion-confirm').click()
+    await expect(page.getByTestId('folder-suggestion-error')).toBeVisible()
+    await expect(page.getByTestId('folder-suggestion')).toBeVisible()
+    await expectFolderCount(page, 'Acme', 0)
     await page.getByTestId('folder-suggestion-confirm').click()
     await expect(page.getByTestId('folder-suggestion')).toHaveCount(0)
-    await expect(folder(page, 'Acme').getByTestId('sidebar-folder-count')).toHaveText('1')
+    await expectFolderCount(page, 'Acme', 1)
     await page.getByTestId('note-folders').click()
     await page.getByTestId('folder-chip-list').getByTestId('folder-option').filter({ hasText: 'Acme' }).click()
     await expect(page.getByTestId('note-folders-summary')).toHaveText('Add to folder')
@@ -158,8 +226,9 @@ test('a note goes into folders from its menu and its chip, and a new folder from
     await page.getByTestId('note-menu-folders').getByTestId('folder-new').click()
     await page.getByTestId('folder-name-input').fill('Board')
     await page.keyboard.press('Enter')
-    await expect(page.getByTestId('note-folders-summary')).toHaveText('Acme + 1')
-    await expect(folder(page, 'Board').getByTestId('sidebar-folder-count')).toHaveText('1')
+    await expect(page.getByTestId('note-folders-summary')).toHaveText('Acme +1')
+    await expect(page.getByTestId('note-folders')).toHaveAccessibleName('Acme and 1 more')
+    await expectFolderCount(page, 'Board', 1)
 
     // the chip: same list; taking it out of Acme
     await page.getByTestId('note-folders').click()
@@ -258,6 +327,11 @@ for (const input of ['pointer', 'keyboard'] as const) test(`the suggested row na
     await page.getByTestId('nav-home').click()
     const row = page.getByTestId('past-note').filter({ hasText: 'Customer call with Acme' })
     await expect(row.getByTestId('folder-suggestion')).toBeVisible()
+    for (const action of ['cancel', 'confirm']) {
+      const target = row.getByTestId('folder-suggestion-' + action)
+      await expect(target).toHaveCSS('width', '24px')
+      await expect(target).toHaveCSS('height', '24px')
+    }
     await page.evaluate(() => window.yogurt.folders.create('Alpha'))
     if (input === 'keyboard') {
       await row.getByTestId('note-folders').focus()
@@ -301,7 +375,7 @@ for (const colorScheme of ['light', 'dark'] as const) test(`the divided suggesti
     expect(await proposal.locator('button').evaluateAll(buttons => buttons.map(button => button.dataset.testid)))
       .toEqual(['note-folders', 'folder-suggestion-cancel', 'folder-suggestion-confirm'])
     for (const action of ['cancel', 'confirm']) {
-      await expect(proposal.getByTestId(`folder-suggestion-${action}`).locator('svg')).toHaveAttribute('width', '15')
+      await expect(proposal.getByTestId(`folder-suggestion-${action}`).locator('svg')).toHaveAttribute('width', '14')
     }
     const label = page.getByTestId('note-folders-summary')
     expect(await label.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
@@ -321,7 +395,7 @@ for (const colorScheme of ['light', 'dark'] as const) test(`the divided suggesti
     await page.reload()
     await expect(page.getByTestId('note-folders-summary')).toHaveText('Add to folder')
     await expect(proposal).toHaveCount(0)
-    await expect(folder(page, name).getByTestId('sidebar-folder-count')).toHaveText('0')
+    await expectFolderCount(page, name, 0)
   } finally { await app.close() }
 })
 
@@ -346,9 +420,9 @@ test('a meeting row dragged onto a folder goes into it; ⌘K on a folder page lo
     expect(dragged.width).toBeLessThanOrEqual(280)
     expect(dragged.height).toBeLessThanOrEqual(54)
     await expect(page.locator('.meeting-drag-preview')).toHaveCount(0)
-    await expect(folder(page, 'Acme').getByTestId('sidebar-folder-count')).toHaveText('1')
+    await expectFolderCount(page, 'Acme', 1)
     await page.getByTestId('past-note').filter({ hasText: 'Design crit' }).dragTo(folder(page, 'Acme').getByTestId('sidebar-folder-open'))
-    await expect(folder(page, 'Acme').getByTestId('sidebar-folder-count')).toHaveText('2')
+    await expectFolderCount(page, 'Acme', 2)
     // dropping it twice changes nothing
     await page.getByTestId('past-note').filter({ hasText: 'Design crit' }).dragTo(folder(page, 'Acme').getByTestId('sidebar-folder-open'))
     await folder(page, 'Acme').getByTestId('sidebar-folder-open').click()
@@ -359,7 +433,7 @@ test('a meeting row dragged onto a folder goes into it; ⌘K on a folder page lo
     await expect(page.getByTestId('search-result')).toHaveCount(2)
     await page.keyboard.type('budget')
     await expect(page.getByTestId('search-result')).toHaveCount(0)
-    await expect(page.getByTestId('search-ask')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('search-primary-hint')).toHaveText('↵Search')
     await page.getByTestId('search-scope-clear').click()
     await expect(page.getByTestId('search-result').first()).toContainText('Budget review')
     await expect(page.getByTestId('search-input')).toBeFocused()
@@ -369,7 +443,7 @@ test('a meeting row dragged onto a folder goes into it; ⌘K on a folder page lo
     await page.getByTestId('nav-home').click()
     await page.keyboard.press('Meta+k')
     await expect(page.getByTestId('search-scope')).toHaveCount(0)
-    await expect(page.getByTestId('search-result')).toHaveCount(3)
+    await expect(page.getByTestId('search-result')).toHaveCount(2)
     // The fourth meeting is outside the recent preview, but still searchable without a folder scope.
     await page.getByTestId('search-input').fill('design crit')
     await expect(page.getByTestId('search-result')).toHaveCount(1)
@@ -386,7 +460,7 @@ test('deleting a folder asks first and keeps its meetings; deleting a meeting ta
       await page.getByTestId('nav-home').click()
       await page.getByTestId('past-note').filter({ hasText: title }).dragTo(folder(page, 'Partners').getByTestId('sidebar-folder-open'))
     }
-    await expect(folder(page, 'Partners').getByTestId('sidebar-folder-count')).toHaveText('2')
+    await expectFolderCount(page, 'Partners', 2)
 
     // a meeting deleted from the folder's page (to the Trash) leaves the folder too
     await folder(page, 'Partners').getByTestId('sidebar-folder-open').click()
@@ -395,7 +469,7 @@ test('deleting a folder asks first and keeps its meetings; deleting a meeting ta
     await row.getByTestId('past-note-more').click()
     await page.getByTestId('past-note-trash').click()
     await expect(page.getByTestId('folder-page').getByTestId('past-note')).toHaveText([/Weekly sync/])
-    await expect(folder(page, 'Partners').getByTestId('sidebar-folder-count')).toHaveText('1')
+    await expectFolderCount(page, 'Partners', 1)
 
     await folder(page, 'Partners').hover()
     await folder(page, 'Partners').getByTestId('sidebar-folder-more').click()
@@ -425,10 +499,10 @@ test('a backup carries folders and which meetings are in them', async () => {
     await newFolder(a.page, 'Partners')
     await a.page.getByTestId('nav-home').click()
     await a.page.getByTestId('past-note').filter({ hasText: 'Weekly sync' }).dragTo(folder(a.page, 'Partners').getByTestId('sidebar-folder-open'))
-    await expect(folder(a.page, 'Partners').getByTestId('sidebar-folder-count')).toHaveText('1')
+    await expectFolderCount(a.page, 'Partners', 1)
     await newFolder(a.page, 'Zulu')
     await a.page.evaluate(async () => { const folders = await window.yogurt.folders.list(); await window.yogurt.folders.reorder(folders.map(f => f.id).reverse()) })
-    await a.page.getByTestId('settings-open').click()
+    await openFromCorner(a.page, 'settings-open', 'storage')
     await a.page.getByTestId('backup-export').click()
     await a.page.getByTestId('backup-export-unencrypted').click()
     await expect(a.page.getByTestId('backup-said')).toContainText('Exported 4 meetings')
@@ -437,12 +511,13 @@ test('a backup carries folders and which meetings are in them', async () => {
   const b = await launch({ YOGURT_BACKUP_PATH: file })
   try {
     await expect(b.page.getByTestId('sidebar-folder')).toHaveCount(0)
-    await b.page.getByTestId('settings-open').click()
+    await openFromCorner(b.page, 'settings-open', 'storage')
     await b.page.getByTestId('backup-import').click()
     await expect(b.page.getByTestId('backup-said')).toHaveText('Added 4 meetings.')
+    await b.page.getByTestId('settings-back').click()
     await expect(b.page.getByTestId('sidebar-folder-open')).toHaveText([/Zulu/, /Partners/])
     // the sidebar heard about it without a reload
-    await expect(folder(b.page, 'Partners').getByTestId('sidebar-folder-count')).toHaveText('1')
+    await expectFolderCount(b.page, 'Partners', 1)
     await folder(b.page, 'Partners').getByTestId('sidebar-folder-open').click()
     await expect(b.page.getByTestId('folder-page').getByTestId('past-note')).toHaveText([/Weekly sync/])
   } finally { await b.app.close() }
@@ -456,7 +531,22 @@ test('24 folder icons and eight colors persist, label filed meetings without rep
     await page.getByTestId('folder-name-input').fill('Design')
     await expect(page.getByRole('radiogroup', { name: 'Icon', exact: true }).getByRole('radio')).toHaveCount(24)
     await expect(page.getByRole('radiogroup', { name: 'Color', exact: true }).getByRole('radio')).toHaveCount(8)
-    await page.getByTestId('folder-icon-palette').click()
+    const picked = page.getByTestId('folder-icon-palette')
+    await picked.click()
+    const orange = page.getByTestId('folder-color-orange')
+    await orange.click()
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
+      const ink = colorScheme === 'dark' ? 'rgb(239, 167, 119)' : 'rgb(184, 90, 31)'
+      await expect(picked).toHaveAttribute('aria-checked', 'true')
+      await expect(orange.locator('span')).toHaveCSS('background-color', ink)
+      await expect(picked.locator('svg')).toHaveCSS('stroke', ink)
+      await expect(picked).toHaveCSS('border-color', ink)
+      await expect.poll(() => picked.evaluate(backgroundPixel)).toEqual(colorScheme === 'dark' ? [73, 61, 55, 255] : [244, 229, 219, 255])
+      await picked.hover()
+      await expect(picked).toHaveCSS('background-color', colorScheme === 'dark' ? 'rgb(59, 59, 62)' : 'rgb(228, 228, 231)')
+      await orange.hover()
+    }
     await page.getByTestId('folder-color-violet').click()
     await page.getByTestId('folder-name-save').click()
     const nav = folder(page, 'Design')

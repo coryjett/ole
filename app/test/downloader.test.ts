@@ -50,10 +50,28 @@ describe('ensureFile', () => {
     expect(dp.download).not.toHaveBeenCalled()
     expect(dp.hashFile).not.toHaveBeenCalled()
   })
+  // #233: a model downloaded by hand into the right folder was downloaded again, and a blocked download (HTTP 403)
+  // stopped setup, though the file was right there
+  it('a file already in place with the right checksum is kept: no download, and it counts as verified from then on', async () => {
+    const d = dir(); writeFileSync(join(d, 'model-Q4.gguf'), 'data')
+    const dp = deps({ download: vi.fn(async () => { throw new Error('Download failed: HTTP 403') }) })
+    await expect(ensureFile({ url: URL, sha256: 'good', sizeGB: 1, dir: d }, dp)).resolves.toBe(join(d, 'model-Q4.gguf'))
+    expect(dp.download).not.toHaveBeenCalled()
+    expect(isVerified(d, 'model-Q4.gguf', 'good')).toBe(true)
+  })
+  it('a file in place with the wrong checksum is downloaded again', async () => {
+    const d = dir(); writeFileSync(join(d, 'model-Q4.gguf'), 'old')
+    let n = 0
+    const dp = deps({ hashFile: vi.fn(async () => (n++ === 0 ? 'stale' : 'good')) })
+    await ensureFile({ url: URL, sha256: 'good', sizeGB: 1, dir: d }, dp)
+    expect(dp.download).toHaveBeenCalledTimes(1)
+  })
   it('downloads again when the pinned hash changed', async () => {
     const d = dir()
     writeFileSync(join(d, 'model-Q4.gguf'), 'data'); writeFileSync(join(d, 'model-Q4.gguf.ok'), 'old')
-    const dp = deps()
+    // the file on disk is the old pin's, so it hashes to that until the new one is downloaded
+    let n = 0
+    const dp = deps({ hashFile: vi.fn(async () => (n++ === 0 ? 'old' : 'good')) })
     await ensureFile({ url: URL, sha256: 'good', sizeGB: 1, dir: d }, dp)
     expect(dp.download).toHaveBeenCalledTimes(1)
   })

@@ -1,7 +1,8 @@
+import { PopupLayer } from './PopupLayer'
 import { usePopoverPresence } from '../motion'
 import { Component, createRef, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { ScrollFade } from './ScrollFade'
-import { CalendarDays, Plus, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, Link2Off } from 'lucide-react'
+import { CalendarDays, Plus, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, Link2Off } from './Icons'
 import type { CalEvent, CalendarStatus, Meeting } from '../../../shared/types'
 import { language, t } from '../../../shared/i18n'
 import { noteDateLabel, timeOf } from '../dates'
@@ -21,15 +22,19 @@ export function NoteDate({ m }: { m: Meeting }) {
   const eventTitle = m.eventId ? event?.title || m.eventTitle || (m.titleSource === 'calendar' && m.title) || t('Meeting') : undefined
   const color = event?.calendar?.id ? details?.colors[event.calendar.id] : undefined
   const date = noteDateLabel(m.startedAt)
+  const start = event?.start ?? m.eventStartedAt ?? m.startedAt
+  const end = event?.end ?? m.eventEndedAt
+  const day = new Intl.DateTimeFormat(language() === 'en' ? 'en-GB' : language(), { day: 'numeric', month: 'short' }).format(start)
+  const when = `${day}${end != null ? `, ${eventTimeRange(start, end)}` : ''}`
   const close = useCallback(() => { setOpen(false); chip.current?.focus({ preventScroll: true }) }, [])
   return <div className="relative note-date-anchor">
-    <button ref={chip} title={eventTitle} data-testid="note-date" aria-label={eventTitle ? `${date} ${eventTitle}` : undefined} aria-haspopup="dialog" aria-expanded={!!open} onClick={e => setOpen(o => o ? false : e.detail > 0 ? 'pointer' : 'keyboard')}
+    <button ref={chip} title={eventTitle} data-testid="note-date" aria-label={eventTitle ? `${eventTitle}, ${when}` : undefined} aria-haspopup="dialog" aria-expanded={!!open} onClick={e => setOpen(o => o ? false : e.detail > 0 ? 'pointer' : 'keyboard')}
       className="note-chip note-date-chip flex items-center gap-1.5 rounded-md border border-line px-2.5 text-[13px] text-muted">
-      <CalendarDays size={14} strokeWidth={1.75} aria-hidden="true" /><span>{date}</span>
-      {eventTitle && <>
-        <span aria-hidden="true" className={color ? 'note-date-chip-dot' : undefined} style={{ backgroundColor: color }}>{color ? null : ' · '}</span>
-        <span className="note-date-chip-name" dir="auto">{eventTitle}</span>
-      </>}
+      <span className="note-date-chip-icon" aria-hidden="true">{color ? <span className="note-date-chip-dot" style={{ backgroundColor: color }} /> : <CalendarDays size={14} />}</span>
+      <span className="note-date-chip-label">
+        <span className="note-date-chip-name" dir="auto">{eventTitle ?? date}</span>
+        {eventTitle && <span className="note-date-chip-time">, {when}</span>}
+      </span>
     </button>
     {presence.value && <DateCard key={m.id} m={m} details={details} event={event} eventTitle={eventTitle} color={color} refreshLinked={refresh} chip={chip} motionProps={presence.props} onClose={close} />}
   </div>
@@ -54,7 +59,14 @@ function DateCard({ m, details, event, eventTitle, color, refreshLinked, chip, m
   const previous = useRef<HTMLButtonElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const recovery = useRef<HTMLButtonElement>(null)
-  useNotePopover(card, chip, onClose, !motionProps.inert)
+  const focusedSelection = useRef(m.eventId)
+  useLayoutEffect(() => {
+    if (focusedSelection.current === m.eventId || linking) return
+    focusedSelection.current = m.eventId
+    // The IPC reply can precede the new card; focus its committed controls.
+    ;(toggle.current ?? heading.current)?.focus({ preventScroll: true })
+  }, [m.eventId, linking])
+  const mountCard = useNotePopover(card, chip, onClose, !motionProps.inert)
   const days = useRef(new Map<string, Awaited<ReturnType<typeof window.yogurt.calendar.day>>>())
   if (details) {
     if (details.result.status !== 'granted') days.current.clear()
@@ -133,8 +145,8 @@ function DateCard({ m, details, event, eventTitle, color, refreshLinked, chip, m
     <p role="status" className="text-xs text-muted">{result.status === 'error' ? t("Yogurt couldn't read your calendar") : t('Calendar access is off')}</p>
     <div className="ms-auto flex shrink-0"><button ref={recovery} className="workspace-button" onClick={result.status === 'error' ? refresh : connect}>{result.status === 'error' ? t('Try again') : result.status === 'denied' ? t('Open System Settings') : t('Connect calendar')}</button></div>
   </div> : null
-  return <div ref={card} data-testid="note-date-card" {...motionProps} data-anchor="start" data-picking={browsing || picking} role="dialog" aria-label={t('Date')}
-    className="people-card menu-entry note-date-card absolute start-0 top-full z-30 mt-2 w-[min(340px,calc(100vw-48px))] rounded-lg border border-line bg-float text-ink shadow-[var(--shadow)]"
+  return <PopupLayer anchor={chip} align="start"><div ref={mountCard} data-testid="note-date-card" {...motionProps} data-anchor="start" data-picking={browsing || picking} role="dialog" aria-label={t('Date')}
+    className="people-card menu-entry note-date-card w-[min(340px,calc(100vw-48px))] rounded-lg border border-line bg-float text-ink shadow-[var(--shadow)]"
     onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (linked && picking) { setPicking(false); toggle.current?.focus({ preventScroll: true }) } else onClose() } }}>
     <NoteDateBody view={`${m.eventId ?? 'unlinked'}/${browsing ? 'picker' : 'details'}/${linked ? 'linked' : result?.status ?? (loadingPhase === 'skeleton' ? 'skeleton' : 'waiting')}`}>
       {showDate && <div className="agenda-inspector-heading">
@@ -154,7 +166,7 @@ function DateCard({ m, details, event, eventTitle, color, refreshLinked, chip, m
           <ChevronDown size={15} aria-hidden="true" />
         </button>
         <div className="accordion note-date-motion note-date-picker-motion" data-open={picking} aria-hidden={!picking} inert={!picking}>
-          <div><div className="note-date-picker-space"><EventPicker keyboard={pickerKeyboard.current} open={picking} m={m} day={day} result={result} loading={loading} previous={toggle} linking={linking} onLinking={setLinking} onLinked={() => requestAnimationFrame(() => (toggle.current ?? heading.current)?.focus({ preventScroll: true }))} /></div></div>
+          <div><div className="note-date-picker-space"><EventPicker keyboard={pickerKeyboard.current} open={picking} m={m} day={day} result={result} loading={loading} previous={toggle} linking={linking} onLinking={setLinking} /></div></div>
         </div>
       </div>}
       {!linked && !browsing && <div className="accordion note-date-motion note-date-details-motion" data-open={true}><div><div className="note-date-details"><div className="agenda-inspector-line"><Clock size={15} aria-hidden="true" /><div>
@@ -165,7 +177,7 @@ function DateCard({ m, details, event, eventTitle, color, refreshLinked, chip, m
         <div className="note-date-reveal" data-ready={!!result}>
           {available && !event && <div className="note-date-access flex items-center gap-3 text-xs text-muted">
             <p role="status">{t('Calendar event unavailable')}</p>
-            <button className="text-action ms-auto" onClick={refresh}>{t('Try again')}</button>
+            <button className="workspace-button ms-auto" onClick={refresh}>{t('Try again')}</button>
           </div>}
           {url && <div className="agenda-inspector-actions">
             <a className="workspace-button" title={t('Join meeting')} href={url} target="_blank" rel="noreferrer"><span>{t('Join meeting')}</span><ExternalLink size={12} aria-hidden="true" /></a>
@@ -174,12 +186,12 @@ function DateCard({ m, details, event, eventTitle, color, refreshLinked, chip, m
         </div>
       </div>}
       {calendar && !linked && result?.status !== 'unsupported' && !browsing && recoveryAction}
-      {browsing && <EventPicker keyboard={pickerKeyboard.current} m={m} day={day} result={result} loading={loading} previous={previous} linking={linking} onLinking={setLinking} onLinked={() => requestAnimationFrame(() => (toggle.current ?? heading.current)?.focus({ preventScroll: true }))} />}
+      {browsing && <EventPicker keyboard={pickerKeyboard.current} m={m} day={day} result={result} loading={loading} previous={previous} linking={linking} onLinking={setLinking} />}
     </NoteDateBody>
-  </div>
+  </div></PopupLayer>
 }
 
-function EventPicker({ open = true, keyboard, m, day, result, loading, previous, linking, onLinking, onLinked }: { open?: boolean; keyboard: boolean; m: Meeting; day: number; result: { status: CalendarStatus; events: CalEvent[] } | undefined; loading: ReactNode; previous: RefObject<HTMLButtonElement | null>; linking: boolean; onLinking: (linking: boolean) => void; onLinked: () => void }) {
+function EventPicker({ open = true, keyboard, m, day, result, loading, previous, linking, onLinking }: { open?: boolean; keyboard: boolean; m: Meeting; day: number; result: { status: CalendarStatus; events: CalEvent[] } | undefined; loading: ReactNode; previous: RefObject<HTMLButtonElement | null>; linking: boolean; onLinking: (linking: boolean) => void }) {
   const [linkError, setLinkError] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const unlink = useRef<HTMLButtonElement>(null)
@@ -192,7 +204,7 @@ function EventPicker({ open = true, keyboard, m, day, result, loading, previous,
   const link = async (eventId: string | null) => {
     if (linking) return
     onLinking(true); setLinkError(false)
-    try { await window.yogurt.meetings.linkEvent(m.id, eventId, day); onLinked() }
+    try { await window.yogurt.meetings.linkEvent(m.id, eventId, day) }
     catch { setLinkError(true) }
     finally { onLinking(false) }
   }
@@ -237,6 +249,7 @@ export class NoteDateBody extends Component<{ view: string; children: ReactNode 
     const copy = body.cloneNode(true) as HTMLDivElement
     copy.inert = true; copy.setAttribute('aria-hidden', 'true')
     copy.querySelectorAll('[id],[data-testid],[autofocus]').forEach(node => { node.removeAttribute('id'); node.removeAttribute('data-testid'); node.removeAttribute('autofocus') })
+    copy.querySelectorAll('[data-focus-ring],[data-quiet-focus]').forEach(node => { node.removeAttribute('data-focus-ring'); node.removeAttribute('data-quiet-focus') })
     copy.classList.add('note-date-retiring')
     return { height: shell.getBoundingClientRect().height, copy }
   }

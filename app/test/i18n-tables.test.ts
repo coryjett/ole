@@ -6,15 +6,28 @@ import { LOCALES, type Entry } from '../src/shared/i18n'
 import { i18nKeys } from '../scripts/i18n-keys.mjs'
 
 const keys: string[] = i18nKeys()
+// Keep the previous search and recording-indicator translations alongside their replacements.
+const retainedLabels = ['Meetings with {name}', 'Show Yogurt in the menu bar to hide the pill.', 'Show floating recording pill']
 const dir = join(__dirname, '../src/shared/locales')
 const load = (id: string): Record<string, Entry> => JSON.parse(readFileSync(join(dir, `${id}.json`), 'utf8'))
 const blanks = (s: string) => [...new Set(s.match(/\{\w+\}/g) ?? [])].sort()
 const forms = (e: Entry) => (typeof e === 'string' ? [e] : Object.values(e))
 
+it('translates the My notes prompt in every locale', () => {
+  const key = 'Add notes to guide the summary'
+  expect(keys).toContain(key)
+  for (const { id } of LOCALES) {
+    expect(load(id)[key]).toBeTypeOf('string')
+    expect(load(id)[key]).not.toBe('')
+    if (id !== 'en') expect(load(id)[key]).not.toBe(key)
+    expect(load(id)).not.toHaveProperty('You can add notes here to guide the summary.')
+  }
+})
+
 it('translates summary cancellation and its restart state in every locale', () => {
-  for (const { id } of LOCALES) for (const key of ['Stop summary', 'Summary stopped.', 'Generate summary']) {
+  for (const { id } of LOCALES) for (const key of ['Stop summarizing', 'Preparing…', 'Writing the summary', 'No summary yet.', 'Generate summary']) {
     expect(keys).toContain(key)
-    if (id === 'en' && key === 'Generate summary') continue
+    if (id === 'en' && (key === 'Generate summary' || key === 'Preparing…')) continue
     expect(load(id)[key]).toBeTypeOf('string')
     expect(load(id)[key]).not.toBe('')
     if (id !== 'en') expect(load(id)[key]).not.toBe(key)
@@ -37,12 +50,20 @@ it('translates the app location choice and removes the old Mac toggle labels', (
   }
 })
 
-it('translates the summary waiting label in every locale', () => {
-  const key = 'Reading the transcript…'
+it.each(['Reading the transcript…', 'Summary starts after the transcript'])('translates the summary waiting label in every locale (%s)', key => {
   expect(keys).toContain(key)
   for (const { id } of LOCALES) {
     expect(load(id)[key]).toBeTypeOf('string')
     expect(load(id)[key]).not.toBe('')
+    if (id !== 'en') expect(load(id)[key]).not.toBe(key)
+  }
+})
+
+it('translates the sidebar splitter label in every locale', () => {
+  const key = 'Resize sidebar'
+  expect(keys).toContain(key)
+  for (const { id } of LOCALES) {
+    expect(load(id)[key]).toBeTypeOf('string')
     if (id !== 'en') expect(load(id)[key]).not.toBe(key)
   }
 })
@@ -91,7 +112,7 @@ it('translates agenda marker labels in every locale', () => {
 it('translates the contextual recording action and menu timing in every locale', () => {
   for (const { id } of LOCALES) {
     const table = load(id)
-    for (const key of ['Take notes · {title}', 'Resume notes · {title}', 'Take notes · {count} now', 'Now', 'in {count} min']) {
+    for (const key of ['New recording', 'Take notes · {title}', 'Resume notes · {title}', 'Now', 'in {count} min']) {
       expect(keys).toContain(key)
       expect(table[key]).toBeDefined()
       expect(forms(table[key]).every(value => value.trim().length > 0)).toBe(true)
@@ -179,8 +200,8 @@ describe('English', () => {
     const counted = keys.filter((k) => k.includes('{count}'))
     expect(counted.filter((k) => typeof en[k] !== 'object' || !en[k].one || !en[k].other)).toEqual([])
   })
-  it('keeps no forms for text the app no longer shows', () => {
-    expect(Object.keys(en).filter((k) => !keys.includes(k))).toEqual([])
+  it('keeps exactly the retained labels beyond the current UI strings', () => {
+    expect(Object.keys(en).filter((k) => !keys.includes(k)).sort()).toEqual(retainedLabels)
   })
 })
 
@@ -193,8 +214,8 @@ describe.each(LOCALES.filter((l) => l.id !== 'en'))('$english', ({ id }) => {
   it('translates everything the app shows', () => {
     expect(keys.filter((k) => !(k in table))).toEqual([])
   })
-  it('keeps nothing the app no longer shows', () => {
-    expect(Object.keys(table).filter((k) => !keys.includes(k))).toEqual([])
+  it('keeps exactly the retained labels beyond the current UI strings', () => {
+    expect(Object.keys(table).filter((k) => !keys.includes(k)).sort()).toEqual(retainedLabels)
   })
   it('keeps every blank, and leaves none empty', () => {
     const wrong = Object.entries(table).filter(([k, v]) => {
@@ -242,14 +263,14 @@ it('translates additional context results and their singular form', () => {
 
 
 it('translates scope labels and actions in every locale', () => {
-  for (const key of ['All meetings', 'Choose meetings or folders', 'In this chat', 'and {count} others', '{count} more', 'Clear']) {
+  for (const key of ['All meetings', 'Choose meetings or folders', 'In this chat', 'and {count} others', 'and {count} more', 'Clear']) {
     expect(keys).toContain(key)
     for (const { id } of LOCALES) {
       expect(load(id)[key]).toBeDefined()
       if (id !== 'en') expect(forms(load(id)[key])).not.toContain(key)
     }
   }
-  expect(load('en')['and {count} others']).toEqual({ one: 'and {count} other', other: 'and {count} others' })
+  expect(load('en')['and {count} others']).toEqual({ one: 'and {count} more', other: 'and {count} more' })
 })
 
 
@@ -317,4 +338,17 @@ it('translates both citation destinations in every locale', () => {
     expect(load(id)[key]).not.toBe('')
     if (id !== 'en') expect(load(id)[key]).not.toBe(key)
   }
+})
+
+it('translates each active Ask wording in every locale', () => {
+  for (const { id } of LOCALES) for (const key of ['Thinking…', 'Loading the model…', 'Writing the answer…', 'Stirring…', 'Swirling…', 'Culturing…', 'Churning…', 'Whisking…', 'Folding in…', 'Blending…', 'Straining…', 'Thickening…', 'Setting…', 'Chilling…', 'Spooning…', 'Layering…', 'Topping…', 'Smoothing…', 'Fermenting…', 'Summaries were shortened to fit.', 'There were no meetings from {from} to {to}.', 'These meetings do not have summaries yet.', 'There are too many meetings in this period. Try a shorter period.']) {
+    expect(keys).toContain(key)
+    expect(load(id)[key]).toBeTypeOf('string')
+    expect(load(id)[key]).not.toBe('')
+    if (id !== 'en') expect(load(id)[key]).not.toBe(key)
+  }
+})
+
+it('removes the retired Ask waiting words from every locale', () => {
+  for (const { id } of LOCALES) for (const key of ['Considering…', 'Working through it…']) expect(load(id)[key]).toBeUndefined()
 })

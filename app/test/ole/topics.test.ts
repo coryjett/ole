@@ -42,6 +42,38 @@ describe('reading the model reply (#184)', () => {
       { bullets: [b('b2', 125_000)], previous, startedAt: 5_000, fallbackAt: 999 })!
     expect(got.map(t => t.at)).toEqual([30_000, 120_000])
   })
+  it('a "since" outside the lines offered is not believed: the first bullet, then the newest line, never 0:00 from the summary', () => {
+    const lines = { from: 120_000, to: 240_000 }
+    const got = parseTopics(JSON.stringify({ topics: [
+      { title: 'From the briefing', since: '0:00', bullets: ['b2'] },
+      { title: 'From the summary', since: '0:00' },
+      { title: 'In the window', since: '2:10' },
+      { title: 'Past the window', since: '9:00' },
+    ] }), { bullets: [b('b2', 135_000)], previous: [], startedAt: 5_000, fallbackAt: 300_000, lines })!
+    expect(got.map(t => t.at)).toEqual([130_000, 240_000, 130_000, 240_000])
+  })
+  it('a "since" the list already shows is believed (folded topics keep the earlier time); a listed topic keeps its time', () => {
+    const previous = [{ id: 't-pricing', title: 'Pricing', at: 65_400, bulletIds: [] }]
+    const got = parseTopics(JSON.stringify({ topics: [{ title: 'Pricing', since: '3:00' }, { title: 'Pricing and terms', since: '1:05' }] }),
+      { bullets: [], previous, startedAt: 0, fallbackAt: 300_000, lines: { from: 180_000, to: 240_000 } })!
+    expect(got.map(t => t.at)).toEqual([65_400, 65_400])
+  })
+  it('a refresh with no lines believes no new "since"; 0:00 stays when the call really opened with it', () => {
+    const none = parseTopics(JSON.stringify({ topics: [{ title: 'Late', since: '0:00' }] }), { bullets: [], previous: [], startedAt: 0, fallbackAt: 200_000, lines: null })!
+    expect(none[0].at).toBe(200_000)
+    const opening = parseTopics(JSON.stringify({ topics: [{ title: 'Intro', since: '0:00' }] }), { bullets: [], previous: [], startedAt: 0, fallbackAt: 30_000, lines: { from: 400, to: 29_000 } })!
+    expect(opening[0].at).toBe(0)
+  })
+  it('the tracker bounds "since" by the lines it offered: a first refresh minutes in never stamps 0:00 for a later topic', async () => {
+    let clock = 0
+    const chat = vi.fn<ChatFn>().mockResolvedValueOnce(reply([{ title: 'Hello', since: '0:03' }, { title: 'Pricing', since: '0:00', bullets: ['b1'] }, { title: 'Security review', since: '0:00' }]))
+    const t = createTopicTracker({ chat, bullets: () => [b('b1', 125_000)], now: () => clock, startedAt: 0, everyMs: 30_000 })
+    t.push({ speaker: 'Them', text: 'hi', startMs: 3_000 })
+    t.push({ speaker: 'Them', text: 'about pricing', startMs: 125_000 })
+    clock = 240_000; t.push({ speaker: 'Them', text: 'and the security review', startMs: 238_000 })
+    await vi.waitFor(() => expect(t.topics()).toHaveLength(3))
+    expect(t.topics().map(x => x.at)).toEqual([3_000, 125_000, 238_000])
+  })
   it('not a reply it can use: null, so the list stays', () => {
     const o = { bullets: [], previous: [], startedAt: 0, fallbackAt: 0 }
     expect(parseTopics('not json', o)).toBeNull()

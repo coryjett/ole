@@ -17,6 +17,33 @@ pub const BITRATE: i32 = 20000;
 
 fn bad(e: impl std::fmt::Display) -> io::Error { io::Error::new(io::ErrorKind::Other, e.to_string()) }
 
+fn encoder() -> io::Result<Encoder> {
+    let mut enc = Encoder::new(RATE as u32, Channels::Mono, Application::Audio).map_err(bad)?;
+    enc.set_bitrate(Bitrate::Bits(BITRATE)).map_err(bad)?;
+    Ok(enc)
+}
+
+/// A new file with its two header pages written, and the stream's serial number
+fn start(path: &Path, pre_skip: u64) -> io::Result<(PacketWriter<'static, File>, u32)> {
+    let mut pw = PacketWriter::new(File::create(path)?);
+    let serial = std::process::id() ^ (crate::random_u32());
+    let mut head = b"OpusHead".to_vec();
+    head.push(1); // version
+    head.push(1); // channels
+    head.extend_from_slice(&(pre_skip as u16).to_le_bytes());
+    head.extend_from_slice(&(RATE as u32).to_le_bytes());
+    head.extend_from_slice(&0i16.to_le_bytes()); // gain
+    head.push(0); // mapping family
+    pw.write_packet(head, serial, PacketWriteEndInfo::EndPage, 0)?;
+    let vendor = b"Yogurt";
+    let mut tags = b"OpusTags".to_vec();
+    tags.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
+    tags.extend_from_slice(vendor);
+    tags.extend_from_slice(&0u32.to_le_bytes());
+    pw.write_packet(tags, serial, PacketWriteEndInfo::EndPage, 0)?;
+    Ok((pw, serial))
+}
+
 pub struct OpusWriter {
     /// Ole (#204 follow-up): sealed from the first byte in a sealed run (each write one record), plain otherwise
     pw: PacketWriter<'static, Sink>,
@@ -34,8 +61,7 @@ pub struct OpusWriter {
 
 impl OpusWriter {
     pub fn create(path: &Path) -> io::Result<Self> {
-        let mut enc = Encoder::new(RATE as u32, Channels::Mono, Application::Audio).map_err(bad)?;
-        enc.set_bitrate(Bitrate::Bits(BITRATE)).map_err(bad)?;
+        let mut enc = encoder()?;
         let pre_skip = enc.get_lookahead().map_err(bad)?.max(0) as u64;
         let file = Sink::create(path, true)?;
         let serial = std::process::id() ^ (crate::random_u32());
@@ -123,6 +149,121 @@ fn info_from<R: io::Read + io::Seek>(input: R, bytes: u64) -> io::Result<Info> {
         if p.last_in_page() && p.absgp_page() != u64::MAX { last_gp = last_gp.max(p.absgp_page()) }
     }
     Ok(Info { samples: last_gp.saturating_sub(pre_skip), bytes, channels })
+}
+
+fn samples(packet: &[u8]) -> io::Result<u64> { Ok(opus::packet::get_nb_samples(packet, RATE as u32).map_err(bad)? as u64) }
+
+/// One part read for stitching: its audio packets as they are, each with the samples it decodes to
+pub struct Part {
+    pre_skip: u64,
+    packets: Vec<(Vec<u8>, u64)>,
+    /// samples up to where the file says its audio ends, the pre-skip included (the last packet can run past it)
+    end: u64,
+}
+
+impl Part {
+    /// An error when the file can't be copied a packet at a time: not Ogg Opus, or not mono at the recorder's own gain.
+    /// A file a crash cut short gives its whole pages.
+    pub fn read(path: &Path) -> io::Result<Part> {
+        let mut r = PacketReader::new(BufReader::new(File::open(path)?));
+        let first = r.read_packet().map_err(bad)?.ok_or_else(|| bad("empty file"))?;
+        let (channels, pre_skip) = head(&first.data)?;
+        let tags = r.read_packet().map_err(bad)?.is_some_and(|p| p.data.starts_with(b"OpusTags"));
+        if channels != 1 || first.data[16..19] != [0, 0, 0] || !tags { return Err(bad("not a mono recording")) }
+        let (mut all, mut last) = (Vec::new(), 0u64);
+        while let Ok(Some(p)) = r.read_packet() {
+            if p.last_in_page() && p.absgp_page() != u64::MAX { last = last.max(p.absgp_page()) }
+            all.push(p.data);
+        }
+        let mut part = Part { pre_skip, packets: Vec::new(), end: 0 };
+        for p in all {
+            if part.end >= last { break }
+            let n = samples(&p)?;
+            part.end += n;
+            part.packets.push((p, n));
+        }
+        part.end = part.end.min(last);
+        Ok(part)
+    }
+}
+
+/// Silence as the encoder writes it. Once it gives the same packet twice running, that packet repeats, so an hour's
+/// pause takes no longer than a second's.
+fn silence(samples: u64, mut each: impl FnMut(Vec<u8>, u64)) -> io::Result<()> {
+    let mut enc = encoder()?;
+    let (zeros, mut buf) = ([0f32; FRAME], [0u8; 4000]);
+    let (mut last, mut settled) = (Vec::new(), false);
+    let mut left = samples;
+    while left > 0 {
+        // what is not whole 20 ms frames goes first, in shorter ones
+        let n = [120, 240, 480].into_iter().find(|n| left % (n * 2) != 0).unwrap_or(FRAME as u64);
+        if !settled {
+            let len = enc.encode_float(&zeros[..n as usize], &mut buf).map_err(bad)?;
+            settled = n == FRAME as u64 && buf[..len] == last[..];
+            last = buf[..len].to_vec();
+        }
+        each(last.clone(), n);
+        left -= n;
+    }
+    Ok(())
+}
+
+/// Parts, each with the sample of meeting time it starts at, into one file without decoding or encoding them: every
+/// packet is copied as it is and the time between parts is silence.
+///
+/// What happens where two parts meet:
+/// - Packets are whole 2.5 ms steps and can't be cut, so a part sits on the step nearest its time: up to 1.25 ms off,
+///   each part on its own, so it never adds up over a recording.
+/// - A part's pre-skip (6.5 ms the decoder would drop at the start of a file) can't be dropped mid-stream. It plays,
+///   near silent, in the gap just before the part, and the part's audio still starts on its time.
+/// - A part ends inside its last packet. The rest of that packet (zeros the recorder padded with) plays into the gap.
+/// - With no gap to hold those two (a part that starts where the last one ended, or before), the part follows the last
+///   packet whole: up to 27 ms late, and nothing of either part is lost. The next gap takes that back, so it only adds
+///   up over parts that each start where the last one ended.
+/// - The decoder reaches a part's first packet with the state the silence left, not a fresh one: a few ms may decode
+///   a little differently than the part alone did.
+pub fn stitch(parts: Vec<(Part, u64)>, path: &Path) -> io::Result<()> {
+    let pre_skip = parts.first().map_or(0, |p| p.0.pre_skip);
+    // every packet, with the granule position after it
+    let mut out: Vec<(Vec<u8>, u64)> = Vec::new();
+    let (mut at, mut end) = (0u64, 0u64);
+    for (part, start) in parts {
+        if part.packets.is_empty() { continue }
+        let gap = (pre_skip + start + 60).saturating_sub(part.pre_skip + at) / 120 * 120;
+        silence(gap, |p, n| { at += n; out.push((p, at)) })?;
+        end = at + part.end;
+        for (p, n) in part.packets { at += n; out.push((p, at)) }
+    }
+    if out.is_empty() { return Err(bad("no audio in any part")) }
+    let (mut pw, serial) = start(path, pre_skip)?;
+    let count = out.len();
+    for (i, (p, gp)) in out.into_iter().enumerate() {
+        // the last page trims the end back to where the last part's audio ends
+        let (info, gp) = if i + 1 == count { (PacketWriteEndInfo::EndStream, end) }
+            else if (i + 1) % PACKETS_PER_PAGE as usize == 0 { (PacketWriteEndInfo::EndPage, gp) }
+            else { (PacketWriteEndInfo::NormalPacket, gp) };
+        pw.write_packet(p, serial, info, gp)?;
+    }
+    pw.inner_mut().sync_data()
+}
+
+/// A joined file checked as it is on disk, without decoding it (an hour decodes in seconds, this reads it in a blink):
+/// every page's checksum holds, the stream has its headers and its end, and every packet is Opus that together hold
+/// the audio the last page names. Its samples.
+pub fn intact(path: &Path) -> io::Result<u64> {
+    let mut r = PacketReader::new(BufReader::new(File::open(path)?));
+    let first = r.read_packet().map_err(bad)?.ok_or_else(|| bad("empty file"))?;
+    let (_, pre_skip) = head(&first.data)?;
+    if !r.read_packet().map_err(bad)?.is_some_and(|p| p.data.starts_with(b"OpusTags")) { return Err(bad("no tags")) }
+    let (mut held, mut end) = (0u64, None);
+    while let Some(p) = r.read_packet().map_err(bad)? {
+        held += samples(&p.data)?;
+        end = p.last_in_stream().then(|| p.absgp_page());
+    }
+    match end {
+        Some(e) if e > pre_skip && e <= held => Ok(e - pre_skip),
+        _ => Err(bad("the file does not end where it should")),
+    }
 }
 
 /// Decodes a file into 48 kHz mono, giving the audio to sink in pieces; returns how many samples there were.

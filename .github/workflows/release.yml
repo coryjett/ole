@@ -1,12 +1,14 @@
 # A release: `sh app/scripts/release.sh 0.3.0` sets the version, tags v0.3.0 and pushes; this builds Yogurt for Mac
-# (Apple Silicon), Windows (x64, unsigned) and Linux (x86_64 AppImage) and publishes one GitHub release with all
+# (Apple Silicon), Windows (x64, signed with Azure Artifact Signing) and Linux (x86_64 AppImage) and publishes one GitHub release with all
 # three, only once every build and its checks have worked.
-# Download links point at releases/latest/download/Yogurt-mac-arm64.dmg, Yogurt-windows-x64.exe and
-# Yogurt-linux-x86_64.AppImage, and installed copies update themselves from the same release
-# (latest-mac.yml, latest.yml, latest-linux.yml; app/src/main/updates.ts).
+# Download links point at releases/latest/download/Yogurt-mac-arm64.dmg, Yogurt-windows-x64-setup.exe and
+# Yogurt-linux-x86_64-setup.AppImage, and installed copies update themselves from the same release
+# (latest-mac.yml → the .zip, latest.yml → Yogurt-windows-x64.exe, latest-linux.yml → Yogurt-linux-x86_64.AppImage;
+# app/src/main/updates.ts). The -setup files are byte-identical copies, so GitHub's download counts tell new installs
+# from updates; latest*.yml must never name them.
 # Running it by hand (Actions → Release → Run workflow) only builds: the files are attached to the run, nothing is published.
 # Windows and Linux are built by preview.yml, with the same checks (helpers run from the install folder, whisper-server
-# transcribes); the Mac steps are below.
+# and parakeet-server transcribe); the Mac steps are below.
 name: Release
 
 on:
@@ -71,11 +73,11 @@ jobs:
     # Xcode 26: the helpers use macOS 26's speech APIs
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Xcode
         run: sudo xcode-select -s /Applications/Xcode_26.4.1.app && xcodebuild -version
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -119,9 +121,31 @@ jobs:
         env:
           SIGNED: ${{ secrets.MAC_CERT_P12_BASE64 != '' }}
         run: |
+          node app/scripts/mac-uuid.cjs app/dist/mac-arm64/Yogurt.app
           node app/scripts/asar-check.mjs app/dist/mac-arm64/Yogurt.app/Contents/Resources/app.asar
           pnpm -C app exec electron scripts/engine-smoke.cjs dist/mac-arm64/Yogurt.app/Contents/Resources/app.asar
           if [ "$SIGNED" = true ]; then codesign --verify --deep --strict app/dist/mac-arm64/Yogurt.app; fi
+      # the speech programs as packaged (and signed): whisper-server is there, and parakeet-server reads a clip with the
+      # model the catalog pins, the way a Mac runs it (Metal). A runner whose graphics can't do that says so and is
+      # checked on the processor instead; every Mac also tries it on its own graphics before using it (setup.ts)
+      - name: Parakeet model for the check (cached)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/parakeet
+          key: parakeet-tdt-0.6b-v3-q8_0-35156454
+      - name: The packaged parakeet-server transcribes
+        timeout-minutes: 15
+        run: |
+          bin=app/dist/mac-arm64/Yogurt.app/Contents/Resources/bin
+          test -x "$bin/whisper-server" && test -x "$bin/parakeet-server"
+          mkdir -p "$RUNNER_TEMP/parakeet"
+          f="$RUNNER_TEMP/parakeet/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"; sum=4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e
+          [ "$(shasum -a 256 "$f" 2>/dev/null | cut -d' ' -f1)" = "$sum" ] || curl -sSfL --retry 3 -o "$f" https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
+          [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$sum" ]
+          smoke() { node app/scripts/whisper-smoke.mjs --engine parakeet "$@" --bin "$bin/parakeet-server" --model "$f" \
+            --wav app/native/.whisper-build/samples/jfk.wav --expect country,ask --silence --runs 1; }
+          if smoke --label packaged-parakeet-metal; then echo "::notice::the packaged parakeet-server transcribes on this runner's graphics (Metal)"
+          else echo "::warning::the packaged parakeet-server did not transcribe on this runner's graphics; checking it on the processor"; smoke --cpu --label packaged-parakeet-cpu; fi
       # the app inside is notarized by electron-builder; the disk image is checked when downloaded too
       - name: Notarize the disk image
         env:
@@ -135,7 +159,7 @@ jobs:
           spctl -a -t open --context context:primary-signature -v app/dist/Yogurt-mac-arm64.dmg
           # stapling changed the disk image: its checksum in latest-mac.yml again
           node app/scripts/refresh-latest.mjs app/dist/latest-mac.yml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: yogurt-mac
           path: |
@@ -164,7 +188,7 @@ jobs:
     if: github.event_name == 'push' && github.ref_type == 'tag' && needs.plan.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: files
           merge-multiple: true
@@ -173,6 +197,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ls -la files
+          # the website's copies are there and identical, and installed copies keep updating from the plain names
+          cd files
+          for f in Yogurt-windows-x64.exe Yogurt-windows-x64-setup.exe latest.yml Yogurt-linux-x86_64.AppImage Yogurt-linux-x86_64-setup.AppImage latest-linux.yml; do
+            [ -f "$f" ] || { echo "::error::$f is missing"; exit 1; }
+          done
+          cmp Yogurt-windows-x64.exe Yogurt-windows-x64-setup.exe
+          cmp Yogurt-linux-x86_64.AppImage Yogurt-linux-x86_64-setup.AppImage
+          grep -q 'Yogurt-windows-x64\.exe' latest.yml && grep -q 'Yogurt-linux-x86_64\.AppImage' latest-linux.yml || { echo "::error::latest*.yml lost the installer"; exit 1; }
+          if grep -q -- '-setup\.' latest*.yml; then echo "::error::latest*.yml must not name the website's copies"; exit 1; fi
+          cd ..
           gh release create "${{ github.ref_name }}" files/* --repo "${{ github.repository }}" --title "Yogurt ${GITHUB_REF_NAME#v}" --generate-notes --latest
 
   # a draft with a Mac built by hand gets the Windows and Linux files; it stays a draft
@@ -181,7 +215,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.draft != '' && needs.plan.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: files
           merge-multiple: true
@@ -192,9 +226,34 @@ jobs:
           DRAFT: ${{ inputs.draft }}
         run: |
           ls -la files
+          # the website's copies are there and identical, and installed copies keep updating from the plain names
+          cd files
+          for f in Yogurt-windows-x64.exe Yogurt-windows-x64-setup.exe latest.yml Yogurt-linux-x86_64.AppImage Yogurt-linux-x86_64-setup.AppImage latest-linux.yml; do
+            [ -f "$f" ] || { echo "::error::$f is missing"; exit 1; }
+          done
+          cmp Yogurt-windows-x64.exe Yogurt-windows-x64-setup.exe
+          cmp Yogurt-linux-x86_64.AppImage Yogurt-linux-x86_64-setup.AppImage
+          grep -q 'Yogurt-windows-x64\.exe' latest.yml && grep -q 'Yogurt-linux-x86_64\.AppImage' latest-linux.yml || { echo "::error::latest*.yml lost the installer"; exit 1; }
+          if grep -q -- '-setup\.' latest*.yml; then echo "::error::latest*.yml must not name the website's copies"; exit 1; fi
+          cd ..
           id=$(gh api "repos/$REPO/releases" --paginate --jq ".[] | select(.tag_name == \"$DRAFT\" and .draft) | .id")
           [ -n "$id" ] || { echo "::error::$DRAFT is no longer a draft"; exit 1; }
           # never --clobber: a file already there means something else went wrong
           gh release upload "$DRAFT" files/* --repo "$REPO"
           gh api "repos/$REPO/releases/$id" --jq '.assets[].name'
           echo "::notice::Added to the draft $DRAFT. Check it, then publish: gh release edit $DRAFT --draft=false --latest"
+
+  # ask Vercel to rebuild the site so the Updates page shows this release
+  refresh-site:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rebuild the website
+        env:
+          DEPLOY_HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "::notice::SITE_DEPLOY_HOOK is not set, so the site was not rebuilt"
+            exit 0
+          fi
+          curl --fail --silent --show-error --output /dev/null --request POST "$DEPLOY_HOOK"

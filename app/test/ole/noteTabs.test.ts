@@ -60,7 +60,9 @@ describe("Ole's tabs, pure parts (#108)", () => {
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], refs: [] as { current: unknown }[],
   memos: [] as unknown[], effects: [] as { deps?: unknown[]; run: () => void | (() => void); cleanup?: () => void; pending: boolean }[],
   state: 0, ref: 0, memo: 0, effect: 0 }))
-vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
+// the recorder's session for the page (Yogurt's top bar reads it through context since 0.3.116)
+const recorder = vi.hoisted(() => ({ session: { view: null as unknown, recording: false, stop: () => true } }))
+vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useContext: () => recorder.session,
   useState: (initial: unknown) => {
     const i = hooks.state++
     if (!(i in hooks.values)) hooks.values[i] = typeof initial === 'function' ? initial() : initial
@@ -79,6 +81,7 @@ const view = vi.hoisted(() => ({ wide: false }))
 vi.mock('../../src/renderer/src/ole/oleAskColumn', async original => ({
   ...await original<typeof import('../../src/renderer/src/ole/oleAskColumn')>(), useAskColumnWide: () => ({ ref: () => {}, wide: view.wide }),
 }))
+vi.mock('react-dom', async original => ({ ...await original<typeof import('react-dom')>(), createPortal: (node: unknown) => node }))
 vi.mock('../../src/renderer/src/motion', async original => ({ ...await original<typeof import('../../src/renderer/src/motion')>(), useReducedMotion: () => true }))
 
 type El = ReactElement<Record<string, unknown>>
@@ -121,8 +124,13 @@ beforeEach(() => {
   oleState = { meetingId: mid, preparing: false, error: null, blocked: null, unavailable: [], answers: [], bullets: [], openQuestions: [], commitments: [],
     prepared: { meetingTitle: 'Kickoff', focus: null, preparedAt: 1, text: '## Who\n- Someone' } } as unknown as OleLiveState
   saved = { bullets: [], answers: [], call: null, briefing: '' }
+  // the recorder's clock for the call time of a chat note, as the top bar's session gives it
+  recorder.session.view = { kind: 'recording', paused: true, meetingId: mid, title: 'Kickoff', elapsedMs: 65_000, at: 0, note: null, crashed: false }
   setMine.mockImplementation(async (_id: string, _text: string, revision: number) => ({ revision, status: 'saved' }))
-  vi.stubGlobal('window', { matchMedia: () => ({ matches: true }), yogurt: {
+  // Yogurt's floating Ask is portalled into the page body
+  vi.stubGlobal('document', { body: {}, getElementById: () => null, querySelector: () => null, dispatchEvent: vi.fn() })
+  vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn(), matchMedia: () => ({ matches: true }), yogurt: {
+    preCall: { state: async () => null, onChange: () => vi.fn(), cancel: vi.fn() },
     meetings: { get: async () => meeting, onChange: () => vi.fn(), resume: vi.fn(), stop: vi.fn() },
     notes: { stop: vi.fn(), setMine, get: async () => notes, onChange: () => vi.fn() },
     transcript: { get: async () => [], onSegment: () => vi.fn(), onSpeakers: () => vi.fn() },

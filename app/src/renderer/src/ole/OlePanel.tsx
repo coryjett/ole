@@ -7,6 +7,7 @@ import { BeforeYouJoinStrip, OleBriefing } from './OleBriefing'
 import { OleAskPanel } from './OleAsk'
 import { OleCallLists } from './OleCallLists'
 import { nextStatusLabel } from '../../../main/ole/core/nextStatus'
+import { UsagePrompt } from './OleUsageStats'
 
 /** The live state from the main process, kept current. */
 export function useOleState(): OleLiveState | null {
@@ -23,11 +24,15 @@ export function useOleState(): OleLiveState | null {
 export function OlePanel({ compact = false }: { compact?: boolean }) {
   const state = useOleState()
   if (!state) return null
-  return <section data-testid="ole-panel" className="settings-group" style={{ padding: 12, margin: compact ? '8px 0' : '0 0 16px' }} aria-label="Ole">
+  return <>
+  {/* the one-time stats prompt for installs that never saw the welcome box; Home only, never during a call */}
+  {!compact && <UsagePrompt api={window.yogurt.ole} recording={!!state.meetingId} />}
+  <section data-testid="ole-panel" className="settings-group" style={{ padding: 12, margin: compact ? '8px 0' : '0 0 16px' }} aria-label="Ole">
     <OlePanelHeader state={state} />
     {/* bullets belong to a call: shown while one records; a finished call keeps them on its note page */}
     {state.meetingId ? <LiveView state={state} /> : <OleNextCall state={state} />}
   </section>
+  </>
 }
 
 /**
@@ -75,6 +80,8 @@ function NameInput({ testId, placeholder, label, onSubmit, onCleared, disabled, 
 export function OleSubject({ state }: { state: OleLiveState }) {
   const [open, setOpen] = useState(false)
   const candidates = state.subjectCandidates ?? []
+  // an internal meeting's title match is offered on its own, apart from the names heard
+  const titled = candidates.filter(c => c.from === 'title'), heard = candidates.filter(c => c.from !== 'title')
   const unmatched = state.matched === false && !state.preparing
   const choose = (name: string) => { if (name) void window.yogurt.ole.chooseSubject(name) }
   const showInput = open || unmatched || candidates.length > 0
@@ -87,9 +94,14 @@ export function OleSubject({ state }: { state: OleLiveState }) {
     {unmatched && !state.blocked && <p data-testid="ole-unmatched" role="status" className="settings-description">Ole hasn't matched this call yet. It will pick up who it's with from the conversation.</p>}
     {state.subject && <p data-testid="ole-subject-updated" role="status" className="settings-description">Briefing updated for {state.subject.name}</p>}
     <div className="flex flex-wrap items-center gap-2">
-      {candidates.length > 0 && <span data-testid="ole-heard" className="flex flex-wrap items-center gap-1">
+      {titled.length > 0 && <span data-testid="ole-from-title" className="flex flex-wrap items-center gap-1">
+        <span className="opacity-70">From the title:</span>
+        {titled.map(c => <button key={c.name} data-testid="ole-title-chip" className="workspace-button" aria-pressed={state.subject?.name === c.name}
+          disabled={state.preparing || !!state.blocked} onClick={() => choose(c.name)}>{c.name}</button>)}
+      </span>}
+      {heard.length > 0 && <span data-testid="ole-heard" className="flex flex-wrap items-center gap-1">
         <span className="opacity-70">Heard:</span>
-        {candidates.map((c, i) => <span key={c.name} className="flex items-center gap-1">
+        {heard.map((c, i) => <span key={c.name} className="flex items-center gap-1">
           {i > 0 && <span aria-hidden="true" className="opacity-50">·</span>}
           <button data-testid="ole-heard-chip" className="workspace-button" aria-pressed={state.subject?.name === c.name} disabled={state.preparing || !!state.blocked}
             onClick={() => choose(c.name)}>{c.name}</button>

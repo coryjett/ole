@@ -20,6 +20,7 @@ import { KNOWN_PRODUCTS, productTerm } from './enrich'
 import { anonymizeSource, type AnonymityRules } from './anonymize'
 import { cleanLabel, keepLink, receivedUrls } from './links'
 import { cleanTerms } from './terms'
+import { ELLIPSIS, fromWholeStart, toWholeEnd, trimDangling, wholePiece } from './wholeText'
 
 /** how each kind of card is labeled (#198 part 3) */
 export const CARD_LABEL: Record<OleCardType, string> = { asked: 'They just asked', say: 'Worth saying', watch: 'Watch', next: 'Ask next' }
@@ -89,7 +90,8 @@ const wordRe = (term: string) => new RegExp(`(?<![\\p{L}\\p{N}])${term.trim().sp
 const strip = (tok: string) => tok.replace(/^[^\p{L}\p{N}#]+|[^\p{L}\p{N}+#]+$/gu, '').replace(/['’]s$/, '')
 /**
  * A card's line within n characters (#250: a card shows its whole line): the longest whole sentence or clause that fits,
- * else whole words with an ellipsis; never half a word
+ * else whole words; a cut short of a sentence end ends with an ellipsis and never on a dangling word (rc.4); never half
+ * a word
  */
 export function fitLine(s: string, n: number): string {
   const t = s.replace(/\s+/g, ' ').trim()
@@ -102,14 +104,20 @@ export function fitLine(s: string, n: number): string {
     for (const m of head.matchAll(re)) if (m.index! >= n * min && m.index! < n) at = m.index!
     if (at > 0) break
   }
-  if (at > 0) return t.slice(0, at).replace(/[\s,;:–-]+$/, '') + (/[.!?]/.test(t[at]) ? t[at] : '')
+  if (at > 0) {
+    if (/[.!?]/.test(t[at])) return t.slice(0, at + 1)
+    const kept = trimDangling(t.slice(0, at))
+    if (kept.length >= n * 0.3) return `${kept}${ELLIPSIS}`
+  }
   return clip(t, n)
 }
+/** whole words within n characters, an ellipsis after them, never a dangling word last */
 const clip = (s: string, n: number) => {
   if (s.length <= n) return s
   const cut = s.slice(0, n - 1)
   const space = cut.lastIndexOf(' ')
-  return `${(space > n * 0.6 ? cut.slice(0, space) : cut).replace(/[;,:\s]+$/, '')}…`
+  const words = (space > n * 0.6 ? cut.slice(0, space) : cut).replace(/[;,:\s]+$/, '')
+  return `${trimDangling(words) || words}${ELLIPSIS}`
 }
 
 const TICKET_ID = /(?:^|[\s(])#(\d{2,})\b|\b(?:ticket|case|issue|bug|incident)\s+(?:no\.?\s*|number\s*)?#?([A-Z]{0,6}-?\d{2,})\b|\b([A-Z]{2,6}-\d{2,})\b/i
@@ -219,13 +227,19 @@ export function momentsIn(line: TranscriptLine, o: { own?: boolean; productTerms
 /** a result's text as short pieces a card can be: lines and sentences, and per JSON object its short fields together */
 /**
  * An excerpt as a line can show it: a leading [label] dropped, and an ellipsis cut ("...n exchange, policy...") trimmed
- * to whole words, its half words gone (#250)
+ * to whole words, its half words gone (#250). A cut start then begins at a sentence start, or at a clause start after an
+ * ellipsis; a cut end stops at a sentence end, or at a clause end with an ellipsis, never on a dangling word (rc.4)
  */
 export function excerptOf(s: string): string {
   let t = s.replace(/^\s*\[[^\]\n]{1,40}\]\s*/, '')
-  if (/^\s*(?:\.{3}|…)/.test(t)) t = t.replace(/^\s*(?:\.{3}|…)\S*\s*/, '')
-  if (/(?:\.{3}|…)\s*$/.test(t)) t = t.replace(/\s*\S*(?:\.{3}|…)\s*$/, '')
-  return t.trim()
+  const cutStart = /^\s*(?:\.{3}|…)/.test(t), cutEnd = /(?:\.{3}|…)\s*$/.test(t)
+  if (cutStart) t = t.replace(/^\s*(?:\.{3}|…)\S*\s*/, '')
+  if (cutEnd) t = t.replace(/\s*\S*(?:\.{3}|…)\s*$/, '')
+  t = t.trim()
+  if (!t) return t
+  if (cutStart) t = fromWholeStart(t)
+  if (cutEnd) t = toWholeEnd(t)
+  return t
 }
 
 export function segmentsOf(result: string): string[] {
@@ -253,7 +267,8 @@ export function segmentsOf(result: string): string[] {
   } else texts.push(t)
   for (const x of texts.map(excerptOf)) {
     for (const piece of x.split(/\n+|(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“])/u)) {
-      const s = piece.replace(/^\s*(?:[>*#•-]+|\d+[.)])\s+/u, '').replace(/[`*_]{1,3}/g, '').replace(/\s+/g, ' ').trim()
+      // a piece that starts mid-sentence or ends on a dangling word (a server's own cut) reads whole (rc.4)
+      const s = wholePiece(piece.replace(/^\s*(?:[>*#•-]+|\d+[.)])\s+/u, '').replace(/[`*_]{1,3}/g, '').replace(/\s+/g, ' ').trim())
       if (s.length >= 12 && s.length <= 400 && !out.includes(s)) out.push(s)
     }
   }

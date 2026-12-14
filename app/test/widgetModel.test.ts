@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { WidgetModel, formatElapsed } from '../src/main/widgetModel'
+import { brand } from '../src/shared/brand'
 
 const m = { id: 'm1', title: 'Design review', startedAt: 1000 }
 
@@ -57,6 +58,20 @@ describe('widget model', () => {
     expect(w.view(22000)).toMatchObject({ kind: 'captured', elapsedMs: 10000 })
     expect(w.view(22000)?.paused).toBeUndefined()
   })
+  it('keeps the clock and call warning while muted and clears mute on a new recording', () => {
+    const w = new WidgetModel()
+    w.start(m); w.micState = 'off'; w.warn('no-mic')
+    expect(w.view(6000)).toMatchObject({ micState: 'off', elapsedMs: 5000, note: null })
+    w.warn('no-system-audio')
+    expect(w.view(7000)?.note).toMatchObject({ code: 'no-system-audio', text: brand('Mic off. Yogurt can’t hear call audio.') })
+    w.pause(true, 7000)
+    expect(w.view(8500)).toMatchObject({ paused: true, micState: 'off', elapsedMs: 6000 })
+    w.micState = 'unconfirmed'; w.stop(9000)
+    expect(w.view(9500)?.note?.text).toBe('Mic mute couldn’t be confirmed.')
+    w.start(m)
+    expect(w.micState).toBe('on')
+  })
+
   it('hints stay until the call is over; device changes say nothing', () => {
     const w = new WidgetModel()
     w.start(m)
@@ -110,7 +125,7 @@ describe('transcription hints', () => {
     const w = new WidgetModel()
     w.start(m)
     w.warn('transcribe-failed')
-    expect(hintAt(w)).toBe("Some of this meeting couldn't be transcribed.")
+    expect(hintAt(w)).toBe(brand('Some lines are missing for now. Yogurt will fill them in from the recording after the meeting.'))
     w.warn('no-speech-model')
     expect(hintAt(w)).toBe("The speech model isn't ready yet, so only audio is being saved.")
     w.warn('falling-behind')
@@ -118,6 +133,18 @@ describe('transcription hints', () => {
     expect(w.view(2000)!.note?.tone).toBe('hint')
     w.warn('no-mic')
     expect(w.view(2000)!.note?.code).toBe('no-mic')
+    w.start(m)
+    expect(hintAt(w)).toBeUndefined()
+  })
+  // #156: transcription stopped mid-meeting with nothing on screen to say so
+  it('says when live transcription has paused and that the recording finishes it; later hints do not hide that', () => {
+    const w = new WidgetModel()
+    w.start(m)
+    w.warn('transcribe-failed')
+    w.warn('live-paused')
+    expect(hintAt(w)).toBe(brand('Live transcription paused. Yogurt will finish the transcript from the recording after the meeting.'))
+    w.warn('falling-behind')
+    expect(hintAt(w)).toBe(brand('Live transcription paused. Yogurt will finish the transcript from the recording after the meeting.'))
     w.start(m)
     expect(hintAt(w)).toBeUndefined()
   })
@@ -147,5 +174,35 @@ describe('stopped because the call ended', () => {
     expect(w.view(5000)?.callEnded).toBeUndefined()
     w.callEnded(); w.start(m); w.stop(6000)
     expect(w.view(6000)?.callEnded).toBeUndefined()
+  })
+})
+
+describe('a notice about the transcript', () => {
+  // #217: "Live transcription paused" held the recorder open over other windows for the rest of a 2 h meeting
+  it.each(['live-paused', 'transcribe-failed', 'no-speech-model', 'falling-behind'] as const)('%s opens the recorder to say so, then lets it close; hovering still shows it', (code) => {
+    const w = new WidgetModel('win32')
+    w.start(m)
+    w.warn(code, 5000)
+    expect(w.view(5000)?.note).toMatchObject({ tone: 'hint' })
+    expect(w.view(5000)?.note?.passed).toBeUndefined()
+    expect(w.view(5000 + 7999)?.note?.passed).toBeUndefined()
+    const later = w.view(5000 + 8000)?.note
+    expect(later?.passed).toBe(true)
+    expect(later?.text).toBe(w.view(5000)?.note?.text)
+  })
+  it('a warning the person can act on stays up until it is fixed', () => {
+    const w = new WidgetModel('win32')
+    w.start(m)
+    w.warn('no-mic', 5000)
+    expect(w.view(5000 + 3_600_000)?.note?.passed).toBeUndefined()
+  })
+  it('the same notice again does not open the recorder again; a pause after another notice does', () => {
+    const w = new WidgetModel('win32')
+    w.start(m)
+    w.warn('falling-behind', 5000)
+    w.warn('falling-behind', 60_000)
+    expect(w.view(60_000)?.note?.passed).toBe(true)
+    w.warn('live-paused', 70_000)
+    expect(w.view(70_000)?.note?.passed).toBeUndefined()
   })
 })

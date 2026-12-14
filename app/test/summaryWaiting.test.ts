@@ -35,3 +35,12 @@ it('announces the actual part without a visible label during a rewrite', () => {
   expect(reading).not.toContain('summary-outline')
   expect(reading).toContain('sr-only')
 })
+
+it('shows one quiet line while transcription and speaker identification finish', () => {
+  const html = renderToStaticMarkup(createElement(SummaryWaiting, { transcribing: true }))
+  expect(html).toContain('role="status"')
+  expect(html).toContain('Summary starts after the transcript')
+  expect(html).not.toContain('summary-outline')
+  expect(html).not.toContain('summary-waiting')
+  expect(html).not.toContain('Reading the transcript')
+})

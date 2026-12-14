@@ -214,17 +214,17 @@ describe('open at login on start', () => {
 
 describe('menu bar menu', () => {
   it('not recording: open, new note, quit', () => {
-    expect(trayItems(null).map((i) => i.id)).toEqual(['new', 'ask', 'recent', 'sep', 'open', 'settings', 'sep', 'quit'])
+    expect(trayItems(null).map((i) => i.id)).toEqual(['new', 'sep', 'microphone', 'sep', 'ask', 'recent', 'sep', 'open', 'settings', 'sep', 'quit'])
   })
   it('recording: says so, and offers stop instead of new note', () => {
     const items = trayItems({ id: 'm1', title: 'Weekly sync' })
-    expect(items.map((i) => i.id)).toEqual(['status', 'pause', 'stop', 'sep', 'ask', 'open', 'recent', 'settings', 'sep', 'quit'])
+    expect(items.map((i) => i.id)).toEqual(['status', 'pause', 'stop', 'sep', 'microphone', 'sep', 'ask', 'open', 'recent', 'settings', 'sep', 'quit'])
     expect(items[0]).toMatchObject({ label: 'Recording · Weekly sync', enabled: false })
   })
   it('paused: describes the retained recording accurately and still offers finish', () => {
     const items = trayItems({ id: 'm1', title: 'Weekly sync', paused: true })
     expect(items[0]).toMatchObject({ label: 'Paused · Weekly sync', enabled: false })
-    expect(items.map((i) => i.id)).toEqual(['status', 'pause', 'stop', 'sep', 'ask', 'open', 'recent', 'settings', 'sep', 'quit'])
+    expect(items.map((i) => i.id)).toEqual(['status', 'pause', 'stop', 'sep', 'microphone', 'sep', 'ask', 'open', 'recent', 'settings', 'sep', 'quit'])
   })
 })
 

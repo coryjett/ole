@@ -28,6 +28,13 @@ describe('during a call (#126)', () => {
     expect(out).not.toContain('ole-focus')
     expect(out).not.toContain('Prepare for next call')
   })
+  it('internal meeting: the title match is its own chip, apart from the heard names, with no "Briefing for"', () => {
+    const out = html(OleLiveTab, base({ prepared: null, subjectCandidates: [{ name: 'Globex', resolved: true, from: 'title' }, { name: 'Initech', resolved: true }] }))
+    expect(out).toContain('From the title:')
+    expect(out.match(/data-testid="ole-title-chip"/g)).toHaveLength(1)
+    expect(out.match(/data-testid="ole-heard-chip"/g)).toHaveLength(1)
+    expect(out).not.toContain('Briefing for')
+  })
   it('after a switch: one quiet line, the chosen chip pressed', () => {
     const out = html(OlePanelHeader, base({ matched: true, subject: { name: 'Globex', auto: true }, subjectCandidates: [{ name: 'Globex', resolved: true }] }))
     expect(out).toContain('Briefing updated for Globex')

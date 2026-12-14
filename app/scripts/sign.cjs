@@ -4,8 +4,10 @@ const { basename, join } = require('node:path')
 
 const HELPERS = {
   'yogurt-audio': 'entitlements.audio.plist',
+  'yogurt-notifications.node': 'entitlements.none.plist',
   'yogurt-mac': 'entitlements.mac-helper.plist',
   'whisper-server': 'entitlements.none.plist',
+  'parakeet-server': 'entitlements.none.plist',
   'yogurt-mcp': 'entitlements.none.plist',
 }
 

@@ -15,8 +15,11 @@ test('@everywhere record, stop: the meeting has both tracks, sealed on disk, and
     // the recorder writes into the 0700 working folder while it records
     await expect.poll(() => existsSync(workDirOf(userData, id))).toBe(true)
     await expect.poll(async () => (await page.evaluate((id) => window.yogurt.transcript.get(id), id)).length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2)
+    // while recording, Meeting, People and Folder share one compact line; after it, the rows show as before
+    await expect(page.getByTestId('note-metadata')).toHaveAttribute('data-compact', 'true')
     await page.getByTestId('note-stop').click()
     await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
+    await expect(page.getByTestId('note-metadata')).not.toHaveAttribute('data-compact', /.*/)
     await expect.poll(() => page.evaluate((id) => window.yogurt.audio.tracks(id), id), { timeout: 30_000 }).toEqual(['me', 'them'])
 
     // on disk: both tracks in the meeting's folder, each an Ole sealed file (OLEFILE header); the working folder is gone

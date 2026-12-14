@@ -1,7 +1,10 @@
+import { isRecordingIndicator, type RecordingIndicator } from '../shared/types'
+import { readDraftLines } from './store'
+import { segmentSpeaker } from './speakerName'
 import { migrateMeetingChats } from './library/store'
 import backupFormat from '../shared/backupFormat.json'
 import { backfillPeople, mergePeople } from './people'
-import { ownAddress } from '../shared/people'
+import { normalizedEmail } from '../shared/people'
 import { constants, existsSync } from 'node:fs'
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -18,9 +21,9 @@ import { sealableFiles } from './ole/yogurt/audioAtRest'
  * Importing adds the meetings that are not here yet and never changes or removes one that is.
  */
 export const BACKUP_FORMAT = backupFormat.format
-export type Manifest = { format: number; app: string; createdAt: number; meetings: number }
+export type Manifest = { format: number; app: string; createdAt: number; meetings: number; showRecordingPill?: boolean; recordingIndicator?: RecordingIndicator }
 /** passphrase: the backup is sealed and none was given; wrong-passphrase: the one given doesn't open it (Ole #201) */
-export type ImportResult = { ok: true; added: number; skipped: number } | { ok: false; error: 'newer' | 'invalid' | 'failed' | 'passphrase' | 'wrong-passphrase' }
+export type ImportResult = { ok: true; added: number; skipped: number; showRecordingPill?: boolean; recordingIndicator?: RecordingIndicator } | { ok: false; error: 'newer' | 'invalid' | 'failed' | 'passphrase' | 'wrong-passphrase' }
 
 type Row = Record<string, string | number | bigint | null | Uint8Array>
 const q = (name: string) => `"${name.replace(/"/g, '""')}"`
@@ -111,7 +114,8 @@ export function mergeBackup(into: DatabaseSync, from: DatabaseSync): { added: st
         for (const row of p.read.all(id) as Row[]) {
           // a meeting that was recording when the backup was made stopped there, as after a crash
           if (p.table === 'meetings' && row.state === 'recording') row.state = 'stopped'
-          if (p.table === 'segments' && lettered && row.track === 'them') row.speaker = null
+          if (p.table === 'segments') row.speaker = lettered && row.track === 'them' ? null : segmentSpeaker(row.speaker)
+          if (p.table === 'transcription_drafts') row.payload = JSON.stringify(readDraftLines(row.payload))
           const r = p.write.run(...p.cols.map((c) => row[c]))
           // the insert trigger puts every line in search; hidden echo lines come out again, as addSegments does
           if (p.table === 'segments') {
@@ -131,7 +135,7 @@ export function mergeBackup(into: DatabaseSync, from: DatabaseSync): { added: st
     if (tables(from).has('own_emails')) {
       const save = into.prepare('INSERT OR IGNORE INTO own_emails (email) VALUES (?)')
       for (const row of from.prepare('SELECT email FROM own_emails').all()) {
-        const email = ownAddress(row.email)
+        const email = normalizedEmail(row.email)
         if (email) save.run(email)
       }
     }
@@ -142,8 +146,8 @@ export function mergeBackup(into: DatabaseSync, from: DatabaseSync): { added: st
   return { added: add, skipped }
 }
 
-/** the live copy older versions kept for telling voices apart: scratch, not a recording */
-const scratch = (name: string) => name.endsWith('.f32')
+/** the live copy older versions kept for telling voices apart, and a file still being written: scratch, not a recording */
+const scratch = (name: string) => name.endsWith('.f32') || name.endsWith('.part')
 // Cleanup cannot undo a committed export/import or replace the original failure.
 const cleanup = (dir: string) => rm(dir, { recursive: true, force: true }).catch((e) => console.warn('backup cleanup failed', dir, e))
 
@@ -165,7 +169,7 @@ export const clearStaging = (dir: string) => rm(dir, { recursive: true, force: t
  * Ole (#201): sealed with the passphrase when one is given (the person chose otherwise when it isn't); the plain pieces
  * are staged in staging (stagingIn) and removed as soon as the archive is written.
  */
-export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; out: string; appVersion: string; now?: number; staging: string; passphrase?: string; cost?: number; filesKey?: Uint8Array | null }): Promise<{ meetings: number }> {
+export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; out: string; appVersion: string; now?: number; staging: string; passphrase?: string; cost?: number; filesKey?: Uint8Array | null; showRecordingPill?: boolean; recordingIndicator?: RecordingIndicator }): Promise<{ meetings: number }> {
   const work = await stagingIn(o.staging)
   let staging: string | undefined
   try {
@@ -176,8 +180,12 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
     const snap = openDb(file)
     // meetings in the Trash are on their way out: not in the backup (their rows go with them by ON DELETE CASCADE)
     snap.exec('PRAGMA foreign_keys = ON')
-    // and VACUUM so their words aren't left in the file's free pages
-    if (columns(snap, 'meetings').some((c) => c.name === 'trashed_at') && Number(snap.prepare('DELETE FROM meetings WHERE trashed_at IS NOT NULL').run().changes) > 0) snap.exec('VACUUM')
+    // the iPhone pairing and what it has fetched belong to this Mac: never in a backup (triggers first, they write the log)
+    for (const r of snap.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'companion\\_%' ESCAPE '\\'").all() as Row[]) snap.exec(`DROP TRIGGER "${String(r.name)}"`)
+    snap.exec('DROP TABLE IF EXISTS companion_changes; DROP TABLE IF EXISTS companion_devices; DROP TABLE IF EXISTS companion_meta')
+    if (columns(snap, 'meetings').some((c) => c.name === 'trashed_at')) snap.prepare('DELETE FROM meetings WHERE trashed_at IS NOT NULL').run()
+    // and VACUUM so none of it is left in the file's free pages
+    snap.exec('VACUUM')
     const ids = (snap.prepare('SELECT id FROM meetings').all() as Row[]).map((r) => r.id).filter(isId)
     snap.close()
     for (const id of ids) {
@@ -204,7 +212,7 @@ export async function exportBackup(o: { db: DatabaseSync; meetingsDir: string; o
       }
     }
     if (backupKey && rewrapped) await writeFile(join(work, FILES_KEY), JSON.stringify({ key: backupKey.toString('hex') }), { mode: 0o600 })
-    const manifest: Manifest = { format: BACKUP_FORMAT, app: o.appVersion, createdAt: o.now ?? Date.now(), meetings: ids.length }
+    const manifest: Manifest = { format: BACKUP_FORMAT, app: o.appVersion, createdAt: o.now ?? Date.now(), meetings: ids.length, recordingIndicator: o.recordingIndicator, showRecordingPill: o.recordingIndicator ? o.recordingIndicator !== 'off' : o.showRecordingPill }
     await writeFile(join(work, 'manifest.json'), JSON.stringify(manifest, null, 2))
     // Keep the previous backup until its replacement is complete. Stage beside the
     // destination so the final rename stays atomic, including on an external disk.
@@ -312,7 +320,8 @@ export async function importBackup(o: { db: DatabaseSync; meetingsDir: string; z
       await cp(src, dest, { recursive: true, filter: plainOnly })
     }
     const r = mergeBackup(o.db, from)
-    return { ok: true, added: r.added.length, skipped: r.skipped }
+    const { showRecordingPill: pill, recordingIndicator } = raw as Manifest
+    return { ok: true, added: r.added.length, skipped: r.skipped, ...(isRecordingIndicator(recordingIndicator) && { recordingIndicator }), ...(typeof pill === 'boolean' && { showRecordingPill: pill }) }
   } catch (e) {
     console.error('import failed', e)
     for (const d of copied) await cleanup(d)

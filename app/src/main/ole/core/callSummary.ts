@@ -7,7 +7,7 @@ import { cleanCorrections, correctionsPart, correctMemory } from './corrections'
 import type { ChatFn, TranscriptLine } from './bullets'
 import type { OleAnswer, OleCallMemory, OleCommitment, OleCorrection, OleItemTime, OleStatement, OleTopic } from './types'
 import { sameWords } from './itemTimes'
-import { TOPIC_TITLE_MAX, TOPICS_MAX, topicId } from './topics'
+import { parseSince, TOPIC_TITLE_MAX, TOPICS_MAX, topicId } from './topics'
 import { savedTiming } from './latency'
 
 /**
@@ -29,7 +29,8 @@ export const STATEMENTS_MAX = 6
 export const SUMMARY_SYSTEM = [
   'You keep a running record of a live call for the user, who is on it.',
   'Given the record so far and the newest part of the conversation, reply with the updated record as JSON only:',
-  '{"summary":"...","openQuestions":["..."],"answeredQuestions":["..."],"decisions":["..."],"commitments":[{"who":"...","what":"...","done":false}],"keyStatements":[{"who":"...","what":"..."}]}',
+  '{"summary":"...","openQuestions":[{"text":"...","at":"m:ss"}],"answeredQuestions":[{"text":"...","at":"m:ss"}],"decisions":[{"text":"...","at":"m:ss"}],"commitments":[{"who":"...","what":"...","done":false}],"keyStatements":[{"who":"...","what":"...","at":"m:ss"}]}',
+  '"at": for an item new in this update, the transcript time ([m:ss]) of the line where it was said. Leave it out for an item from the record so far, and never guess one.',
   '"summary": plain short lines, about 150 words at most. Keep topics discussed, decisions and names of things (products, features, numbers, dates). Drop small talk.',
   '"openQuestions": questions raised on the call that are still unanswered, each a short question of at most 10 words. Drop a question once it has been answered.',
   '"answeredQuestions": questions raised on the call that have since been answered, each one short line in the words it had as an open question. Return every earlier one.',
@@ -45,11 +46,16 @@ export const EMPTY_MEMORY: OleCallMemory = { summary: '', openQuestions: [], com
 const clock = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
 const clip = (s: string, n: number) => s.length <= n ? s : `${s.slice(0, n - 1).trimEnd()}…`
 const line = (v: unknown): string => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''
+/** a list item's words: a plain string, or an object's "text" (a reply that gives each item its time) */
+const itemText = (v: unknown): string => {
+  const o = v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null
+  return clip(line(o ? o.text : v), ITEM_MAX)
+}
 
 function questions(v: unknown): string[] {
   const out: string[] = [], seen = new Set<string>()
   for (const item of v as unknown[]) {
-    const q = clip(line(item), ITEM_MAX)
+    const q = itemText(item)
     if (!q || seen.has(q.toLowerCase())) continue
     seen.add(q.toLowerCase()); out.push(q)
     if (out.length === LIST_MAX) break
@@ -132,13 +138,45 @@ export function withNutshell(m: OleCallMemory, lists: { decisions?: string[]; an
   }
 }
 
+/** the call times the update's transcript covers: its first and its last line's start, ms */
+export type ItemWindow = { from: number; to: number }
+
+/**
+ * The times a reply gave its items ("at": "m:ss"), by their words: questions, decisions and key statements. A time
+ * that is not m:ss is left out; whether it is believable is withItemTimes' call.
+ */
+export function replyTimes(content: string | null): Map<string, number> {
+  const out = new Map<string, number>()
+  let parsed: unknown
+  try { parsed = JSON.parse((content ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) } catch { return out }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out
+  const o = parsed as Record<string, unknown>
+  for (const [field, words] of [['openQuestions', 'text'], ['answeredQuestions', 'text'], ['decisions', 'text'], ['keyStatements', 'what']] as const) {
+    for (const item of Array.isArray(o[field]) ? o[field] as unknown[] : []) {
+      const t = item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : null
+      const at = parseSince(t?.at), k = t ? sameWords(clip(line(t[words]), ITEM_MAX)) : ''
+      if (k && at !== null && !out.has(k)) out.set(k, at)
+    }
+  }
+  return out
+}
+
 /**
  * When each item on the record first came up (#261): an item the previous record had keeps its time (an answered
- * question the one it was raised at, as an open question), one new in this update takes `at`, the call time the
- * transcript it read starts at. An item the previous record had without a time (saved before #261) stays without one.
+ * question the one it was raised at, as an open question). One new in this update takes the time the reply gave it
+ * (`said`) when that falls inside the transcript the update read, else the time of that transcript's last line: it
+ * came up by then. Never the transcript's start, which on the first update is 0:00 however late it ran. A bare number
+ * is a window of one time. An item the previous record had without a time (saved before #261) stays without one.
  * Matched by words, like mergeDecisions; the times kept are only those of items on the record.
  */
-export function withItemTimes(m: OleCallMemory, previous: OleCallMemory, at: number | undefined): OleCallMemory {
+export function withItemTimes(m: OleCallMemory, previous: OleCallMemory, window: ItemWindow | number | undefined, said?: ReadonlyMap<string, number>): OleCallMemory {
+  const win = typeof window === 'number' ? { from: window, to: window } : window
+  // the prompt shows whole seconds, so a line at 2:10.6 reads "2:10": the window starts at its second
+  const fresh = (k: string): number | undefined => {
+    if (!win) return undefined
+    const t = said?.get(k)
+    return t !== undefined && t >= Math.floor(win.from / 1000) * 1000 && t <= win.to ? t : win.to
+  }
   const times = (items: readonly string[], had: readonly string[], kept: readonly OleItemTime[] | undefined): OleItemTime[] => {
     const before = new Map<string, number>(), old = new Set(had.map(sameWords))
     for (const t of kept ?? []) if (!before.has(sameWords(t.text))) before.set(sameWords(t.text), t.at)
@@ -147,7 +185,7 @@ export function withItemTimes(m: OleCallMemory, previous: OleCallMemory, at: num
       const k = sameWords(text)
       if (!k || seen.has(k)) continue
       seen.add(k)
-      const t = before.get(k) ?? (old.has(k) ? undefined : at)
+      const t = before.get(k) ?? (old.has(k) ? undefined : fresh(k))
       if (t !== undefined) out.push({ text, at: t })
     }
     return out
@@ -157,7 +195,7 @@ export function withItemTimes(m: OleCallMemory, previous: OleCallMemory, at: num
   const decisionTimes = times(m.decisions ?? [], previous.decisions ?? [], previous.decisionTimes)
   const keyStatements = m.keyStatements?.map(({ at: _a, ...k }) => {
     const p = previous.keyStatements?.find(x => sameWords(x.what) === sameWords(k.what))
-    const t = p ? p.at : at
+    const t = p ? p.at : fresh(sameWords(k.what))
     return t === undefined ? k : { ...k, at: t }
   })
   return {
@@ -416,8 +454,10 @@ export function createCallSummarizer(o: { chat: ChatFn; now?: () => number; ever
       // not a record: keep the last one, and these lines go into the next update
       if (!parsed) throw new Error('unreadable summary')
       // the person's corrections win over the model, which may keep the old words from the transcript (#185)
-      // each new item takes the call time this update's transcript starts at (#261): near when it was said, not when the update landed
-      const next = withItemTimes(correctMemory(parsed, o.corrections?.() ?? []).memory, before, lines.length ? Math.min(...lines.map(l => l.startMs)) : undefined)
+      // each new item takes the call time the reply says it was said, inside this update's transcript, else that
+      // transcript's last line (#261): near when it was said, never its start, which is 0:00 on the first update
+      const window = lines.length ? { from: Math.min(...lines.map(l => l.startMs)), to: Math.max(...lines.map(l => l.startMs)) } : undefined
+      const next = withItemTimes(correctMemory(parsed, o.corrections?.() ?? []).memory, before, window, replyTimes(reply.content))
       if (!stopped) { current = next; o.onChange?.(current); try { o.onUpdated?.(lines) } catch { /* measuring never breaks an update */ } }
     } catch {
       // a failed update keeps the last record; these lines are folded into the next one

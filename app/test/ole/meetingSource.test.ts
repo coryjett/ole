@@ -1,6 +1,6 @@
 // Where meetings come from (#98): the person's calendars only; MCP servers answer "what is this meeting" for context.
 import { describe, expect, it, vi } from 'vitest'
-import { attendeeDomains, cleanNote, createMeetingSource, DOMAINS_MAX, MEETING_CONTEXT_TIMEOUT_MS, meetingContextArgs, noteLine } from '../../src/main/ole/core/meetingSource'
+import { attendeeDomains, cleanNote, createMeetingSource, DOMAINS_MAX, MEETING_CONTEXT_TIMEOUT_MS, meetingContextArgs, noteLine, ownDomainOnly } from '../../src/main/ole/core/meetingSource'
 import type { OleTool } from '../../src/main/ole/core/types'
 
 const tool = (serverId: string, name: string, properties: Record<string, unknown> = {}): OleTool =>
@@ -148,5 +148,22 @@ describe('note hygiene before any prompt (#98)', () => {
     expect(line).toBe(`Note about this meeting from CRM: ${cleanNote(raw)}`)
     expect(line).not.toContain('\n')
     expect(noteLine({ text: 'Renewal is due' })).toBe('Note about this meeting from the calendar: Renewal is due')
+  })
+})
+
+describe('an internal meeting: every attendee on the person\'s own domain', () => {
+  const own = ['me@ourco.example']
+  it('all attendees on the own domain (rooms and attendees without an email left out) is internal', () => {
+    expect(ownDomainOnly([{ email: 'me@ourco.example' }, { email: 'Ana@OurCo.example' }, { email: null }, { email: 'room@resource.calendar.google.com' }], own)).toBe(true)
+  })
+  it('any other domain, personal mail included, is external', () => {
+    expect(ownDomainOnly([{ email: 'me@ourco.example' }, { email: 'buyer@customer.example' }], own)).toBe(false)
+    expect(ownDomainOnly([{ email: 'me@ourco.example' }, { email: 'someone@gmail.com' }], own)).toBe(false)
+  })
+  it('no attendee emails, or no own email known, is never internal', () => {
+    expect(ownDomainOnly([{ email: null }, {}], own)).toBe(false)
+    expect(ownDomainOnly([], own)).toBe(false)
+    expect(ownDomainOnly([{ email: 'a@ourco.example' }], [])).toBe(false)
+    expect(ownDomainOnly([{ email: 'a@ourco.example' }], [null, undefined])).toBe(false)
   })
 })

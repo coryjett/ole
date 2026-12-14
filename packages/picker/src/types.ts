@@ -35,6 +35,8 @@ export interface CatalogModel {
   lastResort?: boolean
   /** a squeezed build of this other model: offered only where that one doesn't run well */
   squeezedOf?: string
+  /** off a Mac, only where the graphics card holds most of it: on the processor it reads a meeting far too slowly (#32) */
+  gpuOnly?: boolean
   /** one-line trade-off shown in the model list, e.g. "Very fast, less capable" */
   description?: string
   builds: CatalogBuild[]
@@ -57,6 +59,16 @@ export interface CatalogAsr {
   lastResort?: boolean
 }
 
+/**
+ * Parakeet TDT (a ggml file run by parakeet-server): the speech model for the languages it covers. languageId names the
+ * small whisper in `asr` that hears which language a track is in, so Parakeet only gets the ones it knows.
+ */
+export interface CatalogParakeet extends CatalogAsr {
+  languageId: string
+  /** the credit its licence asks for (CC-BY-4.0), with the note that the weights are converted */
+  attribution: string
+}
+
 /** The embedding model for meaning search across meetings: one GGUF file, run by the notes model's worker */
 export interface CatalogEmbedding {
   id: string
@@ -67,6 +79,18 @@ export interface CatalogEmbedding {
   bytes: number
   /** the vector length kept (EmbeddingGemma's first dims are a smaller embedding of their own) */
   dims: number
+}
+
+/** The model that tells speakers apart by voice after a meeting: one ONNX file, run by sherpa-onnx in a process of its own */
+export interface CatalogVoices {
+  id: string
+  name: string
+  license: string
+  /** the credit its licence asks for (CC-BY-4.0), with the note that the weights are converted */
+  attribution: string
+  url: string
+  sha256: string
+  bytes: number
 }
 
 /** One file of a downloaded model folder; path is relative to it */
@@ -96,8 +120,13 @@ export interface Catalog {
   models: CatalogModel[]
   whisperCpp: { tag: string; commit: string }
   asr: CatalogAsr[]
+  /** left out: whisper reads every language */
+  parakeet?: CatalogParakeet
   whisperServer: CatalogBinary
+  parakeetServer?: CatalogBinary
   embedding: CatalogEmbedding
+  /** left out: nobody is told apart by voice */
+  voices?: CatalogVoices
 }
 
 export interface AsrChoice {

@@ -1,3 +1,4 @@
+import { segmentSpeaker } from '../speakerName'
 import type { Segment } from '../store'
 import type { Track, TranscribeWarn } from '../capture'
 import type { TranscriptPartial } from '../../shared/types'
@@ -5,6 +6,8 @@ import { afterFinal, joinWords, replaceWords, wordsOf, type Heard, type LiveWord
 import { chunker, type Chunk, type LivePoint } from './chunker'
 import { echoConfidence, isVerbatimCopy, type EchoCheck } from './echo'
 import { EchoDetector } from './echoDetect'
+import { createEchoCancel, type Canceller } from './aec'
+import { aec3 } from './aec3'
 import type { Line, Transcribe } from './transcribe'
 
 type Out = Omit<Segment, 'id'>
@@ -47,6 +50,10 @@ export function createPipeline(p: {
   nameOf?: (startMs: number, endMs: number) => string | null
   /** the meeting's spellings of names and companies (vocab.ts respell) */
   respell?: (text: string) => string
+  /** the echo canceller for the mic (asr/aec3.ts); null: none (the mic goes to whisper as it is) */
+  cancelEcho?: () => Canceller | null
+  /** the mic after the echo canceller, on meeting time: kept for listening back where the meeting had echo (cleanMic.ts) */
+  cleanMic?: (ms: number, samples: Float32Array) => void
 }) {
   const hold = p.holdMs ?? 2000
   const extraWait = p.extraWaitMs ?? EXTRA_WAIT_MS
@@ -61,11 +68,19 @@ export function createPipeline(p: {
   const them: Line[] = []
   /** is their voice reaching the mic in this meeting (no headphones)? only then are echo lines hidden */
   const echo = new EchoDetector()
-  const echoCheck = (): EchoCheck => p.echoForTests ?? { echo: echo.present(), correlatedAt: (ms) => echo.correlatedAt(ms), over: (a, b) => echo.over(a, b) }
+  const echoCheck = (): EchoCheck => p.echoForTests ?? { echo: echo.present(), correlatedAt: (ms) => echo.correlatedAt(ms), over: (a, b) => echo.over(a, b), offsetMs: echo.offsetMs() }
   let held: Array<{ line: Line; readyAt: number; chunkStartMs: number; chunkEndMs: number }> = []
   let timer: NodeJS.Timeout | undefined
   let echoDropped = 0
   let closed = false
+  /** live transcription stopped for the rest of the meeting (too slow, or whisper-server gone): the recording finishes it */
+  let paused = false
+  /**
+   * Per track, the start of the first chunk that got no lines (failed, dropped or skipped while paused). The transcript
+   * is not finished there: everything on the track from that point is read again from the saved recording (#156).
+   */
+  const gaps: Partial<Record<Track, number>> = {}
+  const gap = (track: Track, startMs: number) => { gaps[track] = Math.min(gaps[track] ?? Infinity, startMs) }
   /** wall clock minus meeting time, from the newest audio: how long after it was said a line shows */
   let wallOffset = Date.now()
   const delays: Array<{ track: Track; partial: boolean; ms: number }> = []
@@ -114,7 +129,7 @@ export function createPipeline(p: {
 
   const spell = (t: string) => { try { return p.respell?.(t) ?? t } catch { return t } }
   // the mic is always the person using Yogurt
-  const speakerOf = (l: Line) => { if (l.track === 'me') return 'me'; try { return p.nameOf?.(l.startMs, l.endMs) ?? null } catch { return null } }
+  const speakerOf = (l: Line) => { if (l.track === 'me') return 'me'; try { return segmentSpeaker(p.nameOf?.(l.startMs, l.endMs)) } catch { return null } }
   const out = (l: Line, hidden = false): Out => ({ meetingId: p.meetingId, track: l.track, startMs: l.startMs, endMs: l.endMs, text: spell(l.text), speaker: speakerOf(l), ...(hidden ? { hidden: true } : {}) })
   const give = (lines: Line[]) => {
     if (!lines.length) return
@@ -167,11 +182,12 @@ export function createPipeline(p: {
     p.transcribe(c)
       .then((lines) => onLines(t, lines, c.startMs, chunkEnd))
       // its quick reading goes too: nothing final will replace it
-      .catch((e) => { console.error(`transcribing a ${t} chunk failed`, e); warn('transcribe-failed'); settle(t, chunkEnd) })
+      .catch((e) => { console.error(`transcribing a ${t} chunk failed`, e); gap(t, c.startMs); warn('transcribe-failed'); settle(t, chunkEnd) })
       .finally(() => { running[t] = false; pump(t) })
   }
 
   const queue = (c: Chunk) => {
+    if (paused) { gap(c.track, c.startMs); settle(c.track, c.startMs + c.samples.length / 16); return }
     const q = waiting[c.track]
     q.push(c)
     let size = q.reduce((n, x) => n + x.samples.length, 0)
@@ -179,6 +195,7 @@ export function createPipeline(p: {
       const old = q.shift()!
       size -= old.samples.length
       dropped.push({ track: old.track, startMs: old.startMs, endMs: Math.round(old.startMs + old.samples.length / 16) })
+      gap(old.track, old.startMs)
       settle(old.track, old.startMs + old.samples.length / 16)
       warn('falling-behind')
     }
@@ -202,7 +219,7 @@ export function createPipeline(p: {
   const partial = (c: Chunk, point?: LivePoint) => {
     const t = c.track
     const end = c.startMs + c.samples.length / 16
-    if (!quickReads[t] || !p.emitPartial || closed || running.me || running.them || waiting.me.length || waiting.them.length || lastPartialMs > SLOW_PARTIAL_MS) {
+    if (!quickReads[t] || !p.emitPartial || closed || paused || running.me || running.them || waiting.me.length || waiting.them.length || lastPartialMs > SLOW_PARTIAL_MS) {
       if (lastPartialMs > SLOW_PARTIAL_MS) lastPartialMs = 0
       // a live point that can't be read now goes with the words there are
       if (point) reading(t, c.startMs, end, point)
@@ -220,21 +237,49 @@ export function createPipeline(p: {
       .catch((e) => { console.warn(`a quick reading of a ${t} chunk failed`, e); if (point) reading(t, c.startMs, end, point) })
       .finally(() => { lastPartialMs = Date.now() - t0; running[t] = false; pump(t) })
   }
-  const cut = chunker(queue, p.emitPartial ? partial : undefined, p.emitReading ? (c, point) => { if (c.track === 'them') partial(c, point) } : undefined)
+    const cut = chunker(queue, p.emitPartial ? partial : undefined, p.emitReading ? (c, point) => { if (c.track === 'them') partial(c, point) } : undefined)
+  // their voice taken off the mic before it is cut into chunks; the echo detector above hears the mic as recorded
+  const aec = createEchoCancel({ make: p.cancelEcho ?? aec3, offsetMs: () => echo.offsetMs(), out: (track, ms, samples) => {
+    if (track === 'me' && p.cleanMic) { try { p.cleanMic(ms, samples) } catch (e) { console.error('keeping the mic without echo failed', e) } }
+    cut.push(track, ms, samples)
+  } })
+  /** where the audio given to it started and ended, on meeting time */
+  let firstMs = Infinity, endMs = 0
   let finishing: Promise<void> | undefined
 
   return {
+    /**
+     * Live transcription stops for the rest of the meeting: what waits and what comes is left to the saved recording.
+     * Requests already sent still give their lines.
+     */
+    pause() {
+      if (paused || closed) return
+      paused = true
+      for (const t of ['me', 'them'] as const) {
+        const first = waiting[t][0]
+        if (first) gap(t, first.startMs)
+        waiting[t] = []
+        clearLive(t)
+      }
+      if (!queued('me') && !queued('them')) { const w = idle; idle = []; w.forEach((f) => f()) }
+    },
+    /** live transcription was paused */
+    paused: () => paused,
+    /** per track, where the first audio without lines starts (none: every chunk was read) */
+    gaps: (): Partial<Record<Track, number>> => ({ ...gaps }),
     /** Reopening a transcript uses the same current words as its live updates. */
     partials: () => (['me', 'them'] as const).map(partOf),
     push(track: Track, ms: number, samples: Float32Array) {
       if (closed) return
       wallOffset = Date.now() - (ms + samples.length / 16)
+      firstMs = Math.min(firstMs, ms); endMs = Math.max(endMs, ms + samples.length / 16)
       echo.push(track, ms, samples)
-      cut.push(track, ms, samples)
+      aec.push(track, ms, samples)
     },
     /** the meeting is over: what is left is transcribed, held lines are checked and saved now */
     finish(): Promise<void> {
       finishing ??= (async () => {
+        aec.close()
         cut.flush()
         await new Promise<void>((r) => { if (!queued('me') && !queued('them')) r(); else idle.push(r) })
         closed = true
@@ -274,11 +319,14 @@ export function createPipeline(p: {
     /** audio waiting for whisper on the busiest track (not counting the chunk being worked on), in ms */
     backlogMs: () => Math.max(...(['me', 'them'] as const).map((t) => waiting[t].reduce((n, c) => n + c.samples.length, 0) / 16)),
     busy: () => !finishing || queued('me') + queued('them') + held.length > 0,
+    span: () => ({ firstMs: Number.isFinite(firstMs) ? firstMs : 0, endMs }),
     stats: () => ({ echoDropped, dropped: [...dropped], delays: [...delays] }),
     /** echo was heard in this meeting (their voice on the mic): the sweep after it may hide lines; whether the mic echoed at a moment; what a line's own audio says */
     echoPresent: () => echoCheck().echo ?? false,
     echoAt: (ms: number) => echoCheck().correlatedAt?.(ms) ?? true,
     echoOver: (startMs: number, endMs: number) => echoCheck().over?.(startMs, endMs),
+    /** how far the mic track sat behind theirs (undefined: together) */
+    echoOffset: () => echoCheck().offsetMs,
   }
 }
 export type Pipeline = ReturnType<typeof createPipeline>

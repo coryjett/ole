@@ -13,7 +13,7 @@ export type OleOpenAIStepApi = {
 }
 
 /** Onboarding's Layout, passed in so this screen looks like every other first-run screen */
-export type OleLayout = (p: { testId: string; step?: string; motionKey: string; art: ReactNode; title: string; text: string; actions: ReactNode; note?: ReactNode }) => ReactNode
+export type OleLayout = (p: { testId: string; step?: string; kind?: string; motionKey: string; art: ReactNode; title: string; text: string; actions: ReactNode; note?: ReactNode }) => ReactNode
 
 /** Saves and tests the key; with useForAll, switches transcription and summaries to OpenAI once the key works */
 export async function saveOpenAIKey(api: OleOpenAIStepApi, key: string, useForAll: boolean): Promise<OpenAITestResult> {

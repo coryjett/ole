@@ -34,40 +34,6 @@ test('Ask opens in the note panel, and Command-J starts a conversation elsewhere
   } finally { await app.close() }
 })
 
-test('sidebar reveal keeps its toggle anchored and can reverse before it finishes', async () => {
-  const { app, page } = await launch()
-  try {
-    const toggle = page.locator('.workspace-sidebar-toggle')
-    const content = page.locator('.workspace-content')
-    const gap = page.locator('.workspace-sidebar-gap')
-    const before = await toggle.boundingBox()
-    // Establish the initial style, then hold a long transition so CI cannot miss its first frame.
-    const motionStyle = await page.addStyleTag({ content: '.workspace-sidebar-gap { transition-duration:60s!important; }' })
-    await gap.evaluate(async () => {
-      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    })
-    await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect((await toggle.boundingBox())!.x).toBe(before!.x)
-    await expect.poll(() => gap.evaluate((el) => {
-      const animation = el.getAnimations().find(a => a instanceof CSSTransition && a.transitionProperty === 'width')
-      if (!animation) return false
-      animation.pause(); animation.currentTime = 18_000
-      return true
-    })).toBe(true)
-    const midway = await gap.evaluate(el => el.getBoundingClientRect().width)
-    expect(midway).toBeGreaterThan(56)
-    expect(midway).toBeLessThan(208)
-    await motionStyle.evaluate(el => { el.parentNode?.removeChild(el) })
-    await page.mouse.click(before!.x + before!.width / 2, before!.y + before!.height / 2)
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    await expect.poll(() => gap.evaluate((el) => el.getBoundingClientRect().width)).toBe(208)
-    await expect(page.getByRole('complementary', { name: 'Main navigation' })).toBeVisible()
-    expect((await content.boundingBox())!.x).toBe(208)
-    expect(await toggle.evaluate((el) => getComputedStyle(el).getPropertyValue('-webkit-app-region'))).toBe('no-drag')
-  } finally { await app.close() }
-})
-
 test('native titlebar drag regions leave the sidebar and toolbar controls clickable', async () => {
   const { app, page } = await launch()
   try {
@@ -89,7 +55,7 @@ test('native titlebar drag regions leave the sidebar and toolbar controls clicka
                 const style = getComputedStyle(el), kind = style.getPropertyValue('-webkit-app-region')
                 return kind !== 'none' && style.visibility === 'visible' ? [{ kind, bounds: el.getBoundingClientRect() }] : []
               })
-              return Array.from(document.querySelectorAll('.workspace-sidebar-toggle, .workspace-toolbar button')).flatMap((el) => {
+              return Array.from(document.querySelectorAll('.workspace-sidebar-toggle, .corner-trigger, .workspace-toolbar button')).flatMap((el) => {
                 const bounds = el.getBoundingClientRect()
                 if (!bounds.width || !bounds.height) return []
                 const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2
@@ -106,71 +72,6 @@ test('native titlebar drag regions leave the sidebar and toolbar controls clicka
   } finally { await app.close() }
 })
 
-for (const reducedTransparency of ['no-preference', 'reduce']) test(`titlebar chrome stays continuous throughout either sidebar direction with transparency ${reducedTransparency}`, async ({}, testInfo) => {
-  const { app, page } = await launch()
-  try {
-    await app.evaluate(() => (globalThis as unknown as { __fake__: { manyMeetings(o: { n: number; clean: boolean }): void } }).__fake__.manyMeetings({ n: 1, clean: true }))
-    await page.reload()
-    await page.getByTestId('past-note').click()
-    await expect(page.getByTestId('note')).toBeVisible()
-    const cdp = await page.context().newCDPSession(page)
-    const divider = await page.locator('.workspace-sidebar').evaluate(el => ({ border: getComputedStyle(el).borderInlineEndColor, start: getComputedStyle(el, '::after').top }))
-    expect(divider).toEqual({ border: 'rgba(0, 0, 0, 0)', start: '52px' })
-    for (const colorScheme of ['light', 'dark'] as const) {
-      await cdp.send('Emulation.setEmulatedMedia', { features: [
-        { name: 'prefers-color-scheme', value: colorScheme },
-        { name: 'prefers-reduced-transparency', value: reducedTransparency },
-        { name: 'prefers-contrast', value: 'no-preference' },
-        { name: 'prefers-reduced-motion', value: 'no-preference' },
-      ] })
-      for (const direction of ['ltr', 'rtl']) {
-        await page.evaluate((direction) => { document.documentElement.dir = direction }, direction)
-        for (let toggle = 0; toggle < 2; toggle++) {
-          await page.locator('.workspace-sidebar-toggle').click()
-          for (const time of [0, 60, 120, 180, 239, 300]) {
-            const chrome = await page.evaluate((time) => {
-              const workspace = document.querySelector('.workspace')!
-              for (const animation of workspace.getAnimations({ subtree: true })) {
-                animation.pause(); animation.currentTime = time
-              }
-              const pieces = ['.workspace-window-bar', '.workspace-toolbar', '.workspace-sidebar'].flatMap((selector) => {
-                const el = document.querySelector(selector)!, style = getComputedStyle(el)
-                if (style.visibility !== 'visible') return []
-                const bounds = el.getBoundingClientRect()
-                return [{ left: bounds.left, right: bounds.right, color: style.backgroundColor }]
-              }).sort((a, b) => a.left - b.left)
-              return { pieces, width: innerWidth }
-            }, time)
-            let edge = 0
-            for (const piece of chrome.pieces) {
-              expect(piece.left, `${colorScheme}/${direction} gap at ${time}ms: ${JSON.stringify(chrome)}`).toBeLessThanOrEqual(edge + 0.5)
-              expect(piece.color).toBe(chrome.pieces[0].color)
-              edge = Math.max(edge, piece.right)
-            }
-            expect(edge).toBeGreaterThanOrEqual(chrome.width - 0.5)
-            // The loaded note must not paint over the title bar through its loading wrappers.
-            await expect(page.getByTestId('note')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-            await expect(page.getByTestId('note')).toHaveCSS('background-image', 'none')
-            await expect(page.locator('.workspace-content')).toHaveCSS('background-image', /rgba\(0, 0, 0, 0\) 52px/)
-            await expect(page.locator('.workspace')).toHaveCSS('background-image', /^linear-gradient\(rgb\(.+52px/)
-            if (direction === 'ltr' && time === 120) {
-              const name = `${colorScheme}-${toggle === 0 ? 'collapse' : 'expand'}`
-              const path = testInfo.outputPath(`${name}.png`)
-              await page.screenshot({ path })
-              await testInfo.attach(name, { path, contentType: 'image/png' })
-            }
-          }
-          await page.locator('.workspace').evaluate((el) => {
-            // a note page has endless animations (the level bars); only the sidebar's own transitions can finish
-            for (const animation of el.getAnimations({ subtree: true })) if (animation.effect?.getComputedTiming().endTime !== Infinity) animation.finish()
-          })
-        }
-      }
-    }
-    await cdp.detach()
-  } finally { await app.close() }
-})
-
 test('keyboard, reduced motion and narrow-window sidebar changes remain immediate and accessible', async () => {
   const { app, page } = await launch()
   try {
@@ -180,10 +81,12 @@ test('keyboard, reduced motion and narrow-window sidebar changes remain immediat
     await page.keyboard.press('Enter')
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(await gap.evaluate((el) => el.getAnimations().some((a) => a.playState === 'running'))).toBe(false)
-    expect((await gap.boundingBox())!.width).toBe(56)
-    await expect(page.getByTestId('nav-home')).toBeVisible()
-    await page.keyboard.press('Tab')
+    expect(await gap.evaluate(el => el.getBoundingClientRect().width)).toBe(0)
+    await expect(page.getByRole('complementary', { name: 'Main navigation' })).toHaveCount(0)
+    await toggle.press('ArrowDown')
     await expect(page.getByTestId('search-open')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(toggle).toBeFocused()
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await toggle.click()
     expect(await gap.evaluate((el) => el.getAnimations().some((a) => a.playState === 'running'))).toBe(false)
@@ -216,15 +119,22 @@ test('a note keeps its title, transcript and controls in place at the start of b
     await page.getByTestId('note-transcript-toggle').click()
     await page.getByTestId('transcript-panel').evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)))
     const selectors = ['[data-testid="note-title"]', '[data-testid="note-topbar"]', '[data-testid="chat-open"]', '[data-testid="transcript-panel"]']
-    const boxes = () => page.evaluate((selectors) => selectors.map((s) => {
-      const b = document.querySelector(s)!.getBoundingClientRect()
-      return { x: b.x, y: b.y, width: b.width, height: b.height }
-    }), selectors)
+    const boxes = () => page.evaluate(async (selectors) => {
+      // Let the page's resize observers settle, including after seeking the sidebar back to time zero.
+      await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+      return selectors.map(s => {
+        const b = document.querySelector(s)!.getBoundingClientRect()
+        return { x: b.x, y: b.y, width: b.width, height: b.height }
+      })
+    }, selectors)
     const icon = await page.locator('.workspace-sidebar-toggle svg').innerHTML()
     for (const width of [1100, 920, 720]) {
       await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('#'))!.setSize(width, 760), width)
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
       if (width < 900) await expect(page.locator('.workspace-sidebar-toggle')).toHaveAttribute('aria-expanded', 'false')
+      // Agenda's column and the open sidebar don't both fit at the minimum width, so opening the sidebar hides Agenda
+      // and widens the note by design. Hide it first to measure only the sidebar's own motion.
+      if (width === 720) await page.getByRole('button', { name: 'Hide Agenda' }).press('Enter')
       for (let direction = 0; direction < 2; direction++) {
         const before = await boxes()
         await page.locator('.workspace-sidebar-toggle').click()

@@ -11,6 +11,7 @@ extern "C" {
     fn opus_decoder_create(fs: i32, channels: c_int, error: *mut c_int) -> *mut c_void;
     fn opus_decode_float(st: *mut c_void, data: *const u8, len: i32, pcm: *mut f32, frame_size: c_int, decode_fec: c_int) -> c_int;
     fn opus_decoder_destroy(st: *mut c_void);
+    fn opus_packet_get_nb_samples(packet: *const u8, len: i32, fs: i32) -> c_int;
 }
 
 const APPLICATION_AUDIO: c_int = 2049;
@@ -48,11 +49,10 @@ impl Encoder {
         v.clamp(0, 48_000) as u16
     }
 
-    /// One 20 ms frame into a packet
+    /// One frame into a packet: 20 ms, or 10, 5 or 2.5 ms
     pub fn encode(&mut self, frame: &[f32]) -> Option<Vec<u8>> {
-        debug_assert_eq!(frame.len(), FRAME);
         let mut out = [0u8; 1500];
-        let n = unsafe { opus_encode_float(self.0, frame.as_ptr(), FRAME as c_int, out.as_mut_ptr(), out.len() as i32) };
+        let n = unsafe { opus_encode_float(self.0, frame.as_ptr(), frame.len() as c_int, out.as_mut_ptr(), out.len() as i32) };
         if n < 0 {
             return None;
         }
@@ -64,6 +64,12 @@ impl Drop for Encoder {
     fn drop(&mut self) {
         unsafe { opus_encoder_destroy(self.0) }
     }
+}
+
+/// Samples a packet decodes to, None when it is not an Opus packet
+pub fn samples(packet: &[u8]) -> Option<i64> {
+    let n = unsafe { opus_packet_get_nb_samples(packet.as_ptr(), packet.len() as i32, 48_000) };
+    (n > 0).then_some(n as i64)
 }
 
 pub struct Decoder(*mut c_void);

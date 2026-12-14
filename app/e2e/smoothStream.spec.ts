@@ -39,7 +39,7 @@ const caret = (box: ReturnType<Page['getByTestId']>) => box.evaluate((el) => {
   return { content: s.content, animation: s.animationName }
 })
 
-test('a fast model is never held back: the answer is all there the moment it is done', async () => {
+test('a fast model is barely held back: the whole answer is there within a moment of it being done', async () => {
   const { app, page } = await launch({ YOGURT_FAKE_LLM_MS: '2' })
   try {
     const id = await fake<string>(app, 'bigMeeting', 30)
@@ -49,7 +49,8 @@ test('a fast model is never held back: the answer is all there the moment it is 
     await page.getByTestId('chat-input').press('Enter')
     const settled = await answerWhenSettled(page)
     expect(settled.status).toBe('done')
-    expect(tidy(settled.text)).toBe(FULL_ANSWER)
+    // Ask eases the last words in rather than dropping them all at once (about 1.5 s here), but never for long
+    await expect.poll(async () => tidy(await page.getByTestId('chat-answer').innerText()), { timeout: 3_000 }).toBe(FULL_ANSWER)
     await expect(page.getByTestId('chat-answer')).not.toHaveClass(/stream-caret/)
   } finally { await app.close() }
 })
@@ -78,7 +79,8 @@ test('while an answer is written it only ever shows the start of the answer; a s
     await page.reload()
     await page.getByTestId('chat-open').click()
     await expect(page.getByTestId('chat-turn')).toHaveAttribute('data-status', 'stopped')
-    expect(tidy(await page.getByTestId('chat-answer').innerText())).toBe(tidy(settled.text))
+    // the answer is drawn right after the turn says stopped: wait for it rather than reading the frame between the two
+    await expect.poll(async () => tidy(await page.getByTestId('chat-answer').innerText())).toBe(tidy(settled.text))
   } finally { await app.close() }
 })
 

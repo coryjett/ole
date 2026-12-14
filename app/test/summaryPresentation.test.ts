@@ -27,3 +27,11 @@ it('restores the saved editor after failure or stopping, discards abandoned part
   }
   expect(summaryPresentation({ status: 'done', enhanced: 'New saved summary', draft: '' })).toBe('saved')
 })
+
+it('keeps the Summary body quiet for the header transcription step, then starts summary presentation with it', () => {
+  const waiting = { status: 'waiting' as const, enhanced: null, draft: '' }
+  expect(summaryPresentation(waiting, true)).toBe('transcribing')
+  expect(summaryPresentation({ ...waiting, status: 'writing', draft: 'Old partial' }, true)).toBe('transcribing')
+  expect(summaryPresentation(waiting, false)).toBe('waiting')
+  expect(summaryPresentation({ ...waiting, status: 'writing', draft: 'New words' }, false)).toBe('streaming')
+})

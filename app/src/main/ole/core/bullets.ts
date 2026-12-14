@@ -290,11 +290,13 @@ export const EXCERPT_MATCH = 0.7
 /** a bullet longer than this is cut at a word, with an ellipsis */
 export const BULLET_MAX = 90
 
+/** whole words within n characters and an ellipsis, never a dangling word last (rc.4) */
 const clip = (s: string, n: number) => {
   if (s.length <= n) return s
   const cut = s.slice(0, n - 1)
   const space = cut.lastIndexOf(' ')
-  return `${(space > n * 0.6 ? cut.slice(0, space) : cut).replace(/[;,:\s]+$/, '')}…`
+  const words = (space > n * 0.6 ? cut.slice(0, space) : cut).replace(/[;,:\s]+$/, '')
+  return `${trimDangling(words) || words}…`
 }
 
 // moved to ./links (#107); re-exported for existing callers
@@ -438,6 +440,7 @@ export function restatesCall(text: string, spoken: string): boolean {
 
 // moved to ./callKey (#198) so the local store can use it without importing the engine
 import { callKey } from './callKey'
+import { trimDangling } from './wholeText'
 export { callKey }
 
 /**

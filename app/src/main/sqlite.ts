@@ -11,6 +11,7 @@ export type Stmt = {
   run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint }
   get(...params: unknown[]): SqlRow | undefined
   all(...params: unknown[]): SqlRow[]
+  iterate(...params: unknown[]): IterableIterator<SqlRow>
 }
 /** What Yogurt's code uses of a database: node:sqlite's DatabaseSync and this library's Database both fit */
 export type Db = { exec(sql: string): unknown; prepare(sql: string): Stmt; close(): unknown }

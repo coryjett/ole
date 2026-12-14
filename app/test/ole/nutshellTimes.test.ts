@@ -1,10 +1,11 @@
 // The Live tab's questions, decisions and key statements show the call time each came up (#261), like the topics: the
-// start of the transcript the summary update read when the item first appeared, kept across updates; an answered
-// question keeps the time it was raised. Records saved before it read fine and show no time.
+// time the summary reply gives it inside the transcript that update read, else that transcript's last line, never its
+// start (0:00 on the first update), kept across updates; an answered question keeps the time it was raised. Records
+// saved before it read fine and show no time.
 import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { EMPTY_MEMORY, createCallSummarizer, savedCallMemory, withItemTimes } from '../../src/main/ole/core/callSummary'
+import { EMPTY_MEMORY, createCallSummarizer, parseCallMemory, replyTimes, savedCallMemory, withItemTimes } from '../../src/main/ole/core/callSummary'
 import { correctMemory } from '../../src/main/ole/core/corrections'
 import { timeOf } from '../../src/main/ole/core/itemTimes'
 import type { ChatFn } from '../../src/main/ole/core/bullets'
@@ -47,9 +48,9 @@ describe('when an item first came up (#261)', () => {
     expect(m.keyStatements).toEqual([{ who: 'A', what: 'Old statement' }])
   })
 
-  it('the summarizer stamps the start of the transcript each update read, and keeps it', async () => {
+  it('the summarizer stamps the time the reply gives inside the transcript it read, else its last line, and keeps it', async () => {
     const chat = vi.fn<ChatFn>()
-      .mockResolvedValueOnce(reply({ openQuestions: ['Which regions?'], keyStatements: [{ who: 'Dana', what: 'Needs EU only' }] }))
+      .mockResolvedValueOnce(reply({ openQuestions: [{ text: 'Which regions?', at: '1:02' }], keyStatements: [{ who: 'Dana', what: 'Needs EU only' }] }))
       .mockResolvedValueOnce(reply({ openQuestions: [], answeredQuestions: ['Which regions?'], decisions: ['EU first'], keyStatements: [{ who: 'Dana', what: 'Needs EU only' }] }))
     let t = 0
     const s = createCallSummarizer({ chat, now: () => t, everyMs: 10 })
@@ -57,17 +58,66 @@ describe('when an item first came up (#261)', () => {
     t = 20; s.push({ speaker: 'Dana', text: 'we only need the EU', startMs: 70_000 })
     await vi.waitFor(() => expect(s.memory().openQuestions).toEqual(['Which regions?']))
     expect(s.memory().questionTimes).toEqual([{ text: 'Which regions?', at: 62_000 }])
-    expect(s.memory().keyStatements).toEqual([{ who: 'Dana', what: 'Needs EU only', at: 62_000 }])
+    // no time in the reply: the last line the update read, when it had come up by
+    expect(s.memory().keyStatements).toEqual([{ who: 'Dana', what: 'Needs EU only', at: 70_000 }])
     t = 40; s.push({ speaker: 'Me', text: 'EU it is then', startMs: 95_000 })
     await vi.waitFor(() => expect(s.memory().decisions).toEqual(['EU first']))
     const m = s.memory()
     expect(m.questionTimes).toEqual([{ text: 'Which regions?', at: 62_000 }])
     expect(m.decisionTimes).toEqual([{ text: 'EU first', at: 95_000 }])
-    expect(m.keyStatements![0].at).toBe(62_000)
+    expect(m.keyStatements![0].at).toBe(70_000)
     // the prompt carries the statements without their times
     const user = (chat.mock.calls[1] as unknown as [{ messages: Array<{ content: string }> }])[0].messages[1].content
     expect(user).toContain('Key statements so far:\n[{"who":"Dana","what":"Needs EU only"}]')
     s.stop()
+  })
+
+  it('a first update read minutes in never stamps 0:00: no time, or 0:00 for lines at 2:10, gives a real time', async () => {
+    const chat = vi.fn<ChatFn>().mockResolvedValueOnce(reply({
+      openQuestions: [{ text: 'Which regions?' }],
+      decisions: [{ text: 'EU first', at: '0:00' }],
+      keyStatements: [{ who: 'Dana', what: 'Needs EU only', at: '0:00' }, { who: 'Dana', what: 'Two weeks for security', at: '2:10' }, { who: 'Dana', what: 'Budget approved' }],
+    }))
+    let t = 0
+    const s = createCallSummarizer({ chat, now: () => t, everyMs: 10 })
+    s.push({ speaker: 'Dana', text: 'hello all', startMs: 4_000 })
+    s.push({ speaker: 'Dana', text: 'we only need the EU, security takes two weeks', startMs: 130_400 })
+    t = 20; s.push({ speaker: 'Dana', text: 'and budget is approved', startMs: 240_000 })
+    await vi.waitFor(() => expect(s.memory().keyStatements).toHaveLength(3))
+    const m = s.memory()
+    expect(m.questionTimes).toEqual([{ text: 'Which regions?', at: 240_000 }])
+    // 0:00 is before the first line the update read (0:04), so it is not believed
+    expect(m.decisionTimes).toEqual([{ text: 'EU first', at: 240_000 }])
+    // "2:10" for a line at 2:10.4 is believed (the prompt shows whole seconds)
+    expect(m.keyStatements!.map(k => k.at)).toEqual([240_000, 130_000, 240_000])
+    // the prompt shows the line times the reply may give
+    expect((chat.mock.calls[0] as unknown as [{ messages: Array<{ content: string }> }])[0].messages[1].content).toContain('[2:10] Dana: we only need the EU')
+    s.stop()
+  })
+
+  it('a reply time outside the update\'s transcript is rejected; a saved time stays put', () => {
+    const said = replyTimes(JSON.stringify({ openQuestions: [{ text: 'Who owns it?', at: '0:30' }, { text: 'What version?', at: '9:00' }, { text: 'Which SKU?', at: '3:05' }], decisions: [{ text: 'Pilot in January', at: '3:20' }], keyStatements: [{ who: 'A', what: 'Old statement', at: '3:10' }] }))
+    expect(said.get('who owns it')).toBe(30_000)
+    const previous = withItemTimes({ ...EMPTY_MEMORY, keyStatements: [{ who: 'A', what: 'Old statement' }], decisions: ['Pilot in January'] }, EMPTY_MEMORY, { from: 10_000, to: 50_000 })
+    const m = withItemTimes({ ...EMPTY_MEMORY, openQuestions: ['Who owns it?', 'What version?', 'Which SKU?'], decisions: ['Pilot in January'], keyStatements: [{ who: 'A', what: 'Old statement' }] }, previous, { from: 180_000, to: 240_000 }, said)
+    // before the window and after it: the window's last line; inside: the reply's time
+    expect(m.questionTimes).toEqual([{ text: 'Who owns it?', at: 240_000 }, { text: 'What version?', at: 240_000 }, { text: 'Which SKU?', at: 185_000 }])
+    // already on the record: its saved time, whatever the reply says now
+    expect(m.decisionTimes).toEqual([{ text: 'Pilot in January', at: 50_000 }])
+    expect(m.keyStatements).toEqual([{ who: 'A', what: 'Old statement', at: 50_000 }])
+  })
+
+  it('0:00 stays when something really was said at the start', () => {
+    const m = withItemTimes({ ...EMPTY_MEMORY, openQuestions: ['Can you hear me?'] }, EMPTY_MEMORY, { from: 0, to: 30_000 }, replyTimes(JSON.stringify({ openQuestions: [{ text: 'Can you hear me?', at: '0:00' }] })))
+    expect(m.questionTimes).toEqual([{ text: 'Can you hear me?', at: 0 }])
+  })
+
+  it('a reply\'s items with times read as the same lists', () => {
+    const r = JSON.stringify({ summary: 's', openQuestions: [{ text: 'Who owns it?', at: '1:00' }, 'Plain one?'], commitments: [], decisions: [{ text: 'EU first', at: '1:10' }], answeredQuestions: [{ text: 'Which regions?', at: '0:40' }] })
+    const m = parseCallMemory(r, EMPTY_MEMORY)!
+    expect(m.openQuestions).toEqual(['Who owns it?', 'Plain one?'])
+    expect(m.decisions).toEqual(['EU first'])
+    expect(m.answeredQuestions).toEqual(['Which regions?'])
   })
 
   it('times are saved and read back; a record without them reads as before; bad entries are dropped', () => {

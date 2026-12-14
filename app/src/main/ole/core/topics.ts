@@ -27,7 +27,7 @@ export const TOPICS_SYSTEM = [
   '{"topics":[{"title":"...","since":"m:ss","bullets":["b1","b4"]}]}',
   `"topics": up to ${TOPICS_MAX} themes the call has covered so far, oldest first and newest last. A title is a short phrase of at most 6 words, like "Registry before governance" or "NDA before pricing". Keep an earlier title in the same words while it still fits.`,
   `When the newest part of the call moves to a theme not in the list, add it at the end, however long the call has run. When the list already has ${TOPICS_MAX}, fold the oldest related topics into one (keeping the earlier time) to make room; never drop the newest theme.`,
-  '"since": when the topic first came up, from the transcript times ([m:ss]). Keep the earlier time for a topic already listed.',
+  '"since": when the topic first came up, the time ([m:ss]) of the transcript line where it did. Keep the earlier time for a topic already listed. Never 0:00 for a topic that only the summary mentions; give the line in the newest part where it comes up.',
   '"bullets": the ids of the new bullets that belong to the topic; the bullets a topic already has stay with it. A bullet goes under one topic at most; leave out bullets that fit none.',
   'Never invent anything.',
 ].join('\n')
@@ -49,11 +49,16 @@ export function parseSince(v: unknown): number | null {
 
 /**
  * The model's reply as the topic list, defensively: unknown bullet ids are dropped, a bullet goes under its first
- * topic only, titles are cleaned and capped, at most TOPICS_MAX (the newest when the reply has more). A topic without
- * a usable "since" keeps the time an earlier topic of the same title had, else the earliest of its bullets, else `fallbackAt`. null: not a usable reply
- * (not JSON, no topics array, or no topic at all), so the previous list stays.
+ * topic only, titles are cleaned and capped, at most TOPICS_MAX (the newest when the reply has more). A topic already
+ * listed (same title) keeps its time. A new one takes its "since" only when that is believable: inside `lines`, the
+ * call times of the first and the last transcript line this refresh offered, or the time of a topic already listed
+ * (the model folding topics keeps the earlier time). A "since" the model took from the summary or the briefing comes
+ * back as 0:00 however late the topic came up, so outside those it falls to the earliest of the topic's bullets, then
+ * the last line's time, then `fallbackAt`. `lines` null: the refresh offered no lines, so no "since" is believed but
+ * an earlier topic's; left out, every "since" is (a caller without lines). null: not a usable reply (not JSON, no
+ * topics array, or no topic at all), so the previous list stays.
  */
-export function parseTopics(content: string | null, o: { bullets: readonly OleBullet[]; previous: readonly OleTopic[]; startedAt: number; fallbackAt: number }): OleTopic[] | null {
+export function parseTopics(content: string | null, o: { bullets: readonly OleBullet[]; previous: readonly OleTopic[]; startedAt: number; fallbackAt: number; lines?: { from: number; to: number } | null }): OleTopic[] | null {
   const body = (content ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
   let parsed: unknown
   try { parsed = JSON.parse(body) } catch { return null }
@@ -82,10 +87,23 @@ export function parseTopics(content: string | null, o: { bullets: readonly OleBu
     }
     const earlier = o.previous.find(p => p.id === id)
     const firstBullet = bulletIds.map(b => known.get(b)!.at - o.startedAt).filter(ms => ms >= 0).sort((a, b) => a - b)[0]
-    const at = parseSince(t?.since) ?? earlier?.at ?? firstBullet ?? o.fallbackAt
+    const at = earlier?.at ?? believable(parseSince(t?.since), o) ?? firstBullet ?? (o.lines ? o.lines.to : undefined) ?? o.fallbackAt
     out.push({ id, title, at, bulletIds })
   }
   return out.length ? out : null
+}
+
+/** whole seconds, as the prompt shows a time */
+const second = (ms: number) => Math.floor(ms / 1000) * 1000
+
+/** a topic's "since" when it is believable (parseTopics), as call ms; else null */
+function believable(since: number | null, o: { previous: readonly OleTopic[]; lines?: { from: number; to: number } | null }): number | null {
+  if (since === null) return null
+  // a time the list already shows (the prompt prints whole seconds): that topic's own time
+  const listed = o.previous.find(p => second(p.at) === since)
+  if (listed) return listed.at
+  if (o.lines === undefined) return since
+  return o.lines && since >= second(o.lines.from) && since <= o.lines.to ? since : null
 }
 
 export type TopicTracker = {
@@ -153,7 +171,10 @@ export function createTopicTracker(o: { chat: ChatFn; bullets: () => readonly Ol
           `Bullets new since the last update:\n${offered.length ? offered.map(b => `- ${b.id}: ${clip(line(b.text), 200)}`).join('\n') : '(none)'}`,
         ].filter(Boolean).join('\n\n') },
       ], response_format: { type: 'json_object' } })
-      const next = parseTopics(reply.content, { bullets, previous: current, startedAt, fallbackAt: Math.max(0, now() - startedAt) })
+      // the lines this refresh offered bound a believable "since": one from the summary or the briefing reads 0:00
+      const shown = taken.slice(-LINES_IN_PROMPT)
+      const span = shown.length ? { from: shown[0].startMs, to: Math.max(...shown.map(l => l.startMs)) } : null
+      const next = parseTopics(reply.content, { bullets, previous: current, startedAt, fallbackAt: Math.max(0, now() - startedAt), lines: span })
       if (!next) throw new Error('unreadable topics')
       if (!stopped) { current = mergeTopics(next, current); o.onChange?.(current); try { o.onRefreshed?.(taken) } catch { /* measuring never breaks a refresh */ } }
     } catch {

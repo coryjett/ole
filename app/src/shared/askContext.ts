@@ -14,10 +14,21 @@ export function chipScope(chips: ContextChip[], meeting: (id: string) => boolean
   if (!chips.length) return undefined
   return [...new Set(chips.flatMap(c => c.kind === 'meeting' ? meeting(c.id) ? [c.id] : [] : folder(c.id).filter(meeting)))]
 }
-export function askDestination(route: string): { panel: boolean; fresh: boolean; chips: ContextChip[] } {
-  if (route.startsWith('/note/')) return { panel: true, fresh: false, chips: [{ kind: 'meeting', id: route.slice(6) }] }
-  if (route.startsWith('/folder/')) return { panel: false, fresh: false, chips: [{ kind: 'folder', id: route.slice(8) }] }
-  return { panel: false, fresh: route === '/chat' || route.startsWith('/chat/'), chips: [] }
+type AskDestination = { kind: 'focus' } | { kind: 'panel' } | { kind: 'conversation'; chips: ContextChip[] }
+export function askDestination(route: string): AskDestination {
+  if (route === '/chat' || route.startsWith('/chat/')) return { kind: 'focus' }
+  if (route.startsWith('/note/')) return { kind: 'panel' }
+  if (route.startsWith('/folder/')) return { kind: 'conversation', chips: [{ kind: 'folder', id: route.slice(8) }] }
+  return { kind: 'conversation', chips: [] }
+}
+
+/** Dialogs that give way to ⌘J: looking up the shortcut shouldn't stop it working (#175). Search stays, typing kept. */
+const giveWay = new Set(['shortcuts-dialog'])
+/** What ⌘J does over the open dialogs (by test id; Ask's own panel left out): a question or form the person is answering keeps it. */
+export function askOverDialogs(dialogs: (string | undefined)[]): 'ask' | 'dismiss' | 'blocked' {
+  const open = dialogs.filter(d => d !== 'chat-panel')
+  if (open.some(d => !d || !giveWay.has(d))) return 'blocked'
+  return open.length ? 'dismiss' : 'ask'
 }
 
 export function mentionAt(value: string, caret: number): { start: number; end: number; query: string } | undefined {

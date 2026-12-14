@@ -1,105 +1,56 @@
-import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { loadSettings, saveSettings } from '../src/main/settings'
+import { createNotificationPermission } from '../src/main/notificationPermission'
+import type { NotificationSettings } from '../src/main/notificationBridge'
 
-const native = vi.hoisted(() => ({ supported: true, requirement: '', reads: 0 }))
-const notices: (EventEmitter & { show: ReturnType<typeof vi.fn> })[] = []
-vi.mock('electron', () => ({ Notification: class extends EventEmitter {
-  static isSupported() { return native.supported }
-  show = vi.fn()
-  constructor() { super(); notices.push(this) }
-} }))
-vi.mock('node:child_process', () => ({ execFile: (_cmd: string, _args: string[], _opts: unknown, cb: Function) => {
-  native.reads++; cb(null, native.requirement, 'Executable=/build/Ole.app/Contents/MacOS/Ole\n')
-} }))
-const { createNotificationPermission, notificationIdentity } = await import('../src/main/notificationPermission')
-const local = 'designated => identifier "net.cjett.ole" and certificate leaf = H"1111111111111111111111111111111111111111"'
-const review = local.replace('net.cjett.ole', 'local.yogurt.native-review')
-const otherSigner = local.replace(/1/g, '2')
-const dirs: string[] = []
-function rig() {
-  const dir = mkdtempSync(join(tmpdir(), 'yogurt-notification-test-')); dirs.push(dir)
-  const path = join(dir, 'settings.json')
-  native.requirement = `Executable=/build/Ole.app/Contents/MacOS/Ole\n${local}\n`
-  return { path, permission: createNotificationPermission(path) }
-}
-afterEach(() => {
-  vi.useRealTimers(); notices.length = 0; native.supported = true; native.reads = 0
-  dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true }))
+afterEach(() => vi.restoreAllMocks())
+const granted = { authorization: 2, alerts: 2, style: 1 }
+
+it.each([
+  [{ authorization: 0, alerts: 0, style: 0 }, 'unknown'],
+  [{ authorization: 1, alerts: 1, style: 0 }, 'denied'],
+  [granted, 'granted'],
+  [{ authorization: 2, alerts: 1, style: 0 }, 'asked'],
+  [{ authorization: 2, alerts: 2, style: 0 }, 'asked'],
+  [{ authorization: 3, alerts: 2, style: 1 }, 'asked'],
+] as const)('reads actual authorization and banner policy %j', async (state, access) => {
+  const read = vi.fn(async () => state)
+  expect(await createNotificationPermission(read).status()).toBe(access)
+  expect(read).toHaveBeenCalledWith(false)
 })
 
-it('uses the bundle and signing requirement, excluding the install path', () => {
-  expect(notificationIdentity(`Executable=/somewhere/Ole.app\n${local}\n`)).toBe(local)
-  expect(notificationIdentity('code object is not signed at all')).toBeNull()
-  expect(notificationIdentity('designated => identifier "net.cjett.ole"')).toBeNull()
+it('asks the native API and returns denial without inferring permission from a post or saved profile flag', async () => {
+  const read = vi.fn(async () => ({ authorization: 1, alerts: 1, style: 0 }))
+  expect(await createNotificationPermission(read).request()).toBe('denied')
+  expect(read).toHaveBeenCalledExactlyOnceWith(true)
 })
 
-it('ignores a migrated legacy flag and records only a confirmed post for this identity', async () => {
-  const { path, permission } = rig()
-  saveSettings(path, { notificationsAsked: true, notificationsAskedFor: [review], myName: 'Test' })
-  expect(await permission.status()).toBe('unknown')
-  const request = permission.request()
-  await vi.waitFor(() => expect(notices).toHaveLength(1))
-  expect(notices[0].show).toHaveBeenCalledOnce()
-  expect(await permission.status()).toBe('unknown')
-  notices[0].emit('show')
-  expect(await request).toBe('asked')
-  expect(loadSettings(path)).toEqual({ notificationsAskedFor: [review, local], myName: 'Test' })
-  expect(await permission.status()).toBe('asked')
-  expect(await permission.request()).toBe('asked')
-  expect(notices).toHaveLength(1)
-  expect(native.reads).toBe(1)
-  expect(await createNotificationPermission(path).status()).toBe('asked')
+it('coalesces concurrent requests and status reads until the OS responds', async () => {
+  let resolve!: (state: NotificationSettings) => void
+  const read = vi.fn(() => new Promise<NotificationSettings>(done => { resolve = done }))
+  const permission = createNotificationPermission(read)
+  const a = permission.request(), b = permission.request(), status = permission.status()
+  expect(read).toHaveBeenCalledOnce()
+  resolve(granted)
+  expect(await a).toBe('granted'); expect(await b).toBe('granted'); expect(await status).toBe('granted')
 })
 
-it('a different signer or bundle asks again, while ordinary rebuilds keep the record', async () => {
-  const { path } = rig()
-  saveSettings(path, { notificationsAskedFor: [local] })
-  for (const identity of [review, otherSigner]) {
-    native.requirement = identity
-    expect(await createNotificationPermission(path).status()).toBe('unknown')
-  }
-  native.requirement = local
-  expect(await createNotificationPermission(path).status()).toBe('asked')
+it('reflects changes in System Settings and logs only state changes', async () => {
+  const log = vi.spyOn(console, 'info').mockImplementation(() => {})
+  let state = granted
+  const permission = createNotificationPermission(async () => state)
+  await permission.status(); await permission.status()
+  expect(log).toHaveBeenCalledTimes(1)
+  state = { authorization: 1, alerts: 1, style: 0 }
+  expect(await permission.status()).toBe('denied')
+  expect(log).toHaveBeenCalledTimes(2)
+  expect(log.mock.calls[1][0]).toContain('PRECALL permission state=denied')
 })
 
-it('failed and unsupported notifications remain retryable without saving an asked record', async () => {
-  const { path, permission } = rig()
-  native.supported = false
+it('makes a missing, unsigned or timed-out bridge unknown and retryable, with a redacted error', async () => {
+  const log = vi.spyOn(console, 'info').mockImplementation(() => {})
+  const read = vi.fn().mockRejectedValueOnce(Error('Failure for guest@example.test https://call.example/secret')).mockResolvedValue(granted)
+  const permission = createNotificationPermission(read)
   expect(await permission.request()).toBe('unknown')
-  expect(notices).toHaveLength(0)
-  native.supported = true
-  const request = permission.request()
-  await vi.waitFor(() => expect(notices).toHaveLength(1))
-  notices[0].emit('failed', {}, 'Test failure')
-  expect(await request).toBe('unknown')
-  expect(loadSettings(path).notificationsAskedFor).toBeUndefined()
-  const retry = permission.request()
-  await vi.waitFor(() => expect(notices).toHaveLength(2))
-  notices[1].emit('show')
-  expect(await retry).toBe('asked')
-})
-
-it('an unreadable identity never inherits a profile flag or claims it registered', async () => {
-  const { path, permission } = rig()
-  saveSettings(path, { notificationsAsked: true, notificationsAskedFor: [local] })
-  native.requirement = ''
-  expect(await permission.status()).toBe('unknown')
-  expect(await permission.request()).toBe('unknown')
-  expect(notices).toHaveLength(0)
-})
-
-it('coalesces concurrent requests and times out without claiming a post', async () => {
-  vi.useFakeTimers()
-  const { path, permission } = rig()
-  const a = permission.request(), b = permission.request()
-  await vi.advanceTimersByTimeAsync(0)
-  expect(notices).toHaveLength(1)
-  await vi.advanceTimersByTimeAsync(20_000)
-  expect(await a).toBe('unknown'); expect(await b).toBe('unknown')
-  expect(loadSettings(path).notificationsAskedFor).toBeUndefined()
-  expect(notices[0].listenerCount('show')).toBe(0)
+  expect(log.mock.calls[0][0]).toContain('error=Failure for [email] [url]')
+  expect(await permission.request()).toBe('granted')
 })

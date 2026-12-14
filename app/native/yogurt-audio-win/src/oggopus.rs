@@ -1,9 +1,10 @@
 //! Ogg Opus files (RFC 7845), 48 kHz mono. A page goes to disk every second, so a crash loses at most that.
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 
 use crate::ogg::{self, PageWriter};
-use crate::opus::{Decoder, Encoder, FRAME};
+use crate::opus::{self, Decoder, Encoder, FRAME};
 use crate::sealed::{self, Sink};
 
 /// Packets per page: 50 x 20 ms
@@ -133,6 +134,141 @@ pub fn info(path: &Path) -> Option<Info> {
     let preskip = preskip_of(ogg::packets(std::slice::from_ref(first)).first()?)? as i64;
     let last = ps.iter().rev().find(|p| p.granule > 0).map(|p| p.granule).unwrap_or(preskip);
     Some(Info { duration_ms: ((last - preskip).max(0) as f64) / 48.0, bytes: b.len() as u64 })
+}
+
+/// One part read for stitching: its audio packets as they are, each with the samples it decodes to
+pub struct Part {
+    preskip: i64,
+    packets: Vec<(Vec<u8>, i64)>,
+    /// samples up to where the file says its audio ends, the pre-skip included (the last packet can run past it)
+    end: i64,
+}
+
+impl Part {
+    /// None when the file can't be copied a packet at a time: not Ogg Opus, or not mono at the recorder's own gain.
+    /// A file a crash cut short gives its whole pages.
+    pub fn read(path: &Path) -> Option<Part> {
+        let b = std::fs::read(path).ok()?;
+        let ps = ogg::pages(&b);
+        let packets = ogg::packets(&ps);
+        let head = packets.first()?;
+        let preskip = preskip_of(head)? as i64;
+        if head[9] != 1 || head[16..19] != [0, 0, 0] || !packets.get(1)?.starts_with(b"OpusTags") {
+            return None;
+        }
+        let last = ps.iter().rev().find(|p| p.granule > 0).map_or(0, |p| p.granule);
+        let mut part = Part { preskip, packets: Vec::new(), end: 0 };
+        for p in &packets[2..] {
+            if part.end >= last {
+                break;
+            }
+            let n = opus::samples(p)?;
+            part.end += n;
+            part.packets.push((p.clone(), n));
+        }
+        part.end = part.end.min(last);
+        Some(part)
+    }
+}
+
+/// The file stitch is writing: whole packets, a page a second
+struct Stitched {
+    pages: PageWriter,
+    bytes: Vec<u8>,
+    /// samples in the packets so far: the granule position
+    at: i64,
+}
+
+impl Stitched {
+    fn put(&mut self, packet: &[u8], samples: i64) {
+        if self.pages.packets() >= PAGE_PACKETS || !self.pages.fits(packet.len()) {
+            self.bytes.extend(self.pages.page(self.at, 0));
+        }
+        self.pages.add(packet);
+        self.at += samples;
+    }
+
+    /// Silence as the encoder writes it. Once it gives the same packet twice running, that packet repeats, so an
+    /// hour's pause takes no longer than a second's.
+    fn silence(&mut self, samples: i64) -> io::Result<()> {
+        let mut enc = Encoder::new().ok_or_else(|| io::Error::other("opus encoder"))?;
+        let zeros = [0f32; FRAME];
+        let (mut last, mut settled) = (Vec::new(), false);
+        let mut left = samples;
+        while left > 0 {
+            // what is not whole 20 ms frames goes first, in shorter ones
+            let n = [120, 240, 480].into_iter().find(|n| left % (n * 2) != 0).unwrap_or(FRAME as i64);
+            if !settled {
+                let p = enc.encode(&zeros[..n as usize]).ok_or_else(|| io::Error::other("opus encode"))?;
+                settled = n == FRAME as i64 && p == last;
+                last = p;
+            }
+            self.put(&last, n);
+            left -= n;
+        }
+        Ok(())
+    }
+}
+
+/// Parts, each with the sample of meeting time it starts at, into one file without decoding or encoding them: every
+/// packet is copied as it is and the time between parts is silence.
+///
+/// What happens where two parts meet:
+/// - Packets are whole 2.5 ms steps and can't be cut, so a part sits on the step nearest its time: up to 1.25 ms off,
+///   each part on its own, so it never adds up over a recording.
+/// - A part's pre-skip (6.5 ms the decoder would drop at the start of a file) can't be dropped mid-stream. It plays,
+///   near silent, in the gap just before the part, and the part's audio still starts on its time.
+/// - A part ends inside its last packet. The rest of that packet (zeros the recorder padded with) plays into the gap.
+/// - With no gap to hold those two (a part that starts where the last one ended, or before), the part follows the last
+///   packet whole: up to 27 ms late, and nothing of either part is lost. The next gap takes that back, so it only adds
+///   up over parts that each start where the last one ended.
+/// - The decoder reaches a part's first packet with the state the silence left, not a fresh one: a few ms may decode
+///   a little differently than the part alone did.
+pub fn stitch(parts: &[(Part, i64)], path: &Path) -> io::Result<()> {
+    let preskip = parts.first().map_or(0, |p| p.0.preskip);
+    let mut pages = PageWriter::new(serial());
+    pages.add(&head(preskip as u16));
+    let mut bytes = pages.page(0, ogg::BOS);
+    pages.add(&tags());
+    bytes.extend(pages.page(0, 0));
+    let mut out = Stitched { pages, bytes, at: 0 };
+    let mut end = 0;
+    for (part, start) in parts {
+        if part.packets.is_empty() {
+            continue;
+        }
+        let gap = (preskip + start - part.preskip - out.at + 60).div_euclid(120) * 120;
+        out.silence(gap)?;
+        end = out.at + part.end;
+        for (p, n) in &part.packets {
+            out.put(p, *n);
+        }
+    }
+    if out.at == 0 {
+        return Err(io::Error::other("no audio in any part"));
+    }
+    // the last page trims the end back to where the last part's audio ends
+    out.bytes.extend(out.pages.page(end, ogg::EOS));
+    let mut file = File::create(path)?;
+    file.write_all(&out.bytes)?;
+    file.sync_all()
+}
+
+/// A joined file checked as it is on disk, without decoding it (an hour decodes in seconds, this reads it in a blink):
+/// every byte belongs to a page whose checksum holds, the stream has its headers and its end, and every packet is
+/// Opus that together hold the audio the last page names. Its length in ms.
+pub fn intact(path: &Path) -> Option<f64> {
+    let b = std::fs::read(path).ok()?;
+    let ps = ogg::pages(&b);
+    let (first, last) = (ps.first()?, ps.last()?);
+    let whole = ps.iter().map(|p| 27 + p.segs.len() + p.data.len()).sum::<usize>() == b.len();
+    let packets = ogg::packets(&ps);
+    let preskip = preskip_of(packets.first()?)? as i64;
+    if !whole || first.flags & ogg::BOS == 0 || last.flags & ogg::EOS == 0 || !packets.get(1)?.starts_with(b"OpusTags") {
+        return None;
+    }
+    let held = packets[2..].iter().map(|p| opus::samples(p)).sum::<Option<i64>>()?;
+    (last.granule > preskip && last.granule <= held).then_some((last.granule - preskip) as f64 / 48.0)
 }
 
 /// Decodes a file a packet at a time into each(samples); the number of samples, None when it can't be read

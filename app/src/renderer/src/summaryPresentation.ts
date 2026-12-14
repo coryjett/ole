@@ -3,7 +3,8 @@ import { motion } from './motion'
 import type { NoteView } from '../../shared/types'
 
 /** A saved result stays on screen until the replacement starts writing. */
-export function summaryPresentation(notes: Pick<NoteView, 'status' | 'enhanced' | 'draft'>) {
+export function summaryPresentation(notes: Pick<NoteView, 'status' | 'enhanced' | 'draft'>, transcribing = false) {
+  if (transcribing) return 'transcribing'
   if (notes.status === 'waiting' || notes.status === 'writing') {
     if (notes.enhanced != null && !/[\p{L}\p{N}]/u.test(notes.draft)) return 'rewriting'
     return notes.draft ? 'streaming' : 'waiting'
@@ -16,8 +17,8 @@ export function summaryPresentation(notes: Pick<NoteView, 'status' | 'enhanced' 
 }
 
 /** Start the first-summary sequence only after the old reading surface has faded. */
-export function useSummaryPresentation(notes: NoteView | undefined, reduced: boolean) {
-  const presentation = notes ? summaryPresentation(notes) : 'saved'
+export function useSummaryPresentation(notes: NoteView | undefined, reduced: boolean, transcribing = false) {
+  const presentation = notes ? summaryPresentation(notes, transcribing) : 'saved'
   const id = notes?.meetingId
   const [last, setLast] = useState({ id, presentation, fading: false, resetting: false })
   if (last.id !== id || last.presentation !== presentation) {

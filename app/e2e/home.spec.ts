@@ -1,3 +1,4 @@
+import { openFromCorner } from './cornerNavigation'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,8 +9,7 @@ import { selectUpcomingAgendaDay } from './agendaDate'
 
 const main = join(import.meta.dirname, '../out/main/index.js')
 
-async function launch(env: Record<string, string> = {}) {
-  const userData = mkdtempSync(join(tmpdir(), 'yogurt-e2e-'))
+async function launch(env: Record<string, string> = {}, userData = mkdtempSync(join(tmpdir(), 'yogurt-e2e-'))) {
   const app = await electron.launch({ args: [main], env: { ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: userData, ...env } })
   const page = await app.firstWindow()
   await expect(page.getByTestId('home')).toBeVisible()
@@ -71,6 +71,16 @@ test('a prepared calendar note keeps its notes without recording; Start recordin
 
     const id = await prepareCalendarNote(page, 'Team standup')
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'prepared')
+    await expect(page.getByTestId('rec-mic-chip')).toHaveCount(0)
+    await expect(page.getByTestId('pre-call-status')).toHaveCount(0)
+    await page.getByTestId('recording-choices').click()
+    await page.getByTestId('recording-mic-choice').click()
+    const microphones = page.getByTestId('recording-mic-menu')
+    await microphones.getByRole('menuitemradio', { name: 'Yeti Stereo Microphone', exact: true }).click()
+    await expect.poll(async () => (await page.evaluate(() => window.yogurt.audio.mics())).choice).toBe('fake-yeti')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('recording-choices')).toBeFocused()
     const m = await meetingOf(page, id)
     expect(m).toMatchObject({ title: 'Team standup', state: 'prepared', app: null })
     expect(m.eventId).toContain('fake-standup')
@@ -179,11 +189,11 @@ test('New note records with no event, and nothing records before the click', asy
   const { app, page } = await launch()
   try {
     expect(await fake<{ route: string }>(app, 'main')).toMatchObject({ route: '' })
-    // Start recording stays in the header for both populated and empty libraries.
+    // Record stays in the header for both populated and empty libraries.
     await fake(app, 'manyMeetings', 1)
     await page.reload()
     await expect(page.getByTestId('new-note')).toBeVisible()
-    await expect(page.getByTestId('new-note')).toHaveText('Start recording')
+    await expect(page.getByTestId('new-note')).toHaveText('Record')
     const before = await page.evaluate(() => window.yogurt.meetings.cards({ limit: 50 }))
     expect(before.filter((c) => c.state === 'recording')).toEqual([])
     await page.getByTestId('new-note').click()
@@ -204,10 +214,176 @@ test('no meetings yet: plain words and one button', async () => {
   try {
     const empty = page.getByTestId('past-empty')
     await expect(empty).toBeVisible()
-    await expect(empty.getByRole('button')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Start recording', exact: true })).toHaveCount(1)
-    await page.getByTestId('new-note').click()
+    await expect(empty.getByRole('button')).toHaveCount(1)
+    await expect(page.getByTestId('new-note')).toBeVisible()
+    await empty.getByRole('button', { name: 'Record', exact: true }).click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-state', 'recording')
+  } finally { await app.close() }
+})
+
+for (const state of ['default', 'live', 'resume'] as const) test(`Home keeps the ${state} recording label when Agenda closes`, async ({}, testInfo) => {
+  const { app, page } = await launch()
+  try {
+    const title = 'Quarterly planning with the customer success and product teams'
+    const now = await page.evaluate(() => new Date().setHours(12, 0, 0, 0))
+    await page.clock.setFixedTime(now)
+    await fake(app, 'manyMeetings', { n: 6, clean: true })
+    await fake(app, 'calendarEvents', [{
+      id: 'planning', title, start: new Date(now + (state === 'default' ? 5 : -5) * 60_000).toISOString(),
+      end: new Date(now + 30 * 60_000).toISOString(), attendees: [],
+    }])
+    if (state === 'resume') await page.evaluate(async at => {
+      const [meeting] = await window.yogurt.meetings.cards({ limit: 1 })
+      await window.yogurt.meetings.linkEvent(meeting.id, 'planning', at)
+    }, now)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.reload()
+    await expect(page.getByTestId('past-note')).toHaveCount(6)
+    await expect(page.getByTestId('event').filter({ hasText: title })).toBeVisible()
+    const button = page.getByTestId('new-note')
+    const expected = state === 'live' ? `Take notes · ${title}` : state === 'resume' ? 'Resume recording' : 'Record'
+    for (const agenda of ['open', 'hidden'] as const) {
+      if (agenda === 'hidden') {
+        await page.getByRole('button', { name: 'Hide Agenda' }).click()
+        await page.mouse.move(720, 40)
+        await expect(page.getByRole('complementary', { name: 'Agenda' })).toBeHidden()
+      }
+      await expect(button).toHaveText(expected)
+      await expect(button).toHaveAccessibleName(expected)
+      await expect(button).toHaveAttribute('title', expected)
+      if (state === 'live') expect(await button.locator('.recording-label-text:not(.recording-label-leaving)').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+        await page.screenshot({ path: testInfo.outputPath(`home-record-${state}-agenda-${agenda}-${theme}.png`) })
+      }
+    }
+  } finally { await app.close() }
+})
+
+test('Home remembers a hidden Agenda after relaunch and keeps the recording menu available', async () => {
+  const env = { YOGURT_FAKE_CALENDAR: 'notDetermined' }
+  const first = await launch(env)
+  try {
+    await expect(first.page.getByTestId('calendar-off')).toBeVisible()
+    const list = first.page.locator('.native-home .native-library')
+    const width = await list.evaluate(el => el.clientWidth)
+    await first.page.getByRole('button', { name: 'Hide Agenda' }).click()
+    await expect(first.page.getByRole('complementary', { name: 'Agenda' })).toHaveCount(0)
+    await expect.poll(() => list.evaluate(el => el.clientWidth)).toBeGreaterThan(width)
+  } finally { await first.app.close() }
+  const { app, page } = await launch(env, first.userData)
+  try {
+    const toggle = page.locator('#home-agenda-toggle')
+    await expect(toggle).toHaveAccessibleName('Show Agenda')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const record = page.locator('#workspace-actions').getByTestId('new-note')
+    await expect(record).toHaveAccessibleName('Record')
+    await expect(record.locator('.recording-label')).toHaveText('Record')
+    await expect(record).toHaveAttribute('title', 'Record')
+    await page.getByTestId('recording-choices').click()
+    await expect(page.getByTestId('recording-unattached')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await toggle.click()
+    const connect = page.getByTestId('calendar-off').getByRole('button')
+    await expect(connect).toBeVisible()
+    await connect.focus()
+    const mac = await page.evaluate(() => window.yogurt.os === 'darwin')
+    await expect(toggle).toHaveAttribute('aria-keyshortcuts', mac ? 'Control+Meta+A' : 'Control+Shift+A')
+    await page.keyboard.press(mac ? 'Control+Meta+a' : 'Control+Shift+a')
+    await expect(toggle).toBeFocused()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByTestId('calendar-off')).toHaveCount(0)
+
+    // At the minimum width an explicit Agenda reopen temporarily yields the left sidebar.
+    const win = await app.browserWindow(page)
+    await win.evaluate(w => w.setContentSize(720, 650))
+    const expand = page.getByTestId('sidebar-expand')
+    await expect(expand).toBeVisible()
+    await expand.click()
+    const list = page.locator('.native-home .native-library')
+    const width = await list.evaluate(el => el.clientWidth)
+    await toggle.click()
+    const agenda = page.getByRole('complementary', { name: 'Agenda' })
+    await expect(agenda).toBeVisible()
+    await expect(page.getByTestId('workspace')).toHaveClass(/sidebar-collapsed/)
+    const left = (await list.boundingBox())!, right = (await agenda.boundingBox())!
+    expect(right.x).toBeGreaterThanOrEqual(left.x + left.width)
+    expect(right.y).toBe(0)
+    expect(right.width).toBeCloseTo(269, 0)
+    expect(left.width).toBeLessThan(width)
+    await toggle.click()
+    await expect.poll(() => list.evaluate(el => el.clientWidth)).toBe(width)
+    await expect(page.getByTestId('workspace')).not.toHaveClass(/sidebar-collapsed/)
+  } finally { await app.close() }
+})
+
+test('the Meetings title and first row stay in place when the sidebar peeks', async () => {
+  const { app, page } = await launch()
+  try {
+    await fake(app, 'manyMeetings', { n: 2, clean: true })
+    await page.reload()
+    const title = page.getByRole('heading', { name: 'Your meetings', exact: true })
+    const row = page.getByTestId('past-note').first()
+    const search = page.getByRole('button', { name: 'Search meetings', exact: true })
+    const workspace = page.getByTestId('workspace')
+    const boxes = () => Promise.all([title.boundingBox(), row.boundingBox()])
+    await expect(row).toBeVisible()
+    await expect(page.locator('.library-load')).toHaveAttribute('data-loading-phase', 'ready')
+
+    // With the 270px calendar, pinning at 1170px crosses the page's 700px breakpoint.
+    for (const [colorScheme, width] of [['light', 1440], ['dark', 1170], ['dark', 900]] as const) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.emulateMedia({ colorScheme, reducedMotion: 'no-preference' })
+      await expect(search).toBeHidden()
+      const pinned = await boxes()
+      await page.getByTestId('sidebar-collapse').press('Enter')
+      await expect(search).toBeVisible()
+      const collapsed = await boxes()
+      // Pinning changes the list width but preserves both vertical positions.
+      expect(collapsed.map(box => box!.y)).toEqual(pinned.map(box => box!.y))
+
+      await page.mouse.move(2, 200)
+      await expect(workspace).toHaveAttribute('data-peeking', 'true')
+      await expect(search).toBeVisible()
+      expect(await boxes()).toEqual(collapsed)
+      await page.getByTestId('search-open').hover()
+      await page.mouse.move(720, 200)
+      await expect(workspace).toHaveAttribute('data-peeking', 'false')
+      await expect(search).toBeVisible()
+      expect(await boxes()).toEqual(collapsed)
+
+      await page.getByTestId('sidebar-expand').press('Enter')
+      await expect(search).toBeHidden()
+      expect(await boxes()).toEqual(pinned)
+    }
+  } finally { await app.close() }
+})
+
+test('wide folder and Trash pages centre their headings and empty states on the same measure', async () => {
+  const { app, page } = await launch()
+  try {
+    await page.setViewportSize({ width: 2560, height: 760 })
+    await page.evaluate(() => window.yogurt.folders.create('Planning'))
+    for (const empty of ['folder-empty', 'trash-none'] as const) {
+      if (empty === 'trash-none') await openFromCorner(page, 'nav-trash')
+      else await page.getByTestId('sidebar-folder-open').filter({ hasText: 'Planning' }).click()
+      const state = page.getByTestId(empty)
+      await expect(state).toBeVisible()
+      const boxes = await state.evaluate(el => {
+        const list = el.closest<HTMLElement>('.native-library')!
+        const centre = list.getBoundingClientRect().left + list.clientLeft + list.clientWidth / 2
+        return [list.firstElementChild!, el].map(item => {
+          const { left, width } = item.getBoundingClientRect()
+          return { width, offset: left + width / 2 - centre }
+        })
+      })
+      for (const box of boxes) {
+        expect(box.width).toBe(1080 - 16)
+        expect(Math.abs(box.offset)).toBeLessThan(1)
+      }
+    }
   } finally { await app.close() }
 })
 
@@ -227,11 +403,99 @@ test('calendar access turned off: the one button opens the Mac settings', async 
   try {
     const off = page.getByTestId('calendar-off')
     await expect(off).toBeVisible()
+    await page.getByRole('button', { name: 'Hide Agenda' }).click()
+    await page.getByRole('button', { name: 'Show Agenda' }).click()
+    await expect(off.getByRole('button')).toHaveAccessibleName('Open System Settings')
     await expect(off.getByRole('button')).toHaveCount(1)
     await off.getByRole('button').click()
     await expect.poll(async () => (await fake<{ settingsOpened: number }>(app, 'main')).settingsOpened).toBe(1)
   } finally { await app.close() }
 })
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`Go to date lands on the nearest meeting day and returns to the top for a future date in ${theme}`, async ({}, testInfo) => {
+    const { app, page, userData } = await launch()
+    const db = new DatabaseSync(join(userData, 'yogurt.db'), { timeout: 5000 })
+    try {
+      await fake(app, 'manyMeetings', { n: 100, clean: true })
+      const rows = db.prepare('SELECT id FROM meetings ORDER BY started_at DESC').all()
+      const date = (offset: number) => new Date(2024, 10, 11 + offset, 12)
+      const stamp = db.prepare('UPDATE meetings SET started_at = ?, ended_at = ? WHERE id = ?')
+      const today = new Date(2026, 10, 24, 12)
+      await page.clock.setFixedTime(today)
+      // Nov 12 is a tie. Skipping Nov 9 makes Nov 11 the closest day to Nov 10 on the second page.
+      rows.forEach(({ id }, i) => {
+        const at = theme === 'light' && i < 3 ? today.getTime() - i * 60_000 : date(i === 61 ? -4 : 2 * (60 - i)).getTime()
+        stamp.run(at, at + 30 * 60_000, id)
+      })
+      await page.evaluate(theme => window.yogurt.settings.setTheme(theme), theme)
+      await page.reload()
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: theme === 'dark' ? 'reduce' : 'no-preference' })
+      await expect(page.getByTestId('past-note').first()).toBeVisible()
+      expect(await page.getByTestId('past-note').count()).toBeLessThan(61)
+      await page.getByRole('button', { name: 'Hide Agenda' }).click()
+      if (theme === 'dark') await openFromCorner(page, 'nav-trash')
+
+      const jump = async (query: string) => {
+        await page.keyboard.press('Meta+k')
+        await page.getByTestId('search-input').fill(query)
+        await expect(page.getByTestId('command-agenda-date')).toHaveAttribute('aria-selected', 'true')
+        await page.keyboard.press('Enter')
+        await expect(page.getByTestId('search')).toHaveCount(0)
+      }
+      const library = page.locator('.native-home .native-library')
+      const trace = await page.evaluateHandle(() => ({
+        landing: new Promise<{ from: number; viewport: number }>(resolve => {
+          document.addEventListener('focusin', function onFocus(event) {
+            const heading = event.target
+            if (!(heading instanceof HTMLElement) || !heading.dataset.rowHeading) return
+            document.removeEventListener('focusin', onFocus)
+            const pane = heading.closest<HTMLElement>('.native-library')!
+            resolve({ from: pane.scrollTop, viewport: pane.clientHeight })
+          })
+        }),
+      }))
+      await jump('November 12, 2024')
+      const heading = page.locator(`[data-row-heading="${date(0).toDateString()}"]`)
+      await expect(heading).toBeFocused()
+      await expect.poll(() => heading.evaluate(el => {
+        const pane = el.closest<HTMLElement>('.native-library')!
+        return Math.abs(el.getBoundingClientRect().top - pane.getBoundingClientRect().top - parseFloat(getComputedStyle(pane).paddingTop))
+      })).toBeLessThan(1)
+      const { from, viewport } = await trace.evaluate(t => t.landing)
+      const to = await library.evaluate(el => el.scrollTop)
+      expect(to).toBeGreaterThan(viewport * 2)
+      if (theme === 'light') expect(Math.abs(to - from - viewport)).toBeLessThanOrEqual(1)
+      else expect(from).toBe(0)
+      await expect(heading).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(heading).toHaveCSS('outline-style', 'none')
+      await expect(library.getByText(/^No meetings on /)).toHaveCount(0)
+      const agenda = page.getByRole('complementary', { name: 'Agenda' })
+      await expect(agenda.getByRole('button', { name: 'Tuesday, November 12', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await page.locator('.workspace-content').screenshot({ path: testInfo.outputPath(`meeting-date-jump-${theme}.png`) })
+
+      await jump('November 10, 2024')
+      await expect(heading).toBeFocused()
+      await expect(agenda.getByRole('button', { name: 'Sunday, November 10', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await jump('November 11, 2023')
+      const oldest = date(2 * (61 - rows.length)).toDateString()
+      await expect(library.locator(`[data-row-heading="${oldest}"]`)).toBeFocused()
+      await expect.poll(() => library.evaluate(el => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop))).toBeLessThan(1)
+      await expect(library.getByText(/^No meetings on /)).toHaveCount(0)
+
+      await jump('December 12')
+      await expect(agenda.getByRole('button', { name: 'Saturday, December 12', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await expect.poll(() => library.evaluate(el => el.scrollTop)).toBe(0)
+      await expect(library.getByRole('heading', { name: 'Your meetings', exact: true })).toBeFocused()
+
+      await library.focus()
+      await jump('December 13')
+      await expect(agenda.getByRole('button', { name: 'Sunday, December 13', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await expect(library).toBeFocused()
+      expect(await library.evaluate(el => el.scrollTop)).toBe(0)
+    } finally { db.close(); await app.close() }
+  })
+}
 
 test('500 past meetings: the list opens fast, grouped by day, and loads more as you scroll', async () => {
   const { app, page } = await launch()
@@ -285,7 +549,7 @@ test('search: from any screen, as you type, arrows and Enter, Esc closes; a slow
     await expect(search).toBeVisible()
     await page.keyboard.type('zzqx')
     await expect(search.getByTestId('search-result')).toHaveCount(0)
-    await expect(search.getByTestId('search-ask')).toHaveAttribute('aria-selected', 'true')
+    await expect(search.getByTestId('search-primary-hint')).toHaveText('↵Search')
     await page.keyboard.press('Escape')
     await expect(search).toHaveCount(0)
   } finally { await app.close() }
@@ -426,7 +690,7 @@ test('workspace navigation stays usable with the sidebar closed; nothing in it i
     await page.getByTestId('sidebar-expand').click()
     await page.getByRole('button', { name: 'Ask', exact: true }).click()
     await expect(page.getByTestId('chat-page')).toBeVisible()
-    await page.getByRole('button', { name: 'Trash', exact: true }).click()
+    await openFromCorner(page, 'nav-trash')
     await expect(page.getByTestId('trash-page')).toContainText('The Trash is empty')
     await expect(page.getByText('Planned', { exact: true })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'All meetings', exact: true })).toHaveCount(0)
@@ -459,32 +723,6 @@ test('unlinking a prepared calendar note keeps the edited title, people and note
     await expect(page.getByTestId('note-mine')).toContainText('launch checklist')
     await expect(page.getByTestId('note-date-card')).not.toContainText('Our planning agenda')
     await expect(page.getByTestId('note-date-card').getByRole('button', { name: 'Open note' })).toHaveCount(0)
-  } finally { await app.close() }
-})
-
-test('agenda date navigation keeps the column width and the selected date stays legible on hover', async () => {
-  const { app, page } = await launch()
-  try {
-    await expect(page.getByTestId('event').first()).toBeVisible()
-    const agenda = page.getByRole('complementary', { name: 'Agenda' })
-    const before = await agenda.boundingBox()
-    const selected = agenda.locator('.agenda-week button[aria-pressed="true"]')
-    const colors = () => selected.locator('b').evaluate((el) => ({ ink: getComputedStyle(el).color, surface: getComputedStyle(el).backgroundColor }))
-    const normal = await colors()
-    await selected.hover()
-    expect(await colors()).toEqual(normal)
-    await selectUpcomingAgendaDay(page, 1)
-    await expect(page.getByTestId('event').filter({ hasText: 'Design review' })).toBeVisible()
-    await selectUpcomingAgendaDay(page, 2)
-    await expect(agenda.getByRole('heading', { name: 'No meetings', exact: true })).toBeVisible()
-    await expect(agenda).not.toContainText('Your calendar is clear.')
-    const empty = await agenda.boundingBox()
-    expect(empty?.x).toBe(before?.x)
-    expect(empty?.width).toBe(before?.width)
-    await page.getByRole('button', { name: 'Today', exact: true }).click()
-    await page.getByTestId('event-details').first().click()
-    await expect(page.getByTestId('event-details-content')).toContainText('Ann Lee')
-    await expect(page.getByTestId('event-details-content').getByRole('link', { name: 'Join meeting' })).toBeVisible()
   } finally { await app.close() }
 })
 

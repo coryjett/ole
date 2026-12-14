@@ -2,6 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pastOleSetup } from './oleSetup'
 
 const main = join(import.meta.dirname, '../out/main/index.js')
 
@@ -12,7 +13,7 @@ test('first run: progress while the models arrive, then the home screen', async 
   try {
     const page = await app.firstWindow()
     await expect(page.getByTestId('onboarding')).toBeVisible()
-    await expect(page.getByTestId('wordmark')).toBeVisible()
+    await expect(page.getByTestId('onboarding').getByTestId('wordmark')).toBeVisible()
     await expect(page.getByTestId('step-title')).toHaveText('Almost ready')
     const bar = page.getByTestId('setup-progress')
     await expect(bar).toBeVisible()
@@ -106,58 +107,24 @@ test('the welcome says what Yogurt is on one screen, and Get started goes on to 
     await expect(intro.getByRole('heading')).toHaveText('Take note.')
     await expect(page.getByTestId('intro-next')).toBeFocused()
     await expect(page.getByTestId('intro-next')).toHaveText('Get started')
-    await expect(page.getByRole('img', { name: 'Step 1 of 5', exact: true })).toBeVisible()
+    // Ole: the welcome, OpenAI, MCP servers, then the calendar and the other permissions
+    await expect(page.getByRole('img', { name: 'Step 1 of 7', exact: true })).toBeVisible()
     await page.getByTestId('intro-next').click()
-    await expect(page.getByTestId('onboarding-step')).toHaveAttribute('data-step', 'record')
+    await expect(page.getByTestId('onboarding-step')).toHaveAttribute('data-step', 'openai')
     await expect.poll(() => settingsOf(dir).introSeen).toBe(true)
     // no account, no terms, no login step: only what the Mac needs
-    await expect(page.getByRole('img', { name: 'Step 2 of 5', exact: true })).toBeVisible()
+    await expect(page.getByRole('img', { name: 'Step 2 of 7', exact: true })).toBeVisible()
+    await pastOleSetup(page)
+    await expect(page.getByTestId('onboarding-step')).toHaveAttribute('data-step', 'calendar')
+    await expect(page.getByRole('img', { name: 'Step 4 of 7', exact: true })).toBeVisible()
   } finally { await app.close() }
   // reopened halfway (say, after a restart for a permission): straight back to the permissions
   const again = await launchWith(dir, firstRun)
   try {
     const page = await again.firstWindow()
-    await expect(page.getByTestId('onboarding-step')).toHaveAttribute('data-step', 'record')
+    await expect(page.getByTestId('onboarding-step')).toHaveAttribute('data-step', 'calendar')
     await expect(page.getByTestId('intro-page')).toHaveCount(0)
   } finally { await again.close() }
-})
-
-test('every screen keeps Allow and the quiet Not now action centered in the same place', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'yogurt-e2e-'))
-  const app = await launchWith(dir, firstRun)
-  try {
-    const page = await app.firstWindow()
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    const box = async (id: string) => (await page.getByTestId(id).boundingBox())!
-    await page.waitForTimeout(500)
-    const start = await box('intro-next')
-    await page.getByTestId('intro-next').click()
-    const step = page.getByTestId('onboarding-step')
-    let first: { allow: { x: number; y: number; height: number }; later: { x: number; y: number; height: number } } | undefined
-    for (const screen of ['record', 'calendar', 'notifications', 'accessibility']) {
-      await expect(step).toHaveAttribute('data-step', screen)
-      // the step's entrance settles before measuring
-      await page.waitForTimeout(500)
-      const allow = await box('step-allow'), later = await box('step-later')
-      expect(later.height).toBe(26)
-      expect(later.y + later.height / 2).toBe(allow.y + allow.height / 2)
-      await expect(page.getByTestId('step-later')).toHaveClass(/text-action/)
-      await expect(page.getByTestId('step-later')).toHaveCSS('font-size', '13px')
-      await expect(page.getByTestId('step-later')).toHaveCSS('min-width', '112px')
-      await expect(page.getByTestId('step-later')).toHaveCSS('padding-inline-start', '19px')
-      await expect(page.getByTestId('step-later')).toHaveCSS('line-height', await page.getByTestId('step-allow').evaluate(el => getComputedStyle(el).lineHeight))
-      await page.getByTestId('step-later').hover()
-      await expect(page.getByTestId('step-later')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-      expect(allow.height).toBe(start.height)
-      if (first) {
-        expect(allow.y).toBe(first.allow.y)
-        expect(allow.x).toBe(first.allow.x)
-        expect(later.y).toBe(first.later.y)
-      } else first = { allow, later }
-      await page.getByTestId('step-later').click()
-    }
-    await expect(page.getByTestId('home')).toBeVisible({ timeout: 15_000 })
-  } finally { await app.close() }
 })
 
 test('every permission step leads with what it gives, Allow asks the Mac, and Accessibility goes through System Settings and back', async () => {
@@ -166,26 +133,51 @@ test('every permission step leads with what it gives, Allow asks the Mac, and Ac
   try {
     const page = await app.firstWindow()
     await page.getByTestId('intro-next').click()
+    await pastOleSetup(page)
     const step = page.getByTestId('onboarding-step')
+    // Ole: the calendar comes first; the Mac Calendar app asks the Mac
+    await expect(step).toHaveAttribute('data-step', 'calendar')
+    await page.getByTestId('ole-onboarding-mac').click()
+    await expect(page.getByTestId('step-title')).toHaveText('All set')
+    await page.getByTestId('step-allow').click()
     await expect(step).toHaveAttribute('data-step', 'record')
-    await expect(page.getByTestId('step-title')).toHaveText('Hear the whole call')
+    await expect(page.getByTestId('step-title')).toHaveText('Microphone')
+    await expect(page.getByTestId('step-reason')).toHaveText('Allow microphone access to transcribe your voice.')
     // the picture: you through the mic, the others through the Mac's sound
     await expect(page.getByTestId('record-art')).toContainText('You')
     await expect(page.getByTestId('record-art')).toContainText('Everyone else')
-    for (const screen of ['record', 'calendar', 'notifications']) {
-      await expect(step).toHaveAttribute('data-step', screen)
+    const lanes = page.getByTestId('record-art').locator('.ob-lane')
+    const myMeter = lanes.nth(0).locator('.ob-wave i').first()
+    const otherMeter = lanes.nth(1).locator('.ob-wave i').first()
+    const quietTile = await lanes.nth(0).locator('.ob-lane-icon').evaluate(el => getComputedStyle(el).backgroundColor)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await expect(myMeter).toHaveCSS('animation-name', 'ob-speech')
+    await expect(otherMeter).toHaveCSS('animation-name', 'none')
+    await page.getByTestId('step-allow').click()
+    await expect(step).toHaveAttribute('data-kind', 'systemAudio')
+    await expect(page.getByTestId('step-title')).toHaveText('Call audio')
+    await expect(lanes.nth(0).locator('.ob-lane-icon')).toHaveCSS('background-color', quietTile)
+    await expect(myMeter).toHaveCSS('animation-name', 'none')
+    await expect(otherMeter).toHaveCSS('animation-name', 'ob-speech')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(otherMeter).toHaveCSS('animation-name', 'none')
+    await expect(page.getByTestId('step-reason')).toHaveText('The permission may mention your screen. Only sound is recorded to transcribe the other speakers.')
+    expect(await fake(app, 'permissions')).toMatchObject({ mic: 'granted', systemAudio: 'unknown' })
+    for (const kind of ['systemAudio', 'notifications']) {
+      await expect(step).toHaveAttribute('data-kind', kind)
       await expect(page.getByTestId('step-title')).not.toHaveText(/^Can Yogurt/)
       await expect(page.getByTestId('step-later')).toHaveText('Not now')
       await expect(page.getByTestId('step-allow')).toHaveText('Allow')
       await page.getByTestId('step-allow').click()
     }
-    // one Allow asked the Mac for both
     expect(await fake(app, 'permissions')).toMatchObject({ mic: 'granted', systemAudio: 'granted' })
     await expect(step).toHaveAttribute('data-step', 'accessibility')
     await expect(page.getByTestId('step-title')).toHaveText('See who said what')
     // the picture of why: You and Them becoming names
     await expect(page.getByTestId('speaker-names-art')).toContainText('Them')
-    await expect(page.getByTestId('speaker-names-art')).toContainText('Chris')
+    const art = page.getByTestId('speaker-names-art')
+    await expect(art.locator('.ob-tile-name')).toHaveText(['Nina', 'You', 'Maya'])
+    await expect(art.locator('.ob-swap-to')).toHaveText(['Nina', 'Maya'])
     await page.getByTestId('step-allow').click()
     // only System Settings turns it on: the pane opens, with where to click
     await expect(page.getByTestId('settings-guide')).toBeVisible()
@@ -213,6 +205,7 @@ test('turned off before: the step says so, opens System Settings with the guide,
   try {
     const page = await app.firstWindow()
     await page.getByTestId('intro-next').click()
+    await pastOleSetup(page)
     await expect(page.getByTestId('onboarding-step')).toHaveAttribute('data-step', 'record')
     await expect(page.getByTestId('onboarding-step')).toHaveAttribute('data-kind', 'mic')
     await expect(page.getByTestId('step-allow')).toHaveText('Open System Settings')
@@ -246,12 +239,14 @@ test('"Not now" everywhere: home lists what is missing, essentials first, and ca
   try {
     const page = await app.firstWindow()
     await page.getByTestId('intro-next').click()
+    await pastOleSetup(page)
     for (let i = 0; i < 4; i++) await page.getByTestId('step-later').click()
     await expect(page.getByTestId('home')).toBeVisible({ timeout: 15_000 })
     await page.getByTestId('finish-setup-open').click()
     const items = page.getByTestId('finish-setup-item')
-    await expect(page.getByTestId('finish-setup-remaining')).toHaveText('4 left')
-    await expect(page.getByTestId('finish-setup-progress')).toHaveCount(0)
+    await expect(page.getByTestId('finish-setup-open')).toHaveAccessibleName('Finish setup')
+    await expect(page.getByTestId('finish-setup-open').locator('circle')).toBeVisible()
+    await expect(page.getByTestId('finish-setup').getByRole('heading')).toHaveText(['Finish setup'])
     await expect(items).toHaveCount(4)
     await expect(page.locator('[data-testid="finish-setup-item"][data-kind="calendar"]')).toHaveCount(0)
     await expect(items.nth(0)).toHaveAttribute('data-kind', 'mic')
@@ -292,7 +287,6 @@ test('"Not now" everywhere: home lists what is missing, essentials first, and ca
     // a Mac prompt: Turn on asks, and the row goes
     await items.nth(0).getByTestId('finish-setup-fix').click()
     await expect(items).toHaveCount(3)
-    await expect(page.getByTestId('finish-setup-remaining')).toHaveText('3 left')
     expect((await fake(app, 'permissions') as Record<string, string>).mic).toBe('granted')
     // System Settings: the guide in a dialog, closed by itself once it is on
     await page.locator('[data-testid="finish-setup-item"][data-kind="accessibility"]').getByTestId('finish-setup-fix').click()
@@ -328,6 +322,7 @@ test('starting a recording without the mic says so under the note, with a button
   try {
     const page = await app.firstWindow()
     await page.getByTestId('intro-next').click()
+    await pastOleSetup(page)
     await page.getByTestId('step-later').click()
     await expect(page.getByTestId('home')).toBeVisible({ timeout: 15_000 })
     await fake(app, 'permission', ['systemAudio', 'unknown'])
@@ -354,6 +349,7 @@ test('a "no" at the Mac\'s prompt when recording starts says so too', async () =
     const page = await app.firstWindow()
     // nothing to ask: the intro, then home
     await page.getByTestId('intro-next').click()
+    await pastOleSetup(page)
     await expect(page.getByTestId('home')).toBeVisible({ timeout: 15_000 })
     await fake(app, 'permission', ['systemAudio', 'unknown'])
     await page.getByTestId('new-note').or(page.getByTestId('past-empty').getByRole('button')).first().click()

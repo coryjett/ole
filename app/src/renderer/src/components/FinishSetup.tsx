@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Ellipsis, X } from 'lucide-react'
+import { Ellipsis, X } from './Icons'
 import { Menu } from '@base-ui/react/menu'
 import type { MissingPermission } from '../../../shared/types'
-import { finishSetupReason, finishSetupRemaining, permissionCopy } from '../permissionCopy'
+import { finishSetupReason, permissionCopy } from '../permissionCopy'
 import { TurnOn } from './TurnOn'
 import { t } from '../../../shared/i18n'
-import { finishSetupPercent, missing } from '../../../shared/onboarding'
+import { missing } from '../../../shared/onboarding'
 import { supportedKinds } from '../../../shared/platform'
 import { toasts } from './TrashToast'
 
@@ -17,24 +17,26 @@ import { toasts } from './TrashToast'
 /** the permissions this computer has (no calendar or names from calls on Windows and Linux) */
 const kinds = () => supportedKinds(window.yogurt.capabilities)
 
-export function FinishSetup({ collapsed = false }: { collapsed?: boolean }) {
+export function FinishSetup({ onOpenChange }: { onOpenChange?: (open: boolean) => void } = {}) {
   const [open, setOpen] = useState(false)
-  const [percent, setPercent] = useState(0)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDialogElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const [items, setItems] = useState<MissingPermission[]>([])
+  useLayoutEffect(() => { onOpenChange?.(open && items.length > 0); return () => onOpenChange?.(false) }, [open, items.length, onOpenChange])
   // Replies from before Hide or Undo must not bring back the old checklist state.
   const readRevision = useRef(0)
   const hiding = useRef(false)
   const reload = useCallback(() => {
     if (hiding.current) return
     const revision = readRevision.current
-    const read = Promise.all([window.yogurt.permissions.status(), panel.current?.open ? null : window.yogurt.onboarding.nudge()])
-    void read.then(([status, nudge]) => {
-      const next = nudge ?? missing(status, kinds())
+    const read = panel.current?.open
+      ? window.yogurt.permissions.status().then(status => missing(status, kinds()))
+      : window.yogurt.onboarding.nudge()
+    void read.then(next => {
       if (revision !== readRevision.current) return
-      setPercent(finishSetupPercent(status, kinds())); setItems(next); if (!next.length) setOpen(false)
+      setItems(next)
+      if (!next.length) setOpen(false)
     }, () => {})
   }, [])
   useEffect(() => {
@@ -70,7 +72,7 @@ export function FinishSetup({ collapsed = false }: { collapsed?: boolean }) {
       if (hiding.current) return
       const revision = readRevision.current
       void window.yogurt.permissions.status().then((s) => {
-        if (revision === readRevision.current) { setPercent(finishSetupPercent(s, kinds())); setItems(missing(s, kinds())); setOpen(true) }
+        if (revision === readRevision.current) { setItems(missing(s, kinds())); setOpen(true) }
       }, () => {})
     }
     window.addEventListener('yogurt:finish-setup', show)
@@ -100,20 +102,20 @@ export function FinishSetup({ collapsed = false }: { collapsed?: boolean }) {
     }
     window.addEventListener('resize', position); document.addEventListener('pointerdown', away); document.addEventListener('keydown', key)
     return () => { el.close(); window.removeEventListener('resize', position); document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key) }
-  }, [open, !!items.length, close, collapsed])
+  }, [open, !!items.length, close])
   if (!items.length) return null
-  const remaining = finishSetupRemaining(items.length)
+  const title = t('Finish setup')
   return (
     <>
-    <button ref={trigger} data-testid="finish-setup-open" data-sidebar="menu-button" aria-label={`${t('Finish setup')}, ${remaining}`} title={collapsed ? `${t('Finish setup')}, ${remaining}` : undefined} className="setup-checklist-trigger workspace-nav" aria-haspopup="dialog" aria-expanded={open}
+    <button ref={trigger} data-testid="finish-setup-open" data-sidebar="menu-button" aria-label={title} className="setup-checklist-trigger workspace-nav" aria-haspopup="dialog" aria-expanded={open}
       onClick={() => { reload(); setOpen((v) => !v) }}>
-      <svg className="setup-progress" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="2.5" className="setup-progress-track" /><circle cx="8" cy="8" r="5.5" pathLength="100" stroke="currentColor" strokeWidth="2.5" strokeDasharray="100" strokeDashoffset={100 - percent} strokeLinecap="round" /></svg>
-      <span>{t('Finish setup')}</span><small data-testid="finish-setup-remaining">{remaining}</small>
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="var(--accent)" /></svg>
+      <span>{title}</span>
     </button>
-    {open && createPortal(<dialog ref={panel} data-testid="finish-setup" aria-label={t('Finish setup')} className="finish-setup"
+    {open && createPortal(<dialog ref={panel} data-testid="finish-setup" aria-label={title} className="finish-setup"
       onCancel={(e) => { e.preventDefault(); close() }} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }}>
       <div className="finish-setup-header">
-        <h2>{t('Finish setup')}</h2>
+        <h2>{title}</h2>
         <div className="finish-setup-controls">
           <Menu.Root modal={false}>
             <Menu.Trigger data-testid="finish-setup-more" aria-label={t('More')} title={t('More')} className="ghost-btn workspace-icon no-drag"><Ellipsis size={14} aria-hidden="true" /></Menu.Trigger>

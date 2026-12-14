@@ -20,24 +20,37 @@ const describe = (s: GoogleCalendarStatus): string => {
   }
 }
 
-export function OleGoogleCalendar({ api, initial }: { api: Pick<OleSettingsApi, 'googleStatus' | 'googleSetClient' | 'googleConnect' | 'googleDisconnect'>; initial?: GoogleCalendarStatus }) {
+export type GoogleCalendarApi = Pick<OleSettingsApi, 'googleStatus' | 'googleSetClient' | 'googleConnect' | 'googleDisconnect'>
+
+/**
+ * The Google Calendar connection both Settings and the first run use: the status, Connect (the browser sign-in, with
+ * "connecting" shown until it resolves), and run for any other call. onLoad gets the first status read.
+ */
+export function useGoogleCalendar(api: GoogleCalendarApi, initial?: GoogleCalendarStatus, onLoad?: (s: GoogleCalendarStatus) => void) {
   const [status, setStatus] = useState<GoogleCalendarStatus | undefined>(initial)
-  const [clientId, setClientId] = useState(initial?.clientId ?? '')
-  const [secret, setSecret] = useState('')
-  const [others, setOthers] = useState((initial?.calendarIds ?? []).join(', '))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     if (initial || !api.googleStatus) return
-    void api.googleStatus().then((s) => { setStatus(s); setClientId(s.clientId); setOthers(s.calendarIds.join(', ')) }).catch(() => setError('Could not load the Google Calendar settings'))
+    void api.googleStatus().then((s) => { setStatus(s); onLoad?.(s) }).catch(() => setError('Could not load the Google Calendar settings'))
   }, [api])
-  if (!api.googleStatus) return null
 
   const run = async (f: () => Promise<GoogleCalendarStatus> | undefined) => {
     setError(''); setBusy(true)
     try { const s = await f(); if (s) setStatus(s) } catch { setError('Could not save the Google Calendar settings') } finally { setBusy(false) }
   }
+  const connect = () => { if (status) setStatus({ ...status, state: 'connecting' }); void run(() => api.googleConnect?.()) }
+  return { status, error, busy, run, connect }
+}
+
+export function OleGoogleCalendar({ api, initial }: { api: GoogleCalendarApi; initial?: GoogleCalendarStatus }) {
+  const [clientId, setClientId] = useState(initial?.clientId ?? '')
+  const [secret, setSecret] = useState('')
+  const [others, setOthers] = useState((initial?.calendarIds ?? []).join(', '))
+  const { status, error, busy, run, connect } = useGoogleCalendar(api, initial, (s) => { setClientId(s.clientId); setOthers(s.calendarIds.join(', ')) })
+  if (!api.googleStatus) return null
+
   const saveClient = () => run(async () => {
     const s = await api.googleSetClient!({ clientId, ...(secret ? { clientSecret: secret } : {}), calendarIds: others.split(/[\s,]+/).filter(Boolean) })
     setSecret('')
@@ -72,7 +85,7 @@ export function OleGoogleCalendar({ api, initial }: { api: Pick<OleSettingsApi, 
           </>}
           {(state === 'disconnected' || state === 'no-client' || state === 'connecting') && (
             <button data-testid="ole-google-connect" className="workspace-button" disabled={busy || state !== 'disconnected'}
-              title={state === 'no-client' ? NO_CLIENT_TEXT : undefined} onClick={() => { setStatus({ ...s!, state: 'connecting' }); void run(() => api.googleConnect?.()) }}>
+              title={state === 'no-client' ? NO_CLIENT_TEXT : undefined} onClick={connect}>
               {state === 'connecting' ? 'Waiting for the browser…' : 'Connect Google Calendar'}
             </button>
           )}

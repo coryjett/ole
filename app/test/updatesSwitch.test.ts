@@ -12,6 +12,7 @@ vi.mock('electron', () => ({
   ipcMain: { handle: (name: string, fn: (...a: unknown[]) => unknown) => handlers.set(name, fn) },
   Notification: { isSupported: () => false },
   powerMonitor: { on: () => {} },
+  net: { fetch: async () => ({ ok: true }) },
 }))
 const updater = Object.assign(new EventEmitter(), { autoDownload: false, autoInstallOnAppQuit: false, logger: undefined, checkForUpdates: vi.fn(async () => {}) })
 vi.mock('electron-updater', () => ({ default: { autoUpdater: updater } }))
@@ -57,4 +58,13 @@ it('Later hides only this version for this app session without changing installa
     expect(status().dismissed).toBe(false)
     expect(updater.autoInstallOnAppQuit).toBe(true)
   } finally { vi.clearAllTimers(); vi.useRealTimers() }
+})
+
+// Ole: Yogurt's once-a-day cadence tests are left out; Ole checks on its own cadence (updatesFrequent.test.ts, #101)
+
+it('the feed for each platform is the file the updater reads, from the newest release', async () => {
+  const { feedUrl } = await import('../src/main/updates')
+  expect(feedUrl('darwin')).toBe('https://github.com/coryjett/ole/releases/latest/download/latest-mac.yml')
+  expect(feedUrl('win32')).toBe('https://github.com/coryjett/ole/releases/latest/download/latest.yml')
+  expect(feedUrl('linux')).toBe('https://github.com/coryjett/ole/releases/latest/download/latest-linux.yml')
 })

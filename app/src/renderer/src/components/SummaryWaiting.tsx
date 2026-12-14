@@ -1,7 +1,8 @@
 import { t } from '../../../shared/i18n'
 import type { NoteView } from '../../../shared/types'
 
-export function SummaryWaiting({ part, outline = true }: { part?: NoteView['part']; outline?: boolean }) {
+export function SummaryWaiting({ part, outline = true, transcribing = false }: { part?: NoteView['part']; outline?: boolean; transcribing?: boolean }) {
+  if (transcribing) return <p data-testid="note-summary-transcribing" role="status" className="text-[15px] text-muted">{t('Summary starts after the transcript')}</p>
   return <div data-testid="note-enhanced-waiting" className="summary-waiting" aria-live="polite">
     {outline && <div className="summary-outline" aria-hidden="true">
       {[0, 1].map(block => <div key={block} className="summary-outline-block">

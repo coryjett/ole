@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { openFromCorner } from './cornerNavigation'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,7 +15,7 @@ test('@everywhere a backup with a passphrase restores into a fresh Ole, after a 
   try {
     await fake(a.app, 'manyMeetings', { n: 2, clean: true })
     id = await fake<string>(a.app, 'bigMeeting', 4)
-    await a.page.getByTestId('settings-open').click()
+    await openFromCorner(a.page, 'settings-open', 'storage')
     await a.page.getByTestId('backup-export').click()
     await a.page.getByTestId('backup-passphrase').fill(passphrase)
     await a.page.getByTestId('backup-passphrase-again').fill(passphrase)
@@ -28,7 +29,7 @@ test('@everywhere a backup with a passphrase restores into a fresh Ole, after a 
 
   const b = await launchOle({ env: { YOGURT_BACKUP_PATH: file } })
   try {
-    await b.page.getByTestId('settings-open').click()
+    await openFromCorner(b.page, 'settings-open', 'storage')
     await b.page.getByTestId('backup-import').click()
     await b.page.getByTestId('backup-passphrase').fill('not the passphrase')
     await b.page.getByTestId('backup-passphrase-go').click()
@@ -36,7 +37,8 @@ test('@everywhere a backup with a passphrase restores into a fresh Ole, after a 
     await b.page.getByTestId('backup-passphrase').fill(passphrase)
     await b.page.getByTestId('backup-passphrase-go').click()
     await expect(b.page.getByTestId('backup-said')).toHaveText('Added 3 meetings.')
-    await b.page.getByTestId('nav-home').click()
+    // Settings is its own page since Yogurt 0.3.116: back to the meetings
+    await b.page.getByTestId('settings-back').click()
     await expect(b.page.getByTestId('past-note')).toHaveCount(3)
     expect(existsSync(join(b.userData, 'meetings', id, 'me.wav'))).toBe(true)
     await fake(b.app, 'go', `/note/${id}`)

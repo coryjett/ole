@@ -17,7 +17,7 @@ import { answerQuestion, askErrorKind } from './ask'
 import { createEnricher, mayGetNames, type Enricher } from './enrich'
 import { nextMeeting as pickNextMeeting, NOW_WINDOW_MS, pickAutoPrepare, sameEvent } from './calendarMatch'
 import { nextStatus } from './nextStatus'
-import { createMeetingSource, failureKind, type Meeting, type SourceCall } from './meetingSource'
+import { createMeetingSource, failureKind, ownDomainOnly, type Meeting, type SourceCall } from './meetingSource'
 import { accountSearchTools, autoPickDue, createSubjectResolver, resultNames, searchArgs, SUBJECT_AUTO_PICK_MS, SUBJECT_NAME_MAX, SUBJECT_RETRY_MS, type SubjectResolution, type SubjectResolver } from './subject'
 import { matchedRecordName, mentions } from './anonymize'
 import { MEETING_CONTEXT_TOOL } from './tools'
@@ -33,6 +33,7 @@ import { createSpeedTally, saveCallSpeed, type SpeedTally } from './serverSpeed'
 import { createEarlyLines, type LiveReading } from './earlyLines'
 import { buildLocalStore, capturing, usable } from './prefetch'
 import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
+import { callEnded, type BriefingStatus } from './usage'
 import { createAccountStore, freshMsOf, retentionDaysOf, type StoredEntry } from './accountStore'
 import { inviteHints, type InviteHints } from './inviteHints'
 import { createDocsIndex, indexRequests, INDEX_DOCS_MAX, type IndexDoc } from './docsIndex'
@@ -237,6 +238,22 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   let callStartedAt: number | null = null
   let subject: { name: string; auto: boolean } | null = null
   let chosen = false, autoPicked = false
+  /** for the call's usage stats (usage.ts): when its first Right now card showed, its Go deeper and chat questions */
+  let firstCardAt: number | null = null, goDeeperCount = 0, askCount = 0
+  const countQuestion = (question: string, forMeeting: string) => {
+    if (forMeeting !== meetingId) return
+    if (deeperSubject(question)) goDeeperCount++
+    else askCount++
+  }
+  const firstCard = () => { if (firstCardAt === null) firstCardAt = host.clock.now() }
+  /** how the briefing stands now: the person's pick, Ole's pick from a heard name, an internal match held back, a match, or none */
+  const briefingStatus = (): BriefingStatus => chosen ? 'chosen' : autoPicked ? 'auto_picked' : offered ? 'held_internal' : hasMatchedRecord(prepared) ? 'ready' : 'none'
+  /**
+   * on an internal meeting, the record the title or the meeting's context matched, held back: offered as a choice, never
+   * the call's subject or briefing until the person picks it. userBriefing: the person prepared this call's briefing
+   */
+  let offered: string | null = null
+  let userBriefing = false
   /** bumped on every call start, stop and clear: a pending auto-pick from before never runs */
   let pickToken = 0
   /** live bullets and Ask get the lookup-style tools only (#15), and no single-record lookups on a call with no matching record (#57) */
@@ -327,11 +344,19 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     matched: hasMatchedRecord(prepared),
     matchedName: hasMatchedRecord(prepared) ? (prepared?.records?.[0] || prepared?.focus || prepared?.meetingTitle || null) : null,
     // chips while the call is unmatched, and after a subject was picked, so a click still switches among them (#126)
-    subjectCandidates: meetingId && resolver && (!hasMatchedRecord(prepared) || subject) ? resolver.candidates() : [],
+    // a match held back on an internal meeting comes first, as a choice from the title
+    subjectCandidates: meetingId && (!hasMatchedRecord(prepared) || subject) ? candidatesNow() : [],
     subject: meetingId ? subject : null,
     nextMeeting: nextState(),
     callStartedAt: meetingId ? callStartedAt : null,
     }
+  }
+  /** the names offered as choices: a title match held back on an internal meeting, then the names heard that resolved */
+  function candidatesNow(): NonNullable<OleLiveState['subjectCandidates']> {
+    const heard = resolver?.candidates() ?? []
+    if (!offered) return heard
+    const key = offered.toLowerCase()
+    return [{ name: offered, resolved: true, from: 'title' }, ...heard.filter(c => c.name.toLowerCase() !== key)]
   }
   /**
    * the next meeting's briefing for Home (#126, #142), from Ole's own Prepare only: when auto-prepare will run, preparing,
@@ -452,7 +477,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     return hints.text || hints.account ? hints : null
   }
 
-  async function prepare(o: { focus?: string | null; meetingTitle?: string | null; forMeeting?: string; startsAt?: number | null; domains?: string[]; invite?: Meeting['invite']; auto?: Meeting }): Promise<OleLiveState> {
+  async function prepare(o: { focus?: string | null; meetingTitle?: string | null; forMeeting?: string; startsAt?: number | null; domains?: string[]; invite?: Meeting['invite']; auto?: Meeting; byUser?: boolean }): Promise<OleLiveState> {
     // enforced here, not only in the panel: Assistant = Local (without local Prepare) never reaches OpenAI or an MCP server
     if (blocked()) { error = null; send(); return state() }
     if (!serversOf(host.settings.get()).some(s => s.enabled)) { error = 'Add an MCP server in Settings'; send(); return state() }
@@ -481,7 +506,11 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       if (o.forMeeting !== undefined && o.forMeeting !== meetingId) { preparing = false; send(); return state() }
       // the saved briefing records which servers it lacks
       prepared = unavailable.length ? { ...result, text: `${result.text}\n\n_Not included: ${unavailable.map(u => `${u.name} (${u.reason})`).join(', ')}._` } : result
-      if (meetingId) prepared = { ...prepared, text: withSections(prepared.text) }
+      if (meetingId) {
+        prepared = { ...prepared, text: withSections(prepared.text) }
+        // the person's own Prepare during the call is theirs; one Ole ran from the title is held back on an internal meeting
+        if (o.byUser) { userBriefing = true; offered = null } else holdBack()
+      }
       // before a call: how it came about decides whether the call reuses it (#128)
       else preparedBy = o.auto ? { kind: 'auto', event: o.auto } : { kind: 'manual', at: host.clock.now() }
       // what the call is likely to need, fetched now into the call's local store (#198)
@@ -655,7 +684,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     const callId = meetingId
     if (auto) autoPicked = true
     else { chosen = true; pickToken++ }
-    await prepare({ focus: name, meetingTitle: callTitle, forMeeting: callId, startsAt: callStartsAt })
+    await prepare({ focus: name, meetingTitle: callTitle, forMeeting: callId, startsAt: callStartsAt, byUser: !auto })
     if (meetingId !== callId || prepared?.focus !== name || error) return state()
     // the call's record (the anonymity allowlist, #109, #116) is only ever what Prepare itself matched (recordNames over
     // the server's meeting-context match): never a heard or typed name, so a wrong pick names no one it shouldn't
@@ -665,12 +694,37 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     return state()
   }
 
-  /** a minute after the first resolved name, Ole prepares for it once, unless the user chose (#126) */
+  /**
+   * An internal meeting's briefing never comes from its title or the meeting's context: a word in the title can be an
+   * account's name, and a call among colleagues is not with that account. When the briefing Ole prepared by itself
+   * matched a record on such a call, the record is offered as a choice and the briefing is dropped (the sections the
+   * call added stay). Returns whether it held one back. Any outside attendee, or a briefing the person asked for: kept.
+   */
+  function holdBack(): boolean {
+    if (!meetingId || !prepared || userBriefing || subject || !hasMatchedRecord(prepared) || !internalMeeting(meetingId)) return false
+    const name = prepared.records?.[0]?.trim() || prepared.focus?.trim() || prepared.meetingTitle?.trim() || ''
+    if (!name) return false
+    offered = name.slice(0, SUBJECT_NAME_MAX)
+    prepared = sections.length ? { meetingTitle: prepared.meetingTitle, focus: null, text: sections.join('\n\n'), preparedAt: prepared.preparedAt } : null
+    console.info(`ole subject: internal meeting, the title's match (${offered.length} chars) is offered, not used`)
+    send()
+    return true
+  }
+
+  /** every attendee with an email is on the person's own domain: no subject is picked for them, only offered */
+  function internalMeeting(id: string): boolean {
+    try {
+      const people = host.meetingPeople?.(id)
+      return !!people && ownDomainOnly(people.attendees, people.ownEmails)
+    } catch (e) { host.log.warn('reading the meeting attendees failed', e); return false }
+  }
+
+  /** a minute after the first resolved name, Ole prepares for it once, unless the user chose or the meeting is internal (#126) */
   function scheduleAutoPick(token: number): void {
     host.clock.after(SUBJECT_AUTO_PICK_MS, function tryPick() {
       if (token !== pickToken || !meetingId || !resolver) return
       const matched = hasMatchedRecord(prepared)
-      const decide = { firstResolvedAt: resolver.firstResolvedAt(), now: host.clock.now(), chosen, autoPicked, matched, preparing }
+      const decide = { firstResolvedAt: resolver.firstResolvedAt(), now: host.clock.now(), chosen, autoPicked, matched, preparing, internal: internalMeeting(meetingId) }
       if (autoPickDue(decide)) { const first = resolver.candidates()[0]; if (first) void chooseSubject(first.name, true); return }
       // a Prepare is running: try again shortly; anything else (chosen, matched, done) ends it
       if (preparing && !chosen && !autoPicked && !matched) host.clock.after(SUBJECT_RETRY_MS, tryPick)
@@ -769,6 +823,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
    */
   async function askCall(question: string, forMeeting: string, signal?: AbortSignal): Promise<void> {
     const id = `a${++answerSeq}`
+    countQuestion(question, forMeeting)
     answers = [{ id, question, text: '', at: host.clock.now(), pending: true }, ...answers]
     send()
     const r = await answerFor(question, id, forMeeting, signal)
@@ -881,6 +936,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       settleEntry(id, forMeeting, entry)
       return entry
     }
+    countQuestion(routed.answer, forMeeting)
     // the actions show while the answer comes
     if (actions.length && forMeeting === meetingId) { answers = answers.map(a => a.id === id ? { ...a, ...withActions } : a); send() }
     const r = await answerFor(routed.answer, id, forMeeting, signal)
@@ -1022,7 +1078,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     prepare: (opts: unknown) => {
       const input = (opts && typeof opts === 'object' ? opts : {}) as Record<string, unknown>
       // Refresh briefing during a call stays on that call: its id and start time (#137)
-      return prepare({ focus: text(input.focus, 200), meetingTitle: text(input.meetingTitle, 300), ...(meetingId ? { forMeeting: meetingId, startsAt: callStartsAt } : {}) })
+      return prepare({ focus: text(input.focus, 200), meetingTitle: text(input.meetingTitle, 300), ...(meetingId ? { forMeeting: meetingId, startsAt: callStartsAt, byUser: true } : {}) })
     },
     chooseSubject: (name: unknown) => {
       const chosenName = text(name, SUBJECT_NAME_MAX)
@@ -1068,6 +1124,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       subject = null
       chosen = false
       autoPicked = false
+      offered = null
+      userBriefing = false
+      firstCardAt = null; goDeeperCount = 0; askCount = 0
       // a briefing from before the call is this call's only when it belongs to it (#128): auto-prepared for this same
       // calendar event with a call title that agrees, or prepared by hand in the last 15 minutes unless the calendar event
       // on now doesn't name its focus (then the event is prepared instead). Anything else is dropped, so the call starts
@@ -1102,6 +1161,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         // a local Prepare never runs during a call (#5): the bullets just get the tools
         if (reuse || local) {
           preparedFromDefault = false
+          // a briefing from before the call, matched from the title, is held back on an internal meeting too
+          holdBack()
           try { await loadTools() } catch (e) { host.log.warn('loading the MCP tools failed', e) }
           send()
           return
@@ -1148,7 +1209,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         detailChat: chat,
         // time to card (#198): from when the line it is about was said, and from when it reached Ole
         onCard: (b, about, turn) => {
-          if (!about || meetingId !== m.id) return
+          if (meetingId !== m.id) return
+          if (b.act) firstCard()
+          if (!about) return
           const shown = host.clock.now(), came = arrivals.get(about)
           latency?.card(shown - saidAt(about), came === undefined ? null : shown - came, !!b.act, turn.fast ? 'fast' : 'turn')
         },
@@ -1200,6 +1263,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         shown: () => engine?.bullets() ?? [],
         onCard: (card, about) => {
           if (meetingId !== m.id || !engine?.add(card)) return false
+          firstCard()
           const shown = host.clock.now(), came = arrivals.get(about)
           latency?.card(shown - saidAt(about), came === undefined ? null : shown - came, true, 'proactive')
           return true
@@ -1235,6 +1299,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       send()
     },
     meetingRenamed(m) {
+      // the attendees can fill in after the call started (a calendar event linked later): an internal meeting then
+      // holds back a title match it had adopted
+      if (m.id === meetingId) holdBack()
       if (m.id !== meetingId || !preparedFromDefault || host.genericTitle(m.title)) return
       preparedFromDefault = false
       if (providersOf(host.settings.get()).prepareOn !== 'local') void prepare({ meetingTitle: m.title, forMeeting: m.id, startsAt: callStartsAt })
@@ -1285,6 +1352,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     },
     meetingStopped(id) {
       if (id !== meetingId) return
+      // the briefing as it stood when the call ended, before the subject and the held-back match are cleared
+      const briefingAtEnd = briefingStatus()
       engine?.stop()
       summarizer?.stop()
       topics?.stop()
@@ -1296,6 +1365,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       resolver = null
       pickToken++
       subject = null
+      offered = null
+      userBriefing = false
       // the directions given this call go with its record, so the summary sees them (#176)
       // the corrections, so the after-call summary and a later ole:call keep them (#185),
       // and its main topics as they stood at the end, so the finished note has the final list (#184)
@@ -1303,6 +1374,11 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       // how fast Ole was on this call (#198): saved with its record, and one log line of numbers
       const timing = latency?.timing()
       if (latency) console.info(timingLine(timing))
+      // the same numbers, and counts only, as anonymous usage stats when the person opted in (usage.ts)
+      if (host.usage && callStartedAt !== null) {
+        try { host.usage(callEnded({ durationMs: host.clock.now() - callStartedAt, bullets, timing, servers: serversOf(host.settings.get()).filter(s => s.enabled).length, tools: tools.length, providers: providersOf(host.settings.get()),
+          firstCardMs: firstCardAt === null ? null : firstCardAt - callStartedAt, goDeeper: goDeeperCount, asks: askCount, briefing: briefingAtEnd })) } catch { /* stats never get in a call's way */ }
+      }
       latency = null
       // each server's speed on this call, for its row in Settings (serverSpeed.ts)
       if (speed) try { saveCallSpeed(host.settings, speed, host.clock.now()) } catch (e) { host.log.warn('keeping the servers\' speed failed', e) }

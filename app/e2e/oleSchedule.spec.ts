@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { openFromCorner } from './cornerNavigation'
 import { fake, googleSettings, launchOle, startFakeServer, type GoogleEvent } from './oleFakes'
 
 // Ole (#200, #222): the menu bar schedule and the Agenda's Today and Tomorrow, from a fake Google Calendar whose
@@ -50,7 +51,7 @@ test('@everywhere the menu bar schedule and the Agenda show today and tomorrow f
     }
     // Google was read with the token, and Settings says it is connected
     expect(server.requests.some((r) => r.path === '/oauth2/token')).toBe(true)
-    await page.getByTestId('settings-open').click()
+    await openFromCorner(page, 'settings-open', 'ole')
     await expect(page.getByTestId('ole-google-status')).toContainText('Connected as me@example.com')
   } finally { await app.close(); await server.close() }
 })

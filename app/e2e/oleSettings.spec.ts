@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { openFromCorner } from './cornerNavigation'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchOle } from './oleFakes'
@@ -8,7 +9,7 @@ import { launchOle } from './oleFakes'
 test('@everywhere Settings shows Google Calendar, MCP servers and Terms, and a term is saved', async () => {
   const { app, page, userData } = await launchOle()
   try {
-    await page.getByTestId('settings-open').click()
+    await openFromCorner(page, 'settings-open', 'ole')
     await expect(page.getByTestId('ole-settings')).toBeVisible()
     const google = page.getByTestId('ole-google')
     await google.scrollIntoViewIfNeeded()

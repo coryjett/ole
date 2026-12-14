@@ -27,7 +27,7 @@ jobs:
     # every crate version at least 14 days old and not yanked
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Make Cargo.lock when it is missing
         run: |
           test -f Cargo.lock && exit 0
@@ -36,7 +36,7 @@ jobs:
           cargo update -p itoa --precise 1.0.18
           cargo update -p syn@3.0.10 --precise 3.0.9
       - run: python3 lock-age.py Cargo.lock
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         # kept on failure too, to see what to hold back
         if: always()
         with:
@@ -48,8 +48,8 @@ jobs:
     # the oldest supported glibc (Ubuntu 22.04)
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cargo-lock
           path: app/native/yogurt-system
@@ -62,7 +62,7 @@ jobs:
       - run: bash smoke/linux.sh target/release/yogurt-system
       - name: Linked libraries (glibc and libpulse only)
         run: ldd target/release/yogurt-system && objdump -T target/release/yogurt-system | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: yogurt-system-linux-x86_64
           path: app/native/yogurt-system/target/release/yogurt-system
@@ -75,15 +75,15 @@ jobs:
         shell: pwsh
         working-directory: app/native/yogurt-system
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: cargo-lock
           path: app/native/yogurt-system
       - run: cargo test --locked
       - run: cargo build --release --locked
       - run: ./smoke/windows.ps1 target/release/yogurt-system.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: yogurt-system-windows-x64
           path: app/native/yogurt-system/target/release/yogurt-system.exe

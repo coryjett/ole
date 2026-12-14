@@ -6,7 +6,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { OleTopic } from '../../src/main/ole/core/types'
 import type { OleLiveState } from '../../src/shared/types'
-import { NUTSHELL_CAP, OleNutshell, callUnderway, cappedItems, questionsSplit } from '../../src/renderer/src/ole/OleNutshell'
+import { NUTSHELL_CAP, NUTSHELL_COLUMNS, OleNutshell, callUnderway, cappedItems, questionsSplit } from '../../src/renderer/src/ole/OleNutshell'
 import { BeforeYouJoinStrip, STRIP_KEY, readStripCollapsed, writeStripCollapsed } from '../../src/renderer/src/ole/OleBriefing'
 import { OleLiveTab } from '../../src/renderer/src/ole/OleNoteTabs'
 
@@ -148,5 +148,27 @@ describe('the Before you join strip folds once the call is underway (#198)', () 
     const html = renderToStaticMarkup(createElement(BeforeYouJoinStrip, { text: briefing }))
     expect(html).not.toContain('ole-before-strip-toggle')
     expect(html).toContain('Bedrock fix still owed')
+  })
+})
+
+describe('Key statements in call-time order (rc.4)', () => {
+  // the record listed them out of order: 01:51, 00:42, 00:00, 06:28, then three more
+  const said = (what: string, at: number) => ({ who: 'Dana', what, at })
+  const keyStatements = [said('S111', 111_000), said('S42', 42_000), said('S0', 0), said('S388', 388_000), said('S400', 400_000), said('S410', 410_000)]
+  const order = (html: string) => [...html.matchAll(/title="(S\d+)"/g)].map(m => m[1])
+  it('the tile shows the newest few by time, oldest first', () => {
+    expect(order(renderToStaticMarkup(createElement(OleNutshell, { state: live({ keyStatements }) })))).toEqual(['S42', 'S111', 'S388', 'S400', 'S410'])
+  })
+  it('Show all lists every one by time', () => {
+    expect(order(renderToStaticMarkup(createElement(OleNutshell, { state: live({ keyStatements }), expanded: { statements: true } })))).toEqual(['S0', 'S42', 'S111', 'S388', 'S400', 'S410'])
+  })
+})
+
+describe('the four tiles (rc.4)', () => {
+  it('sit 2x2 (at most two columns, each at least half the width), one column when narrow', () => {
+    expect(NUTSHELL_COLUMNS).toBe('repeat(auto-fit, minmax(max(240px, calc(50% - 4px)), 1fr))')
+    const html = renderToStaticMarkup(createElement(OleNutshell, { state: live() }))
+    expect(html).toContain('data-testid="ole-nutshell-tiles"')
+    expect(html).toContain('minmax(max(240px, calc(50% - 4px)), 1fr)')
   })
 })
