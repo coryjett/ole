@@ -41,7 +41,7 @@ Ole brings the right context to a call, from whatever systems know your world. Y
 ## How it works
 
 <p align="center">
-  <img src="assets/how-ole-works-arch.svg" width="900" alt="You and Ole on your Mac take the call audio, ask the AI model you chose (OpenAI or your own server), and look things up read-only on your MCP servers. Updates come from GitHub releases.">
+  <img src="assets/how-ole-works-architecture.svg" width="900" alt="You and Ole on your Mac take the call audio, ask the AI model you chose (OpenAI or your own server), and look things up read-only on your MCP servers. Updates come from GitHub releases.">
 </p>
 
 1. **Prepare.** Before the call, Ole lists your MCP servers' read-only tools, reads each server's `prepare_for_meeting` prompt if it has one, adds your instructions, and lets the model gather a sourced briefing (up to 10 tool calls).
