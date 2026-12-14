@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/how-ole-works-story.svg" width="900" alt="A call with Ole. Before: a sourced briefing from your MCP servers. On the call: cards with sources while they talk, and no bot joins. After: a summary with next steps.">
+  <img src="docs/assets/how-ole-works.svg" width="900" alt="A call with Ole. Before: a sourced briefing from your MCP servers. On the call: cards with sources while they talk, and no bot joins. After: a summary with next steps.">
 </p>
 
 - **Briefed before the call.** A short, sourced briefing from your MCP servers.
