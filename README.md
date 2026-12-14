@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/ole-logo.png" width="128" height="128" alt="Ole">
+  <img src="docs/assets/ole-mark.png" width="128" height="128" alt="Ole">
 </p>
 
 <h1 align="center">Ole <sup>beta</sup></h1>
