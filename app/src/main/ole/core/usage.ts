@@ -2,7 +2,8 @@
 // one typed builder here, and every payload is checked against USAGE_SCHEMA before it is queued, so a field nobody
 // listed can never leave the computer. Numbers, enums and Ole's own settings only: never a transcript, a title, a
 // name, an email, attendees, briefing or card text, an MCP server's address or name, a tool's name or arguments, a
-// file path or a meeting id. The client batches, sends with a short timeout, and drops on any failure.
+// file path or a meeting id. The client batches, sends with a short timeout, and drops on any failure. "See what's sent"
+// lists a batch only once PostHog accepted it (a 2xx); a refusal or a network error leaves one log line with the status.
 import type { OleBullet, OleCallTiming, OleProviders } from './types'
 import type { SettingsStore } from './host'
 
@@ -141,7 +142,7 @@ export function errorEvent(source: (typeof ERROR_SOURCES)[number], error: unknow
 export type SentEvent = { event: UsageEventName; distinct_id: string; timestamp: string; properties: Record<string, unknown> }
 
 /** Ole's fields for the stats in the host's settings */
-export type UsageSettings = { oleUsageStats?: boolean; oleUsageId?: string }
+export type UsageSettings = { oleUsageStats?: boolean; oleUsageId?: string; oleUsageAsked?: boolean }
 
 export type UsageClientDeps = {
   /** the PostHog project key the build carries; empty or null: stats are off and never offered */
@@ -153,26 +154,31 @@ export type UsageClientDeps = {
   uuid: () => string
   /** a timer that never keeps the process alive; returns a cancel */
   after: (ms: number, fn: () => void) => () => void
-  /** the last payloads, kept on this computer for "See what's sent" */
+  /** the last payloads PostHog accepted, kept on this computer for "See what's sent" */
   recent: { read(): SentEvent[]; write(list: SentEvent[]): void; clear(): void }
   /** how long a batch waits for more events; default 30 s */
   batchMs?: number
   /** a send's timeout; default 5 s */
   timeoutMs?: number
+  /** one line when a send fails: the status code or the error's class, never the key or the payload */
+  log?: (line: string) => void
 }
 
 export const RECENT_MAX = 5
 const BATCH_MAX = 20
 const ERRORS_MAX = 10
 
-export type UsageStatus = { available: boolean; on: boolean; recent: SentEvent[] }
+/** asked: the person has answered the opt-in once (the welcome box, the prompt on Home, or Settings) */
+export type UsageStatus = { available: boolean; on: boolean; asked: boolean; recent: SentEvent[] }
 
 export type UsageClient = {
   /** the build carries a key: the opt-in is offered */
   available: boolean
   on(): boolean
-  /** turning on makes an install id; turning off deletes it, the queue and the kept payloads at once */
+  /** turning on makes an install id; turning off deletes it, the queue and the kept payloads at once; either marks asked */
   set(on: boolean): UsageStatus
+  /** the person was offered the stats and left them as they are: never offered again */
+  markAsked(): UsageStatus
   status(): UsageStatus
   /** queues an event when on; never throws */
   capture(e: UsageEvent): void
@@ -201,17 +207,27 @@ export function createUsageClient(d: UsageClientDeps): UsageClient {
   let errors = 0
   const seenErrors = new Set<string>()
   const recent = () => { try { return d.recent.read().slice(-RECENT_MAX) } catch { return [] } }
-  const status = (): UsageStatus => ({ available, on: !!id(), recent: id() ? recent() : [] })
+  const asked = () => settings().oleUsageAsked === true
+  const status = (): UsageStatus => ({ available, on: !!id(), asked: asked(), recent: id() ? recent() : [] })
+  const log = (line: string) => { try { (d.log ?? ((l: string) => console.warn(l)))(line) } catch { /* logging is best effort */ } }
 
   const send = async (batch: SentEvent[], timeoutMs: number) => {
     if (!batch.length) return
-    try { d.recent.write([...recent(), ...batch].slice(-RECENT_MAX)) } catch { /* the list is a convenience */ }
+    let res: Response
     try {
-      await d.fetch(`${host}/batch/`, {
+      res = await d.fetch(`${host}/batch/`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ api_key: key, batch }), signal: AbortSignal.timeout(timeoutMs),
       })
-    } catch { /* offline or slow: dropped */ }
+    } catch (e) {
+      // offline or slow: dropped, with the error's class only
+      log(`usage stats: not sent (${errorClass(e)})`)
+      return
+    }
+    if (res.status < 200 || res.status >= 300) { log(`usage stats: not sent (status ${res.status})`); return }
+    // accepted: now it shows in "See what's sent", unless the person opted out while it was on its way
+    if (!id()) return
+    try { d.recent.write([...recent(), ...batch].slice(-RECENT_MAX)) } catch { /* the list is a convenience */ }
   }
   const flush = async (timeoutMs = d.timeoutMs ?? 5_000) => {
     cancel?.(); cancel = null
@@ -229,13 +245,18 @@ export function createUsageClient(d: UsageClientDeps): UsageClient {
     set(on) {
       if (!available) return status()
       if (on) {
-        if (!id()) d.settings.patch({ oleUsageStats: true, oleUsageId: d.uuid() })
+        if (!id()) d.settings.patch({ oleUsageStats: true, oleUsageId: d.uuid(), oleUsageAsked: true })
+        else if (!asked()) d.settings.patch({ oleUsageAsked: true })
       } else {
         cancel?.(); cancel = null
         queue = []
-        d.settings.patch({ oleUsageStats: undefined, oleUsageId: undefined })
+        d.settings.patch({ oleUsageStats: undefined, oleUsageId: undefined, oleUsageAsked: true })
         try { d.recent.clear() } catch { /* gone already */ }
       }
+      return status()
+    },
+    markAsked() {
+      if (available && !asked()) d.settings.patch({ oleUsageAsked: true })
       return status()
     },
     capture(e) {

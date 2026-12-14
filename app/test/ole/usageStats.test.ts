@@ -20,6 +20,7 @@ import { stepOutcome, usageStepOf } from '../../src/renderer/src/ole/oleUsageSte
 function setup(o: { key?: string | null; host?: string; settings?: OleSettings } = {}) {
   let settings: OleSettings = { ...o.settings }
   let recent: SentEvent[] = []
+  const logs: string[] = []
   const fetch = vi.fn(async () => new Response('{}'))
   const timers: Array<() => void> = []
   let n = 0
@@ -29,9 +30,10 @@ function setup(o: { key?: string | null; host?: string; settings?: OleSettings }
     fetch: fetch as unknown as typeof globalThis.fetch, now: () => Date.UTC(2026, 11, 14, 12), uuid: () => `id-${++n}`,
     after: (_ms, fn) => { timers.push(fn); return () => { const i = timers.indexOf(fn); if (i >= 0) timers.splice(i, 1) } },
     recent: { read: () => recent, write: (l) => { recent = l }, clear: () => { recent = [] } },
+    log: (l) => logs.push(l),
   })
   const sent = () => fetch.mock.calls.map(c => JSON.parse(String((c as unknown as [string, RequestInit])[1].body)) as { api_key: string; batch: SentEvent[] })
-  return { client, fetch, sent, timers, settings: () => settings, recent: () => recent }
+  return { client, fetch, sent, timers, logs, settings: () => settings, recent: () => recent }
 }
 
 const started = () => appStarted({ appVersion: '0.1.4-rc.5', osVersion: '15.2.0', arch: 'arm64', previewBuilds: true })
@@ -53,7 +55,7 @@ describe('usage stats: nothing is sent unless the person opted in', () => {
     for (const key of [null, '', '  ']) {
       const t = setup({ key, settings: { oleUsageStats: true, oleUsageId: 'left-over' } })
       expect(t.client.available).toBe(false)
-      expect(t.client.status()).toEqual({ available: false, on: false, recent: [] })
+      expect(t.client.status()).toEqual({ available: false, on: false, asked: false, recent: [] })
       expect(t.client.set(true).on).toBe(false)
       t.client.capture(started())
       await t.client.flush()
@@ -102,6 +104,55 @@ describe('usage stats: nothing is sent unless the person opted in', () => {
     await expect(t.client.flush()).resolves.toBeUndefined()
     await t.client.flush()
     expect(t.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('"See what\'s sent" lists a batch only after PostHog accepts it with a 2xx', async () => {
+    const t = setup()
+    t.client.set(true)
+    // a pending request: queued and sent, not yet answered, so not listed
+    let answer!: (r: Response) => void
+    t.fetch.mockImplementationOnce(() => new Promise<Response>(r => { answer = r }))
+    t.client.capture(started())
+    const flushing = t.client.flush()
+    await Promise.resolve()
+    expect(t.fetch).toHaveBeenCalledTimes(1)
+    expect(t.recent()).toEqual([])
+    answer(new Response('{"status":"Ok"}', { status: 200 }))
+    await flushing
+    expect(t.recent().map(e => e.event)).toEqual(['app_started'])
+    expect(t.logs).toEqual([])
+  })
+
+  it('a refusal or a network error is not listed and leaves one log line with the status only', async () => {
+    const t = setup({ key: 'phc_secret_key' })
+    t.client.set(true)
+    for (const status of [400, 401, 500]) {
+      t.fetch.mockResolvedValueOnce(new Response('{"type":"authentication_error"}', { status }))
+      t.client.capture(onboardingStep('servers', 'done')!)
+      await t.client.flush()
+    }
+    t.fetch.mockRejectedValueOnce(new TypeError('fetch failed'))
+    t.client.capture(started())
+    await t.client.flush()
+    expect(t.recent()).toEqual([])
+    expect(t.client.status().recent).toEqual([])
+    expect(t.logs).toEqual(['usage stats: not sent (status 400)', 'usage stats: not sent (status 401)', 'usage stats: not sent (status 500)', 'usage stats: not sent (TypeError)'])
+    // never the key or any of the payload
+    for (const l of t.logs) { expect(l).not.toContain('phc_'); expect(l).not.toMatch(/app_started|onboarding|id-1|arm64/) }
+  })
+
+  it('opting out while a batch is on its way keeps it out of the list', async () => {
+    const t = setup()
+    t.client.set(true)
+    let answer!: (r: Response) => void
+    t.fetch.mockImplementationOnce(() => new Promise<Response>(r => { answer = r }))
+    t.client.capture(started())
+    const flushing = t.client.flush()
+    await Promise.resolve()
+    t.client.set(false)
+    answer(new Response('{}', { status: 200 }))
+    await flushing
+    expect(t.recent()).toEqual([])
   })
 
   it('opting out stops at once: the queue is dropped and nothing more goes', async () => {
@@ -169,6 +220,30 @@ describe('usage stats: the install id', () => {
     t.client.set(true)
     for (let i = 0; i < RECENT_MAX + 3; i++) { t.client.capture(onboardingStep('servers', 'done')!); await t.client.flush() }
     expect(t.client.status().recent).toHaveLength(RECENT_MAX)
+  })
+})
+
+describe('usage stats: asked once', () => {
+  it('not asked until the person answers; turning on or off, or leaving them as they are, marks it asked', () => {
+    for (const answer of ['on', 'off', 'leave'] as const) {
+      const t = setup()
+      expect(t.client.status().asked).toBe(false)
+      const s = answer === 'on' ? t.client.set(true) : answer === 'off' ? t.client.set(false) : t.client.markAsked()
+      expect(s.asked).toBe(true)
+      expect(s.on).toBe(answer === 'on')
+      expect(t.settings().oleUsageAsked).toBe(true)
+    }
+  })
+  it('someone opted in before the flag existed reads on; turning them on again marks asked', () => {
+    const t = setup({ settings: { oleUsageStats: true, oleUsageId: 'old' } })
+    expect(t.client.status()).toMatchObject({ on: true, asked: false })
+    expect(t.client.set(true).asked).toBe(true)
+    expect(t.settings().oleUsageId).toBe('old')
+  })
+  it('without a key nothing is marked', () => {
+    const t = setup({ key: null })
+    t.client.markAsked(); t.client.set(true); t.client.set(false)
+    expect(t.settings()).toEqual({})
   })
 })
 
@@ -289,20 +364,20 @@ describe('usage stats: the error scrubber', () => {
 describe('usage stats: the opt-in on screen', () => {
   const api = { usageStatus: vi.fn(), setUsage: vi.fn() }
   it('the first run\'s checkbox starts unticked', () => {
-    const html = renderToStaticMarkup(createElement(UsageOptIn, { api, initial: { available: true, on: false, recent: [] } }))
+    const html = renderToStaticMarkup(createElement(UsageOptIn, { api, initial: { available: true, on: false, asked: false, recent: [] } }))
     expect(html).toContain(USAGE_LABEL)
     expect(html).toMatch(/<input data-testid="ole-usage-optin" type="checkbox"\/>/)
     expect(html).not.toContain('checked')
   })
   it('without a key in the build, neither the checkbox nor the Settings section shows', () => {
-    const none = { available: false, on: false, recent: [] }
+    const none = { available: false, on: false, asked: false, recent: [] }
     expect(renderToStaticMarkup(createElement(UsageOptIn, { api, initial: none }))).toBe('')
     expect(renderToStaticMarkup(createElement(OleUsageStats, { api, initial: none }))).toBe('')
     // and before main has answered
     expect(renderToStaticMarkup(createElement(UsageOptIn, { api: undefined }))).toBe('')
   })
   it('Settings: the switch off, and no payload list until it is on', () => {
-    const html = renderToStaticMarkup(createElement(OleUsageStats, { api, initial: { available: true, on: false, recent: [] } }))
+    const html = renderToStaticMarkup(createElement(OleUsageStats, { api, initial: { available: true, on: false, asked: false, recent: [] } }))
     expect(html).toContain('Privacy')
     expect(html).toMatch(/data-testid="ole-usage-switch"[^>]*aria-checked="false"/)
     expect(html).toContain('Never transcripts, titles, names, emails, notes, or anything from your MCP servers.')
@@ -310,11 +385,11 @@ describe('usage stats: the opt-in on screen', () => {
   })
   it('Settings when on: See what\'s sent lists the payloads as sent', () => {
     const sent: SentEvent = { event: 'app_started', distinct_id: 'id-1', timestamp: '2026-12-14T12:00:00.000Z', properties: { arch: 'arm64', $ip: null } }
-    const html = renderToStaticMarkup(createElement(OleUsageStats, { api, initial: { available: true, on: true, recent: [sent] } }))
+    const html = renderToStaticMarkup(createElement(OleUsageStats, { api, initial: { available: true, on: true, asked: false, recent: [sent] } }))
     expect(html).toMatch(/aria-checked="true"/)
     expect(html).toContain('See what&#x27;s sent')
     expect(html).toContain('&quot;distinct_id&quot;: &quot;id-1&quot;')
-    expect(renderToStaticMarkup(createElement(OleUsageStats, { api, initial: { available: true, on: true, recent: [] } }))).toContain('Nothing sent yet.')
+    expect(renderToStaticMarkup(createElement(OleUsageStats, { api, initial: { available: true, on: true, asked: false, recent: [] } }))).toContain('Nothing sent yet.')
   })
 })
 

@@ -18,7 +18,7 @@ export const builtInUsage = () => ({
   host: typeof __OLE_POSTHOG_HOST__ === 'string' ? __OLE_POSTHOG_HOST__ : '',
 })
 
-/** the last payloads as sent, in a file of their own beside the settings (owner-only) */
+/** the last payloads PostHog accepted, in a file of their own beside the settings (owner-only) */
 export function recentFile(file: string): { read(): SentEvent[]; write(list: SentEvent[]): void; clear(): void } {
   return {
     read: () => {
@@ -55,10 +55,11 @@ export function hookUsageStats(d: { settingsFile: string; dataDir: string; built
   ipcMain.handle('ole:usage:set', (_e, on: unknown) => {
     const was = c.on()
     const s = c.set(on === true)
-    // the run that turned them on counts as a start, so the install shows up
-    if (!was && s.on) started()
+    // the run that turned them on counts as a start, sent at once so the install shows up within seconds
+    if (!was && s.on) { started(); void c.flush() }
     return c.status()
   })
+  ipcMain.handle('ole:usage:asked', () => c.markAsked())
   ipcMain.handle('ole:usage:step', (_e, step: unknown, outcome: unknown) => { const e = onboardingStep(step, outcome); if (e) c.capture(e) })
   if (!c.available) return c
   // a monitor only: Yogurt's own handlers decide what an uncaught error does

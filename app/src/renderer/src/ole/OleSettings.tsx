@@ -46,6 +46,8 @@ export type OleSettingsApi = {
   /** anonymous usage stats (main/ole/core/usage.ts): whether this build offers them, whether they are on, the last payloads */
   usageStatus?(): Promise<import('../../../main/ole/core/usage').UsageStatus>
   setUsage?(on: boolean): Promise<import('../../../main/ole/core/usage').UsageStatus>
+  /** the stats were offered and left as they are: never offered again */
+  usageAsked?(): Promise<import('../../../main/ole/core/usage').UsageStatus>
   /** a first-run screen was left, done or skipped; sent only when the stats are on */
   usageStep?(step: string, outcome: 'done' | 'skipped'): Promise<void>
 }

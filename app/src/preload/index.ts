@@ -373,6 +373,7 @@ const api: YogurtApi = {
     exportReplay: (id, o) => ipcRenderer.invoke('ole:export-replay', id, o),
     usageStatus: () => ipcRenderer.invoke('ole:usage:status'),
     setUsage: (on) => ipcRenderer.invoke('ole:usage:set', on),
+    usageAsked: () => ipcRenderer.invoke('ole:usage:asked'),
     usageStep: (step, outcome) => ipcRenderer.invoke('ole:usage:step', step, outcome),
   },
   preCall: {

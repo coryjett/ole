@@ -7,6 +7,7 @@ import { BeforeYouJoinStrip, OleBriefing } from './OleBriefing'
 import { OleAskPanel } from './OleAsk'
 import { OleCallLists } from './OleCallLists'
 import { nextStatusLabel } from '../../../main/ole/core/nextStatus'
+import { UsagePrompt } from './OleUsageStats'
 
 /** The live state from the main process, kept current. */
 export function useOleState(): OleLiveState | null {
@@ -23,11 +24,15 @@ export function useOleState(): OleLiveState | null {
 export function OlePanel({ compact = false }: { compact?: boolean }) {
   const state = useOleState()
   if (!state) return null
-  return <section data-testid="ole-panel" className="settings-group" style={{ padding: 12, margin: compact ? '8px 0' : '0 0 16px' }} aria-label="Ole">
+  return <>
+  {/* the one-time stats prompt for installs that never saw the welcome box; Home only, never during a call */}
+  {!compact && <UsagePrompt api={window.yogurt.ole} recording={!!state.meetingId} />}
+  <section data-testid="ole-panel" className="settings-group" style={{ padding: 12, margin: compact ? '8px 0' : '0 0 16px' }} aria-label="Ole">
     <OlePanelHeader state={state} />
     {/* bullets belong to a call: shown while one records; a finished call keeps them on its note page */}
     {state.meetingId ? <LiveView state={state} /> : <OleNextCall state={state} />}
   </section>
+  </>
 }
 
 /**

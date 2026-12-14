@@ -50,6 +50,8 @@ export type OleSettings = {
   oleUsageStats?: boolean
   /** the random install id the stats go under; made when they are turned on, deleted when turned off */
   oleUsageId?: string
+  /** the person answered the stats opt-in once (welcome box, the prompt on Home, or Settings): it is never offered again */
+  oleUsageAsked?: boolean
 }
 
 /** the host's settings, read fresh on each call so a change applies at once */
