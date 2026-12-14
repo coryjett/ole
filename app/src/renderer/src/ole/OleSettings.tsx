@@ -10,6 +10,7 @@ import { termProblem, TERM_MAX_CHARS, TERMS_MAX, tidyTerm, type TermKind } from 
 import { speedText, type ServerSpeed } from '../../../main/ole/core/serverSpeed'
 import type { AssistantChoice, GoogleCalendarStatus, McpServerConfig, OleProviders, ProviderChoice, SecretName } from '../../../main/ole/core/types'
 import { OleGoogleCalendar } from './OleGoogleCalendar'
+import { OleUsageStats } from './OleUsageStats'
 
 export type SecretStatus = Partial<Record<SecretName, { set: boolean; masked: string }>>
 /** listMs: how long listing the tools took, on a working server */
@@ -42,6 +43,11 @@ export type OleSettingsApi = {
   googleSetClient?(o: { clientId?: string; clientSecret?: string; calendarIds?: string[] }): Promise<GoogleCalendarStatus>
   googleConnect?(): Promise<GoogleCalendarStatus>
   googleDisconnect?(): Promise<GoogleCalendarStatus>
+  /** anonymous usage stats (main/ole/core/usage.ts): whether this build offers them, whether they are on, the last payloads */
+  usageStatus?(): Promise<import('../../../main/ole/core/usage').UsageStatus>
+  setUsage?(on: boolean): Promise<import('../../../main/ole/core/usage').UsageStatus>
+  /** a first-run screen was left, done or skipped; sent only when the stats are on */
+  usageStep?(step: string, outcome: 'done' | 'skipped'): Promise<void>
 }
 
 const CHOICES: Array<[ProviderChoice, string]> = [['local', 'Local'], ['openai', 'OpenAI']]
@@ -620,6 +626,7 @@ export function OleSettings({ api, initialProviders, initialStatus, initialServe
       <div data-testid="ole-local-data" className="settings-group">
         <LocalDataRows prefetchRetentionDays={providers?.prefetchRetentionDays ?? RETENTION_DAYS} disabled={off} patch={patch} />
       </div>
+      <OleUsageStats api={api} />
       <h3 className="settings-section-heading">Warm-up instructions</h3>
       <WarmupInstructions value={providers?.warmupInstructions ?? ''} disabled={off} onSave={(v) => patch({ warmupInstructions: v })} />
       {error && <div className="settings-row"><p role="alert" className="settings-description">{error}</p></div>}

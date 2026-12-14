@@ -371,6 +371,9 @@ const api: YogurtApi = {
     answers: (id) => ipcRenderer.invoke('ole:answers', id),
     call: (id) => ipcRenderer.invoke('ole:call', id),
     exportReplay: (id, o) => ipcRenderer.invoke('ole:export-replay', id, o),
+    usageStatus: () => ipcRenderer.invoke('ole:usage:status'),
+    setUsage: (on) => ipcRenderer.invoke('ole:usage:set', on),
+    usageStep: (step, outcome) => ipcRenderer.invoke('ole:usage:step', step, outcome),
   },
   preCall: {
     state: () => ipcRenderer.invoke('pre-call:state'),

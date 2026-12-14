@@ -20,6 +20,7 @@ import { openDb } from '../../sqlite'
 import { testServer as testOver } from '../core/serverTest'
 import { mcpFetch } from './mcpFetch'
 import { isFake } from '../../paths'
+import { captureUsage, usageWarn } from './usageStats'
 
 /** MCP requests over Chromium (mcpFetch.ts); in test mode Node's fetch, which the end-to-end specs' fake server stands in for */
 const mcpTransport = (): typeof globalThis.fetch | undefined => (isFake() ? undefined : mcpFetch)
@@ -97,11 +98,13 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
       every: (ms, fn) => { setInterval(fn, ms).unref?.() },
     },
     // an error's kind, never its message (#201): messages can carry what was said or a server's values
-    log: { warn: (message, error) => { if (error === undefined) console.warn(message); else console.warn(message, errorForLog(error)) } },
+    log: { warn: (message, error) => { if (error === undefined) console.warn(message); else console.warn(message, errorForLog(error)); usageWarn(message, error) } },
     // MCP requests keep their connection between lookups (mcpFetch.ts)
     fetch: mcpTransport(),
     // prefetched records and the docs index (#198): Ole's own file beside yogurt.db, encrypted with its key (#201);
     // openSiblingDatabase is null when this run isn't encrypted, and then nothing is written
+    // anonymous usage stats, only when the person opted in (usageStats.ts)
+    usage: captureUsage,
     contextDb: d.contextFile === null ? undefined : createContextDb({ file: d.contextFile ?? join(dirname(d.file), 'ole-context.db'), open: (file) => openSiblingDatabase(file, { cache: true }), memory: () => openDb(':memory:') }),
   }
   const { handlers: h, ...session } = createOleSession(host, { checkEveryMs: d.checkEveryMs, summaryEveryMs: d.summaryEveryMs, autoEveryMs: d.autoEveryMs })

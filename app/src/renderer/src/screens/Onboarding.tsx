@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { OleOpenAIStep, OleServersStep } from '../ole/OleOpenAIStep'
 import { OleCalendarStep } from '../ole/OleCalendarStep'
 import { oleProgress, oleScreenOrder, type OnboardingStage } from '../ole/oleOnboarding'
+import { reportUsageStep, usageStepOf, useUsageSteps } from '../ole/oleUsageSteps'
+import { UsageOptIn } from '../ole/OleUsageStats'
 import { LoaderCircle } from '../components/Icons'
 import type { OnboardingPlan, OnboardingStep, PermissionKind, SetupState } from '../../../shared/types'
 import { screensOf, type OnboardingScreen } from '../../../shared/onboarding'
@@ -44,6 +46,8 @@ export function Onboarding({ state, plan, onDone }: { state: SetupState; plan: O
   const screen = screens[i]
   // the welcome counts as the first step, so the bar shows how much is left from the start
   const progress = oleProgress({ stage, intro: plan.intro, needsOpenAI, needsServers, screens: screens.length, i, granola: !!plan.granola })
+  // Ole: each screen left, done or skipped, as anonymous usage stats (only when the welcome's box was ticked)
+  useUsageSteps(usageStepOf(stage, screen?.id), reportUsageStep)
   return (
     <div data-testid="onboarding" data-phase={state.phase} data-stage={stage} className="setup-screen">
       {stage === 'intro' ? <Welcome state={state} progress={progress} onDone={introDone} />
@@ -198,6 +202,7 @@ function Welcome({ state, progress, onDone }: { state: SetupState; progress: Pro
     <Layout
       testId="intro-page" step="welcome" motionKey="welcome" art={<WelcomeArt />} title={c.title} text={c.text} progress={progress} state={state}
       actions={<button ref={primary} data-testid="intro-next" onClick={onDone} className="ob-button primary no-drag">{t('Get started')}</button>}
+      note={<UsageOptIn api={window.yogurt.ole} />}
     />
   )
 }

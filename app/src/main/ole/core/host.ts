@@ -8,6 +8,7 @@ import type { RecordedCall } from './turnRecorder'
 import type { ExportSegment } from './replayExport'
 import type { GenericTitle } from './titles'
 import type { ContextDb } from './contextDb'
+import type { UsageEvent } from './usage'
 
 /** Ole's fields in the host's settings. The host stores them as it likes (Yogurt: settings.json) */
 export type OleSettings = {
@@ -45,6 +46,10 @@ export type OleSettings = {
   oleCompetitorTerms?: string[]
   /** each MCP server's live lookup times and timeouts on its last calls (serverSpeed.ts), by server id; numbers only */
   oleMcpSpeed?: Record<string, import('./serverSpeed').SpeedCall[]>
+  /** anonymous usage stats (usage.ts): on only when the person ticked it; unset is off */
+  oleUsageStats?: boolean
+  /** the random install id the stats go under; made when they are turned on, deleted when turned off */
+  oleUsageId?: string
 }
 
 /** the host's settings, read fresh on each call so a change applies at once */
@@ -124,6 +129,8 @@ export type OleHost = {
    * beyond the call. The host's opener decides whether it may write to disk (only while the run is encrypted, #201).
    */
   contextDb?: ContextDb
+  /** anonymous usage stats (usage.ts): an allowlisted event, sent only if the person opted in; absent: none */
+  usage?(event: UsageEvent): void
 }
 
 /** the host's own model, handed over once it exists (Prepare on this computer, #5) */

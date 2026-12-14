@@ -63,6 +63,7 @@ import { savedCallMemory } from './ole/core/callSummary'
 import type { OleAnswer } from './ole/core/types'
 import type { Llm } from './notes/enhance'
 import { hookOleServers } from './ole/yogurt/servers'
+import { flushUsage, hookUsageStats } from './ole/yogurt/usageStats'
 import { readOleFile, writeOleFile } from './ole/yogurt/meetingFiles'
 import { protectFromCapture, shouldProtect } from './ole/yogurt/capture'
 import { openOleDataStore, quitUnopened } from './ole/yogurt/dataKeystore'
@@ -886,6 +887,8 @@ app.whenReady().then(() => {
   // the person's own names, never given to the other side: the one in Settings and the Mac's
   // Ole: keys, providers and the live call companion (ole/)
   hookOleSecrets({ file: settingsFile })
+  // Ole: anonymous usage stats, off unless the person opts in, and absent from a build without a PostHog key
+  hookUsageStats({ settingsFile, dataDir: userDataDir() })
   // Ole (#200): Settings' Connect Google Calendar
   hookGoogleCalendar(googleCalendar)
   // Ole's windows stay out of screen sharing unless turned off (#51): every window as it opens, and at once on a change
@@ -1653,7 +1656,8 @@ app.whenReady().then(() => {
       // Music, recorder files and transcription still receive the same bounded graceful shutdown.
       // the companion says goodbye on the network (so the phone sees the computer leave), for half a second at most
       const companionStopped = Promise.race([companion?.stop(), new Promise((r) => setTimeout(r, 500))])
-      await Promise.all([media.resume(), settleRecording().then(() => settleTranscription()), companionStopped])
+      // Ole: queued usage stats (only when opted in) get a second at most
+      await Promise.all([media.resume(), settleRecording().then(() => settleTranscription()), companionStopped, flushUsage(1_000)])
       allowQuit = true
       finishQuit()
     })().catch((err) => console.error('quit was cancelled because saving or shutdown failed', err)).finally(() => {

@@ -33,6 +33,7 @@ import { createSpeedTally, saveCallSpeed, type SpeedTally } from './serverSpeed'
 import { createEarlyLines, type LiveReading } from './earlyLines'
 import { buildLocalStore, capturing, usable } from './prefetch'
 import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
+import { callEnded } from './usage'
 import { createAccountStore, freshMsOf, retentionDaysOf, type StoredEntry } from './accountStore'
 import { inviteHints, type InviteHints } from './inviteHints'
 import { createDocsIndex, indexRequests, INDEX_DOCS_MAX, type IndexDoc } from './docsIndex'
@@ -1355,6 +1356,10 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       // how fast Ole was on this call (#198): saved with its record, and one log line of numbers
       const timing = latency?.timing()
       if (latency) console.info(timingLine(timing))
+      // the same numbers, and counts only, as anonymous usage stats when the person opted in (usage.ts)
+      if (host.usage && callStartedAt !== null) {
+        try { host.usage(callEnded({ durationMs: host.clock.now() - callStartedAt, bullets, timing, servers: serversOf(host.settings.get()).filter(s => s.enabled).length, tools: tools.length, providers: providersOf(host.settings.get()) })) } catch { /* stats never get in a call's way */ }
+      }
       latency = null
       // each server's speed on this call, for its row in Settings (serverSpeed.ts)
       if (speed) try { saveCallSpeed(host.settings, speed, host.clock.now()) } catch (e) { host.log.warn('keeping the servers\' speed failed', e) }

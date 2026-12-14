@@ -21,17 +21,9 @@ IDENTITY=$(security find-identity -v -p codesigning | awk '/"Ole Local"$/ { prin
 gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 && { echo "$TAG already exists (as a release or a draft); bump the version" >&2; exit 1; }
 node scripts/release-check.mjs newer "$VERSION" "$REPO"
 if [ "${OLE_SKIP_BUILD:-0}" != 1 ]; then
-  # Ole's built-in Google Calendar OAuth client (#200), from the login keychain into the build's environment only
-  # (electron.vite.config.ts bakes it into the main process). Never echoed, never written to a file. Missing: one
-  # warning, and the release builds without it (Connect then needs the person's own client).
-  OLE_GOOGLE_CLIENT_ID=$(security find-generic-password -s 'Ole Google OAuth' -a client_id -w 2>/dev/null || true)
-  OLE_GOOGLE_CLIENT_SECRET=$(security find-generic-password -s 'Ole Google OAuth' -a client_secret -w 2>/dev/null || true)
-  if [ -z "$OLE_GOOGLE_CLIENT_ID" ] || [ -z "$OLE_GOOGLE_CLIENT_SECRET" ]; then
-    echo 'warning: no "Ole Google OAuth" client_id and client_secret in the login keychain; building without the built-in Google Calendar client (OLE.md, "Google Calendar")' >&2
-    OLE_GOOGLE_CLIENT_ID=
-    OLE_GOOGLE_CLIENT_SECRET=
-  fi
-  export OLE_GOOGLE_CLIENT_ID OLE_GOOGLE_CLIENT_SECRET
+  # the build's secrets from the login keychain (the Google Calendar client, the PostHog key); a missing one warns and
+  # the release builds without it
+  . scripts/ole-build-env.sh
   YOGURT_SIGN_ID='Ole Local' YOGURT_NOTARIZE=0 sh scripts/release-mac.sh
 fi
 grep -q "^version: $VERSION\$" dist/latest-mac.yml || { echo "dist/latest-mac.yml is not for $VERSION; rebuild" >&2; exit 1; }

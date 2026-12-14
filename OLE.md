@@ -387,6 +387,17 @@ Replacing the client later is safe: people connected with the old one see Reconn
 - **Backups** with a passphrase keep sealed files sealed: each file's key is rewrapped from this computer's files key to a key made for that backup (`files-key.json`, inside the sealed archive), and back to the importing computer's own (or opened plain if that run is unencrypted). An export without a passphrase carries them plain, like its database; an encrypted run seals plain files it imports. The backup format is 2, so older versions refuse these backups instead of copying in files they can't read.
 - **Test mode** (`YOGURT_FAKE`) stays plain so the end-to-end specs can read the database; it still refuses an encrypted one. With `YOGURT_FAKE_SEALED=1` it seals the meeting files (audio, Ole's files) with a key made for that run and never saved, so a spec sees an encrypted run's files on disk and its playback (#180).
 
+## Usage stats
+
+Anonymous usage stats go to PostHog, and only when the person opts in: an unticked "Share anonymous usage stats" box on the first run's welcome, and the same switch in Settings > Ole > Privacy. Off unless ticked.
+
+- **Key at build time only.** `electron.vite.config.ts` bakes `OLE_POSTHOG_KEY` and `OLE_POSTHOG_HOST` (default `https://us.i.posthog.com`) into the main process. `ole-release.sh` reads the key from the login keychain (`security find-generic-password -s ole-posthog -a ole -w`, through `scripts/ole-build-env.sh`), never prints it, and warns and builds without stats when it is missing. A build without a key (dev, CI, forks, source builds) has no stats and shows neither the box nor the switch.
+- **Main process only** (`ole/core/usage.ts`, wired in `ole/yogurt/usageStats.ts`): plain `fetch` to `/batch/`, batched for 30 s or 20 events, a 5 s timeout (1 s at quit), dropped on any failure. Every event carries `$ip: null`, `$geoip_disable: true` and `$process_person_profile: false`. No renderer SDK, autocapture or session replay.
+- **Identity:** a random install id (`oleUsageId` in settings.json), made on opt-in and deleted on opt-out with the queue and the kept payloads.
+- **Allowlist:** `USAGE_SCHEMA` lists every event and field, one builder per event, and a payload with any other field is dropped. `app_started` (app version, OS version, arch, preview builds), `call_ended` (duration bucket, card count, Right now count and its p50 and p95 from the `ole timing:` numbers, helpful and not helpful counts, lookup timeouts, MCP server and tool counts, assistant and transcription modes and Ole's model settings), `onboarding_step` (step, done or skipped), `error` (class and a scrubbed message: no quotes, paths, URLs, emails or ids, at most 200 characters; Ole's warnings send their own words, never the error's message; ten a run at most).
+- **Never sent:** transcripts, titles, names, emails, attendees, briefing or card text, MCP server addresses or names, tool names or arguments, file paths, meeting ids.
+- **See what's sent** in Settings shows the last five payloads exactly as sent, kept in `ole-usage-sent.json` in the data folder.
+
 ## The menu bar schedule (#222)
 
 The menu bar shows the meeting on now or the next one, the way Granola does (`app/src/main/ole/yogurt/traySchedule.ts`, called by `main/tray.ts` and `main/trayMenu.ts`).
@@ -465,4 +476,6 @@ Every change to a Yogurt-owned file is also recorded in [docs/UPSTREAM.md](docs/
 - `app/src/shared/exportNotes.ts`, `app/resources/about/Credits.html`: credit Yogurt
 - `app/native/*/Info.plist`, `app/native/yogurt-mcp/main.swift`: helper ids and paths
 - `app/scripts/release-mac.sh`: "Ole Local" signing, Ole.app paths
+- `app/electron.vite.config.ts`: the build's Google Calendar client and PostHog key (#200, usage stats)
+- `app/src/renderer/src/screens/Onboarding.tsx`: Ole's first-run screens, the usage stats box on the welcome and the step reports
 - Tests updated for the Ole name: tray, widget, update, setup, paths and others under `app/test/`
