@@ -1,15 +1,32 @@
-# Ole beta: setup
+# Ole beta
 
-**Setup takes about 10 minutes: install, paste an OpenAI key, connect your calendar, add your MCP servers.**
+**A Mac app that records your calls, briefs you before them, and pops up context while you talk.** Beta: expect rough edges.
 
-## 1. What Ole is
+## Get started (10 minutes)
+
+1. **Download** `Ole-mac-arm64.dmg` from the [latest release](https://github.com/coryjett/ole/releases/latest) and drag Ole to Applications. Needs Apple silicon and macOS 14.4+.
+2. **Open it once,** then **System Settings › Privacy & Security › Open Anyway** (the app isn't notarized yet).
+3. **Paste your OpenAI key** when asked. Roughly $1 to $2 per hour of calls.
+4. **Connect your calendar:** Settings › Ole › Google Calendar, or allow the Mac Calendar.
+5. **Add your MCP servers** (optional): Settings › Ole › MCP servers. They're where briefings and live context come from.
+6. **Join a call** and click **Take notes**. Tell people you're recording.
+
+**Questions or feedback:** Slack DM Cory Jett.
+
+## More detail
+
+<details>
+<summary><b>What Ole is</b></summary>
 
 - **Records your calls.** Your voice and the call audio, transcribed as people talk, with a summary afterwards.
 - **Briefs you and helps live.** A briefing before each calendar meeting, and Right now cards during the call.
 - **Uses your MCP servers for context.** It can look up anything your MCP servers' read-only tools cover (docs, tickets, code, a CRM, a wiki), for briefings, cards and chat answers.
 - **Keeps everything encrypted on your Mac.** Database, recordings and saved keys are encrypted at rest.
 
-## 2. Install
+</details>
+
+<details>
+<summary><b>Install</b></summary>
 
 **Needs:** a Mac with Apple silicon and macOS 14.4 or later.
 
@@ -31,7 +48,10 @@
 - **Accessibility** (shown as **Names from your calls**): speaker names from supported call apps.
 - **Automation:** macOS may ask once per app. Ole reads your browser's tab name to spot a browser call, and pauses Music or Spotify while it records.
 
-## 3. Models and cost
+</details>
+
+<details>
+<summary><b>Models and cost</b></summary>
 
 **Paste your OpenAI key** during first run (**Connect OpenAI**), or later in **Settings › Ole › OpenAI key**, then click **Test**.
 
@@ -55,7 +75,10 @@
 - **Trade-off:** with Assistant on Local, Prepare and live context are off and your MCP servers are not used.
 - **Middle ground:** **Prepare runs on › This Mac** writes briefings with the local model and keeps live context on the Assistant.
 
-## 4. Calendar
+</details>
+
+<details>
+<summary><b>Calendar</b></summary>
 
 **Google Calendar, one click:**
 
@@ -71,7 +94,10 @@
 
 **What the calendar drives:** the menu bar schedule, **Take notes** on the Agenda, and automatic briefings (**Settings › Ole › Calls › Prepare before calendar meetings**, 10 minutes before by default).
 
-## 5. MCP servers for briefings and lookups
+</details>
+
+<details>
+<summary><b>MCP servers for briefings and lookups</b></summary>
 
 **Where:** **Settings › Ole › MCP servers › Add server**: name, URL, **Add**, then paste the key, **Save**, and **Test**. First run offers the same list (**Add your MCP server**).
 
@@ -105,7 +131,10 @@
 - **Never allowed:** tools marked open-world, or anything that looks like a web or docs search.
 - **No toggle:** this is decided per tool from what the server declares.
 
-## 6. During a call
+</details>
+
+<details>
+<summary><b>During a call</b></summary>
 
 - **Menu bar:** shows the meeting on now ("Standup • 7m left") or the next one within the hour. Click it for today's and tomorrow's schedule, **Join and record**, and **Open note**.
   - **Hide the name:** Settings › Ole › Calls › **Show the meeting name in the menu bar**. Screen sharing shows the menu bar.
@@ -119,7 +148,10 @@
 - **Ask:** **⌘J** asks Ole about the call.
 - **Hide Ole while sharing your screen:** Settings › Ole › Calls. Off by default. Applies only while a call records; Ole also can't be screenshotted then.
 
-## 7. Read your calls from other AI apps
+</details>
+
+<details>
+<summary><b>Read your calls from other AI apps</b></summary>
 
 Ole has a built-in MCP server, so AI apps on your Mac (Claude Code, Claude Desktop or any MCP client) can read your meetings. Handy right after a call, before the recording reaches anything else.
 
@@ -130,7 +162,10 @@ Ole has a built-in MCP server, so AI apps on your Mac (Claude Code, Claude Deskt
 - **Who can connect:** only apps running as you on this Mac. Settings shows which apps are connected.
 - **Privacy:** what an app reads goes to that app's AI, if it uses an online one.
 
-## 8. Privacy and data
+</details>
+
+<details>
+<summary><b>Privacy and data</b></summary>
 
 - **Encrypted at rest:** the database (meetings, transcripts, notes, chats, people), call audio, briefings and Ole's per-meeting files.
 - **The data key** lives in your macOS keychain (**Ole Safe Storage**); so do your OpenAI and MCP keys.
@@ -143,16 +178,24 @@ Ole has a built-in MCP server, so AI apps on your Mac (Claude Code, Claude Deskt
 - **Retention:** **Settings › Ole › Local data › Keep account data for**, 90 days by default (1 to 365). Covers records fetched from your MCP servers, not your notes or transcripts.
 - **Recordings:** **Settings › General › Keep audio recordings after meetings** decides whether call audio is kept.
 
-## 9. Getting help and giving feedback
+</details>
+
+<details>
+<summary><b>Getting help and giving feedback</b></summary>
 
 - **Where:** a Slack DM to Cory Jett. Not GitHub issues: the repo is public.
 - **Include your Ole version:** Settings › Updates shows **Version …**; the menu bar menu shows it too.
 - **Helpful extras:** what you clicked, what you expected, and the time of the call.
 - **Never paste** customer transcripts or briefings into Slack or an issue.
 
-## 10. Known limits
+</details>
+
+<details>
+<summary><b>Known limits</b></summary>
 
 - **Mac only** for the beta. Windows and Linux builds exist but encrypted recording is untested with a real mic.
 - **Not notarized:** the Open Anyway step is needed once per install.
 - **Google sign-in is unverified:** the warning screen stays, and the app is capped at 100 Google users until Google verifies it.
 - **Live cards are being tuned:** expect some misses and some noise. Helpful and Not helpful feedback on cards helps.
+
+</details>
