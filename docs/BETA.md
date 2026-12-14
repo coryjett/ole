@@ -11,8 +11,6 @@
 5. **Add your MCP servers** (optional): Settings › Ole › MCP servers. They're where briefings and live context come from.
 6. **Join a call** and click **Take notes**. Tell people you're recording.
 
-**Questions or feedback:** Slack DM Cory Jett.
-
 ## More detail
 
 <details>
