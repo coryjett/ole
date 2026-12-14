@@ -23,5 +23,5 @@
 
 <p align="center">
   <sub>macOS 14.4+ on Apple silicon · <a href="docs/FEATURES.md">All features</a> · <a href="docs/building.md">Build from source</a> · <a href="LICENSE">MIT license</a><br>
-  A fork of <a href="https://github.com/FrigadeHQ/yogurt">Yogurt</a> by Frigade.</sub>
+  A fork of <a href="https://github.com/FrigadeHQ/yogurt">Yogurt</a> by Frigade. Speaker voices use TitaNet Large (NVIDIA, CC BY 4.0); see <a href="THIRD_PARTY_NOTICES.md">third-party notices</a>.</sub>
 </p>
