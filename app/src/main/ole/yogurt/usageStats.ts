@@ -45,12 +45,12 @@ export const flushUsage = (timeoutMs = 1_000): Promise<void> => client?.flush(ti
 export function hookUsageStats(d: { settingsFile: string; dataDir: string; built?: { key: string; host: string } }): UsageClient {
   const built = d.built ?? builtInUsage()
   const c = createUsageClient({
-    key: built.key, host: built.host, settings: fileSettings(d.settingsFile), fetch: (...a) => globalThis.fetch(...a), now: () => Date.now(), uuid: randomUUID,
+    key: built.key, host: built.host, appVersion: app.getVersion(), settings: fileSettings(d.settingsFile), fetch: (...a) => globalThis.fetch(...a), now: () => Date.now(), uuid: randomUUID,
     after: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t) },
     recent: recentFile(join(d.dataDir, 'ole-usage-sent.json')),
   })
   client = c
-  const started = () => c.capture(appStarted({ appVersion: app.getVersion(), osVersion: process.getSystemVersion?.() ?? '', arch: process.arch, previewBuilds: loadSettings(d.settingsFile).previewBuilds === true }))
+  const started = () => c.capture(appStarted({ osVersion: process.getSystemVersion?.() ?? '', arch: process.arch, previewBuilds: loadSettings(d.settingsFile).previewBuilds === true }))
   ipcMain.handle('ole:usage:status', () => c.status())
   ipcMain.handle('ole:usage:set', (_e, on: unknown) => {
     const was = c.on()

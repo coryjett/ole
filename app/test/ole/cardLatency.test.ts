@@ -220,6 +220,18 @@ describe('the timing line says where the time went (#198)', () => {
       + 'mcp 2 requests, worst p95 9.0s (search_docs), 1 timeouts (search_docs 1), 0 local hits; lookups 2 made, 0 cached, 0 empty, 0 dropped, found 1 local, 0 index, 0 docs, 1 server, 0 slow')
   })
 
+  it('each turn\'s model share is its time less its lookups (usage stats), kept and read back with the call', () => {
+    const r = createLatencyRecorder()
+    r.turn({ ms: 3_000, firstMs: 1_500, lookupMs: 0, promptChars: 1, waitedMs: 0, fast: false, ok: true })
+    r.turn({ ms: 5_000, firstMs: 4_000, lookupMs: 2_500, promptChars: 1, waitedMs: 0, fast: false, ok: true })
+    r.turn({ ms: 1_000, firstMs: null, lookupMs: 1_200, promptChars: 1, waitedMs: 0, fast: true, ok: false })
+    const t = r.timing()!
+    // 3.0 s, 2.5 s and 0 (lookups never count below zero); lookups only for the turns that made any
+    expect(t.turns!.model).toMatchObject({ count: 3, p50Ms: 2_500, maxMs: 3_000 })
+    expect(t.turns!.lookups).toMatchObject({ count: 2 })
+    expect(savedTiming(JSON.parse(JSON.stringify(t)))).toEqual(t)
+  })
+
   it('a call saved before these were measured reads back as it was', () => {
     const old = { cards: { count: 1, p50Ms: 4000, p95Ms: 4000, maxMs: 4000, within: 1 }, lookups: { made: 1, cacheHits: 0, empty: 0, dropped: 0 } }
     expect(savedTiming(old)).toEqual(old)

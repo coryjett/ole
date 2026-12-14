@@ -10,26 +10,42 @@ import type { SettingsStore } from './host'
 /** where PostHog lives unless the build says otherwise */
 export const DEFAULT_POSTHOG_HOST = 'https://us.i.posthog.com'
 
-type FieldType = 'int' | 'bool' | 'text' | readonly string[]
+/** 'int?': a count or ms that can be unmeasured, sent as null (a call with no card has no first card) */
+type FieldType = 'int' | 'int?' | 'bool' | 'text' | readonly string[]
 
 export const DURATION_BUCKETS = ['under_5m', '5_15m', '15_30m', '30_60m', 'over_60m'] as const
 export const ONBOARDING_STEPS = ['welcome', 'openai', 'servers', 'calendar', 'record', 'notifications', 'accessibility'] as const
 export const ERROR_SOURCES = ['uncaught', 'rejection', 'warn'] as const
+/**
+ * the call's briefing at its end: ready, a briefing matched the call; auto_picked, Ole prepared for a name heard on the
+ * call; chosen, the person picked who the call is with; held_internal, an internal meeting held the title's match back;
+ * none, no briefing matched
+ */
+export const BRIEFING_STATUSES = ['ready', 'none', 'auto_picked', 'chosen', 'held_internal'] as const
+export type BriefingStatus = (typeof BRIEFING_STATUSES)[number]
 
-/** every event and every field it may carry; anything else fails validation and is never sent */
+/**
+ * every event and every field it may carry; anything else fails validation and is never sent. Every event also carries
+ * COMMON_FIELDS, which the client adds itself.
+ */
 export const USAGE_SCHEMA = {
-  app_started: { app_version: 'text', os_version: 'text', arch: 'text', preview_builds: 'bool' },
+  app_started: { os_version: 'text', arch: 'text', preview_builds: 'bool' },
   call_ended: {
     duration_bucket: DURATION_BUCKETS, card_count: 'int', card_p50_ms: 'int', card_p95_ms: 'int', right_now_count: 'int',
-    helpful_count: 'int', not_helpful_count: 'int', lookup_timeouts: 'int', mcp_servers: 'int', mcp_tools: 'int',
+    model_p50_ms: 'int', model_p95_ms: 'int', lookup_p50_ms: 'int', lookup_p95_ms: 'int', first_card_ms: 'int?',
+    helpful_count: 'int', not_helpful_count: 'int', pin_count: 'int', go_deeper_count: 'int', ask_count: 'int',
+    lookup_timeouts: 'int', mcp_servers: 'int', mcp_tools: 'int', briefing_status: BRIEFING_STATUSES,
     assistant_mode: ['local', 'openai', 'custom'], chat_model: 'text', prepare_model: 'text', transcription_mode: ['local', 'openai'], transcribe_model: 'text',
   },
   onboarding_step: { step: ONBOARDING_STEPS, outcome: ['done', 'skipped'] },
   error: { source: ERROR_SOURCES, error_class: 'text', message: 'text' },
 } as const satisfies Record<string, Record<string, FieldType>>
 
+/** on every event, added by the client: Ole's version, PostHog's library field, and no geoip lookup */
+export const COMMON_FIELDS = ['app_version', '$lib', '$geoip_disable', '$process_person_profile'] as const
+
 export type UsageEventName = keyof typeof USAGE_SCHEMA
-type Value<T> = T extends 'int' ? number : T extends 'bool' ? boolean : T extends 'text' ? string : T extends readonly (infer U)[] ? U : never
+type Value<T> = T extends 'int' ? number : T extends 'int?' ? number | null : T extends 'bool' ? boolean : T extends 'text' ? string : T extends readonly (infer U)[] ? U : never
 export type UsageProps<E extends UsageEventName> = { [K in keyof (typeof USAGE_SCHEMA)[E]]: Value<(typeof USAGE_SCHEMA)[E][K]> }
 export type UsageEventOf<E extends UsageEventName> = { event: E; properties: UsageProps<E> }
 export type UsageEvent = { [E in UsageEventName]: UsageEventOf<E> }[UsageEventName]
@@ -48,6 +64,7 @@ export function validateUsage(e: { event: string; properties: Record<string, unk
   for (const [k, type] of Object.entries(schema)) {
     const v = props[k]
     const ok = type === 'int' ? Number.isInteger(v) && (v as number) >= 0
+      : type === 'int?' ? v === null || (Number.isInteger(v) && (v as number) >= 0)
       : type === 'bool' ? typeof v === 'boolean'
         : type === 'text' ? typeof v === 'string' && v.length <= TEXT_MAX
           : (type as readonly string[]).includes(v as string)
@@ -59,8 +76,11 @@ const count = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >
 /** a version, model or architecture as a short token; anything else reads 'other' */
 const token = (v: unknown, none = 'unknown') => typeof v !== 'string' || !v.trim() ? none : TOKEN.test(v.trim()) ? v.trim() : 'other'
 
-export function appStarted(o: { appVersion: string; osVersion: string; arch: string; previewBuilds: boolean }): UsageEventOf<'app_started'> {
-  return { event: 'app_started', properties: { app_version: token(o.appVersion), os_version: token(o.osVersion), arch: token(o.arch), preview_builds: !!o.previewBuilds } }
+/** Ole's version as every event carries it (app_version, a common field) */
+export const appVersionOf = (v: unknown): string => token(v)
+
+export function appStarted(o: { osVersion: string; arch: string; previewBuilds: boolean }): UsageEventOf<'app_started'> {
+  return { event: 'app_started', properties: { os_version: token(o.osVersion), arch: token(o.arch), preview_builds: !!o.previewBuilds } }
 }
 
 export function durationBucket(ms: number): (typeof DURATION_BUCKETS)[number] {
@@ -79,16 +99,26 @@ function models(p: OleProviders) {
 
 /**
  * The end of a live call, from what the end-of-call "ole timing:" line measures (latency.ts): Right now cards' p50 and
- * p95, lookups that timed out; plus counts of the call's cards, ratings and the MCP servers and tools in use
+ * p95 (from the line being said to the card on screen), lookups that timed out, and the bullets turns that make the
+ * cards split in two: model, a turn's time less its lookups, and lookup, the time a turn spent on lookups (turns that
+ * made any). Plus counts of the call's cards, ratings, pins, Go deeper and chat questions, the MCP servers and tools in
+ * use, the call time to the first Right now card (null with none), and how the briefing stood at the end.
  */
-export function callEnded(o: { durationMs: number; bullets: readonly OleBullet[]; timing: OleCallTiming | undefined; servers: number; tools: number; providers: OleProviders }): UsageEventOf<'call_ended'> {
-  const c = o.timing?.cards
+export function callEnded(o: {
+  durationMs: number; bullets: readonly OleBullet[]; timing: OleCallTiming | undefined; servers: number; tools: number; providers: OleProviders
+  firstCardMs: number | null; goDeeper: number; asks: number; briefing: BriefingStatus
+}): UsageEventOf<'call_ended'> {
+  const c = o.timing?.cards, t = o.timing?.turns
   return {
     event: 'call_ended',
     properties: {
       duration_bucket: durationBucket(o.durationMs), card_count: o.bullets.length, card_p50_ms: count(c?.p50Ms), card_p95_ms: count(c?.p95Ms), right_now_count: count(c?.count),
+      model_p50_ms: count(t?.model?.p50Ms), model_p95_ms: count(t?.model?.p95Ms), lookup_p50_ms: count(t?.lookups?.p50Ms), lookup_p95_ms: count(t?.lookups?.p95Ms),
+      first_card_ms: typeof o.firstCardMs === 'number' && Number.isFinite(o.firstCardMs) && o.firstCardMs >= 0 ? Math.round(o.firstCardMs) : null,
       helpful_count: o.bullets.filter(b => b.rating === 'up').length, not_helpful_count: o.bullets.filter(b => b.rating === 'down').length,
+      pin_count: o.bullets.filter(b => b.pinned).length, go_deeper_count: count(o.goDeeper), ask_count: count(o.asks),
       lookup_timeouts: (o.timing?.mcp ?? []).reduce((n, m) => n + count(m.timeouts), 0), mcp_servers: count(o.servers), mcp_tools: count(o.tools),
+      briefing_status: (BRIEFING_STATUSES as readonly string[]).includes(o.briefing) ? o.briefing : 'none',
       ...models(o.providers),
     },
   }
@@ -147,6 +177,8 @@ export type UsageSettings = { oleUsageStats?: boolean; oleUsageId?: string; oleU
 export type UsageClientDeps = {
   /** the PostHog project key the build carries; empty or null: stats are off and never offered */
   key: string | null
+  /** Ole's version, sent on every event as app_version */
+  appVersion: string
   host: string
   settings: SettingsStore
   fetch: typeof globalThis.fetch
@@ -269,9 +301,11 @@ export function createUsageClient(d: UsageClientDeps): UsageClient {
           if (errors >= ERRORS_MAX || seenErrors.has(k)) return
           errors++; seenErrors.add(k)
         }
-        // no IP, no location, no person profile: an anonymous event
+        // no location lookup and no person profile: an anonymous event. The IP the request comes from is PostHog's to
+        // discard ("Discard client IP data" in the project's settings); the event itself carries none. The time is the
+        // top-level timestamp only, never a property.
         queue.push({ event: e.event, distinct_id: distinct, timestamp: new Date(d.now()).toISOString(),
-          properties: { ...e.properties, $ip: null, $geoip_disable: true, $process_person_profile: false, $lib: 'ole' } })
+          properties: { ...e.properties, app_version: appVersionOf(d.appVersion), $lib: 'ole', $geoip_disable: true, $process_person_profile: false } })
         if (queue.length >= BATCH_MAX) void flush()
         else if (!cancel) cancel = d.after(d.batchMs ?? 30_000, () => { cancel = null; void flush() })
       } catch { /* an event that fails the schema is dropped */ }

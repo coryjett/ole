@@ -74,7 +74,7 @@ export function createLatencyRecorder(): LatencyRecorder {
   const cards: number[] = [], cardsArrival: number[] = [], bullets: number[] = [], summary: number[] = [], topics: number[] = []
   const byPath: Record<CardPath, number[]> = { turn: [], fast: [], proactive: [] }
   const heard: number[] = [], heardPartial: number[] = []
-  const turns = { count: 0, fast: 0, failed: 0, ms: [] as number[], first: [] as number[], lookups: [] as number[], waited: [] as number[], promptChars: [] as number[], tools: [] as number[], toolChars: [] as number[] }
+  const turns = { count: 0, fast: 0, failed: 0, ms: [] as number[], first: [] as number[], lookups: [] as number[], model: [] as number[], waited: [] as number[], promptChars: [] as number[], tools: [] as number[], toolChars: [] as number[] }
   const tiers: Record<LookupTier, number> = { local: 0, index: 0, docs: 0, server: 0, slow: 0 }
   const mcp = new Map<string, { server: string; tool: string; ms: number[]; timeouts: number; errors: number; cacheHits: number; storeHits: number }>()
   let prefetch: OleCallTiming['prefetch']
@@ -99,6 +99,7 @@ export function createLatencyRecorder(): LatencyRecorder {
       push(turns.ms, t.ms)
       if (t.firstMs !== null) push(turns.first, t.firstMs)
       if (t.lookupMs > 0) push(turns.lookups, t.lookupMs)
+      push(turns.model, Math.max(0, t.ms - Math.max(0, t.lookupMs)))
       if (t.waitedMs !== null) push(turns.waited, t.waitedMs)
       push(turns.promptChars, t.promptChars)
       // a recorded turn from before the tool counts has none
@@ -148,8 +149,8 @@ export function createLatencyRecorder(): LatencyRecorder {
       const hp = stat(heardPartial)
       if (hp) t.heardBy = { partial: hp, ...(h ? { final: h } : {}) }
       if (turns.count) {
-        const opt = (k: 'first' | 'lookups' | 'waited' | 'promptChars' | 'tools' | 'toolChars') => { const st = stat(turns[k]); return st ? { [k]: st } : {} }
-        t.turns = { count: turns.count, fast: turns.fast, failed: turns.failed, ms: stat(turns.ms)!, ...opt('first'), ...opt('lookups'), ...opt('waited'), ...opt('promptChars'), ...opt('tools'), ...opt('toolChars') }
+        const opt = (k: 'first' | 'lookups' | 'model' | 'waited' | 'promptChars' | 'tools' | 'toolChars') => { const st = stat(turns[k]); return st ? { [k]: st } : {} }
+        t.turns = { count: turns.count, fast: turns.fast, failed: turns.failed, ms: stat(turns.ms)!, ...opt('first'), ...opt('lookups'), ...opt('model'), ...opt('waited'), ...opt('promptChars'), ...opt('tools'), ...opt('toolChars') }
       }
       const b = stat(bullets); if (b) t.bullets = b
       const s = stat(summary); if (s) t.summary = s
@@ -201,8 +202,8 @@ export function savedTiming(v: unknown): OleCallTiming | undefined {
   const tu = o.turns && typeof o.turns === 'object' && !Array.isArray(o.turns) ? o.turns as Record<string, unknown> : null
   const tms = tu ? statOf(tu.ms) : undefined
   if (tu && tms && num(tu.count)) {
-    const opt = (k: 'first' | 'lookups' | 'waited' | 'promptChars' | 'tools' | 'toolChars') => { const st = statOf(tu[k]); return st ? { [k]: st } : {} }
-    t.turns = { count: num(tu.count)!, fast: num(tu.fast) ?? 0, failed: num(tu.failed) ?? 0, ms: tms, ...opt('first'), ...opt('lookups'), ...opt('waited'), ...opt('promptChars'), ...opt('tools'), ...opt('toolChars') }
+    const opt = (k: 'first' | 'lookups' | 'model' | 'waited' | 'promptChars' | 'tools' | 'toolChars') => { const st = statOf(tu[k]); return st ? { [k]: st } : {} }
+    t.turns = { count: num(tu.count)!, fast: num(tu.fast) ?? 0, failed: num(tu.failed) ?? 0, ms: tms, ...opt('first'), ...opt('lookups'), ...opt('model'), ...opt('waited'), ...opt('promptChars'), ...opt('tools'), ...opt('toolChars') }
   }
   for (const k of ['bullets', 'summary', 'topics'] as const) { const s = statOf(o[k]); if (s) t[k] = s }
   if (Array.isArray(o.mcp)) {

@@ -8,9 +8,10 @@ vi.mock('../../src/main/ole/core/mcp', async (orig) => {
   const real = await orig<typeof import('../../src/main/ole/core/mcp')>()
   return { ...real, createMcpClient: () => ({ listTools: async () => [{ name: 'search_accounts', inputSchema: { type: 'object' } }], listPrompts: async () => [], getPrompt: async () => '', callTool: async () => '[]' }) }
 })
+let actCards = false
 const openaiChat = vi.fn(async (req: { messages: Array<{ role: string; content: string }> }) => {
   const sys = req.messages[0].content
-  if (sys.includes('surfacing short context bullets')) return { role: 'assistant', content: JSON.stringify({ bullets: [{ text: 'Renewal is in March', source: 'opportunity: Renewal' }] }) }
+  if (sys.includes('surfacing short context bullets')) return { role: 'assistant', content: JSON.stringify({ bullets: [{ text: 'Renewal is in March', source: 'opportunity: Renewal', ...(actCards ? { act: true, type: 'say' } : {}) }] }) }
   if (sys.includes('question the user typed')) return { role: 'assistant', content: JSON.stringify({ answer: 'March.', source: 'opportunity: Renewal' }) }
   return { role: 'assistant', content: '## Before you join\n- x' }
 })
@@ -59,6 +60,42 @@ describe('call_ended from the core session', () => {
     expect(e.properties).toMatchObject({ duration_bucket: 'under_5m', card_count: 1, helpful_count: 1, not_helpful_count: 0, mcp_servers: 1, assistant_mode: 'openai' })
     const json = JSON.stringify(e)
     for (const leak of ['Acme', 'renewal', 'Renewal', 'CRM', 'crm.example', 'search_accounts', ID]) expect(json).not.toContain(leak)
+  })
+
+  it('pins, Go deeper and chat questions are counted; the first Right now card\'s call time; the briefing as it stood', async () => {
+    const { createOleSession } = await import('../../src/main/ole/core/session')
+    const { DEEPER_PREFIX } = await import('../../src/main/ole/core/finder')
+    const m = memoryHost()
+    const events: UsageEvent[] = []
+    m.host.usage = (e) => { events.push(e) }
+    actCards = true
+    const s = createOleSession(m.host, { summaryEveryMs: 0 })
+    s.meetingStarted({ id: ID, title: 'Acme renewal' })
+    const started = Date.now()
+    s.segment({ meetingId: ID, track: 'them', text: 'when is the renewal again', startMs: 0 })
+    await vi.waitFor(() => expect(s.handlers.state().bullets).toHaveLength(1), { timeout: 3000 })
+    s.handlers.pin(s.handlers.state().bullets[0].id, true)
+    await s.handlers.ask('when does it renew?', 'r1', ID)
+    await s.handlers.ask(`${DEEPER_PREFIX}Renewal. It came from opportunity: Renewal`, 'r2', ID)
+    await s.handlers.chat('and who signs it?', 'r3', ID)
+    // the person picks who the call is with
+    s.handlers.chooseSubject('Someone')
+    expect(s.handlers.state().bullets[0].act).toBe(true)
+    const shownBy = Date.now() - started
+    s.meetingStopped(ID)
+    const e = events.find(x => x.event === 'call_ended')!
+    expect(() => validateUsage(e as never)).not.toThrow()
+    expect(e.properties).toMatchObject({ pin_count: 1, ask_count: 2, go_deeper_count: 1, briefing_status: 'chosen' })
+    const p = e.properties as Record<string, unknown>
+    expect(Number.isInteger(p.first_card_ms)).toBe(true)
+    expect(p.first_card_ms as number).toBeLessThanOrEqual(shownBy + 50)
+    actCards = false
+    for (const k of ['model_p50_ms', 'model_p95_ms', 'lookup_p50_ms', 'lookup_p95_ms']) expect(Number.isInteger(p[k])).toBe(true)
+    // the counts start over with the next call
+    events.length = 0
+    s.meetingStarted({ id: ID, title: 'Meeting' })
+    s.meetingStopped(ID)
+    expect(events[0].properties).toMatchObject({ pin_count: 0, ask_count: 0, go_deeper_count: 0, first_card_ms: null, briefing_status: 'none' })
   })
 
   it('no usage hook: the call ends as before', async () => {

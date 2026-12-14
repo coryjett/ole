@@ -149,7 +149,9 @@ export type OleCallTiming = {
    * first bullet, on lookups (turns that made any), how long the oldest new line waited for the turn, and the size of
    * the first request in characters (p50/p95 in the ms fields)
    */
-  turns?: { count: number; fast: number; failed: number; ms: OleLatencyStat; first?: OleLatencyStat; lookups?: OleLatencyStat; waited?: OleLatencyStat; promptChars?: OleLatencyStat; tools?: OleLatencyStat; toolChars?: OleLatencyStat }
+  turns?: { count: number; fast: number; failed: number; ms: OleLatencyStat; first?: OleLatencyStat; lookups?: OleLatencyStat
+    /** a turn's time less its lookups: the model's share (usage stats); absent on calls saved before it */
+    model?: OleLatencyStat; waited?: OleLatencyStat; promptChars?: OleLatencyStat; tools?: OleLatencyStat; toolChars?: OleLatencyStat }
   bullets?: OleLatencyStat
   summary?: OleLatencyStat
   topics?: OleLatencyStat

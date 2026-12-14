@@ -8,7 +8,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
-  appStarted, callEnded, createUsageClient, durationBucket, errorClass, errorEvent, onboardingStep, scrubMessage, usageHost, validateUsage,
+  appStarted, appVersionOf, callEnded, createUsageClient, COMMON_FIELDS, BRIEFING_STATUSES, durationBucket, errorClass, errorEvent, onboardingStep, scrubMessage, usageHost, validateUsage,
   USAGE_SCHEMA, RECENT_MAX, type SentEvent, type UsageEvent,
 } from '../../src/main/ole/core/usage'
 import type { OleSettings } from '../../src/main/ole/core/host'
@@ -17,7 +17,7 @@ import type { OleBullet, OleProviders } from '../../src/main/ole/core/types'
 import { OleUsageStats, UsageOptIn, USAGE_LABEL } from '../../src/renderer/src/ole/OleUsageStats'
 import { stepOutcome, usageStepOf } from '../../src/renderer/src/ole/oleUsageSteps'
 
-function setup(o: { key?: string | null; host?: string; settings?: OleSettings } = {}) {
+function setup(o: { key?: string | null; host?: string; settings?: OleSettings; appVersion?: string } = {}) {
   let settings: OleSettings = { ...o.settings }
   let recent: SentEvent[] = []
   const logs: string[] = []
@@ -25,7 +25,7 @@ function setup(o: { key?: string | null; host?: string; settings?: OleSettings }
   const timers: Array<() => void> = []
   let n = 0
   const client = createUsageClient({
-    key: o.key === undefined ? 'phc_test' : o.key, host: o.host ?? 'https://us.i.posthog.com',
+    key: o.key === undefined ? 'phc_test' : o.key, appVersion: o.appVersion ?? '0.1.4-rc.6', host: o.host ?? 'https://us.i.posthog.com',
     settings: { get: () => settings, patch: (p) => { settings = { ...settings, ...p }; for (const [k, v] of Object.entries(p)) if (v === undefined) delete (settings as Record<string, unknown>)[k]; return settings } },
     fetch: fetch as unknown as typeof globalThis.fetch, now: () => Date.UTC(2026, 11, 14, 12), uuid: () => `id-${++n}`,
     after: (_ms, fn) => { timers.push(fn); return () => { const i = timers.indexOf(fn); if (i >= 0) timers.splice(i, 1) } },
@@ -36,7 +36,7 @@ function setup(o: { key?: string | null; host?: string; settings?: OleSettings }
   return { client, fetch, sent, timers, logs, settings: () => settings, recent: () => recent }
 }
 
-const started = () => appStarted({ appVersion: '0.1.4-rc.5', osVersion: '15.2.0', arch: 'arm64', previewBuilds: true })
+const started = () => appStarted({ osVersion: '15.2.0', arch: 'arm64', previewBuilds: true })
 const providers = (p: Partial<OleProviders> = {}): OleProviders => ({ ...PROVIDER_DEFAULTS, ...p })
 const bullet = (rating?: 'up' | 'down'): OleBullet => ({ id: Math.random().toString(36), text: 'secret card text', source: 'crm', at: 0, ...(rating ? { rating } : {}) })
 
@@ -90,8 +90,10 @@ describe('usage stats: nothing is sent unless the person opted in', () => {
     expect(body.batch.map(e => e.event)).toEqual(['app_started', 'onboarding_step'])
     expect(body.batch[0]).toEqual({
       event: 'app_started', distinct_id: 'id-1', timestamp: '2026-12-14T12:00:00.000Z',
-      properties: { app_version: '0.1.4-rc.5', os_version: '15.2.0', arch: 'arm64', preview_builds: true, $ip: null, $geoip_disable: true, $process_person_profile: false, $lib: 'ole' },
+      properties: { os_version: '15.2.0', arch: 'arm64', preview_builds: true, app_version: '0.1.4-rc.6', $lib: 'ole', $geoip_disable: true, $process_person_profile: false },
     })
+    // the time is the top-level timestamp only; no $ip (PostHog ignores a null one and the project setting discards it)
+    for (const e of body.batch) { expect(e.properties).not.toHaveProperty('timestamp'); expect(e.properties).not.toHaveProperty('$ip') }
     // "See what's sent" shows exactly these
     expect(t.client.status().recent).toEqual(body.batch)
   })
@@ -223,6 +225,30 @@ describe('usage stats: the install id', () => {
   })
 })
 
+describe('usage stats: the fields on every event', () => {
+  it('every event carries Ole\'s version, the library and no geoip, beside its own fields', async () => {
+    const t = setup({ appVersion: '0.1.4-rc.6' })
+    t.client.set(true)
+    t.client.capture(started())
+    t.client.capture(onboardingStep('welcome', 'done')!)
+    t.client.capture(errorEvent('warn', new Error('x'), 'saving failed'))
+    t.client.capture(callEnded({ durationMs: 1, bullets: [], timing: undefined, servers: 0, tools: 0, providers: providers(), firstCardMs: null, goDeeper: 0, asks: 0, briefing: 'none' }))
+    await t.client.flush()
+    const batch = t.sent()[0].batch
+    expect(batch.map(e => e.event)).toEqual(['app_started', 'onboarding_step', 'error', 'call_ended'])
+    for (const e of batch) {
+      expect(e.properties).toMatchObject({ app_version: '0.1.4-rc.6', $lib: 'ole', $geoip_disable: true, $process_person_profile: false })
+      for (const k of Object.keys(e.properties)) expect([...Object.keys((USAGE_SCHEMA as Record<string, object>)[e.event]), ...COMMON_FIELDS]).toContain(k)
+    }
+  })
+  it('the common fields are pinned, and a version that is not a plain token reads other', () => {
+    expect(COMMON_FIELDS).toEqual(['app_version', '$lib', '$geoip_disable', '$process_person_profile'])
+    expect(appVersionOf('0.1.4-rc.6')).toBe('0.1.4-rc.6')
+    expect(appVersionOf('/Users/me/Ole.app')).toBe('other')
+    expect(appVersionOf('')).toBe('unknown')
+  })
+})
+
 describe('usage stats: asked once', () => {
   it('not asked until the person answers; turning on or off, or leaving them as they are, marks it asked', () => {
     for (const answer of ['on', 'off', 'leave'] as const) {
@@ -250,12 +276,17 @@ describe('usage stats: asked once', () => {
 describe('usage stats: the allowlist', () => {
   it('the schema is pinned: these events, these fields', () => {
     expect(Object.fromEntries(Object.entries(USAGE_SCHEMA).map(([k, v]) => [k, Object.keys(v)]))).toEqual({
-      app_started: ['app_version', 'os_version', 'arch', 'preview_builds'],
-      call_ended: ['duration_bucket', 'card_count', 'card_p50_ms', 'card_p95_ms', 'right_now_count', 'helpful_count', 'not_helpful_count', 'lookup_timeouts',
-        'mcp_servers', 'mcp_tools', 'assistant_mode', 'chat_model', 'prepare_model', 'transcription_mode', 'transcribe_model'],
+      app_started: ['os_version', 'arch', 'preview_builds'],
+      call_ended: ['duration_bucket', 'card_count', 'card_p50_ms', 'card_p95_ms', 'right_now_count', 'model_p50_ms', 'model_p95_ms', 'lookup_p50_ms', 'lookup_p95_ms',
+        'first_card_ms', 'helpful_count', 'not_helpful_count', 'pin_count', 'go_deeper_count', 'ask_count', 'lookup_timeouts', 'mcp_servers', 'mcp_tools', 'briefing_status',
+        'assistant_mode', 'chat_model', 'prepare_model', 'transcription_mode', 'transcribe_model'],
       onboarding_step: ['step', 'outcome'],
       error: ['source', 'error_class', 'message'],
     })
+    expect(USAGE_SCHEMA.call_ended.first_card_ms).toBe('int?')
+    expect(USAGE_SCHEMA.call_ended.briefing_status).toEqual(['ready', 'none', 'auto_picked', 'chosen', 'held_internal'])
+    expect(BRIEFING_STATUSES).toEqual(['ready', 'none', 'auto_picked', 'chosen', 'held_internal'])
+    for (const k of ['model_p50_ms', 'model_p95_ms', 'lookup_p50_ms', 'lookup_p95_ms', 'pin_count', 'go_deeper_count', 'ask_count'] as const) expect(USAGE_SCHEMA.call_ended[k]).toBe('int')
   })
 
   it('an unknown field, a missing field, a wrong type or an unknown event fails', () => {
@@ -279,15 +310,20 @@ describe('usage stats: the allowlist', () => {
 
   it('call_ended: counts, the timing line\'s card latency and timeouts, and Ole\'s own model settings; no text', () => {
     const e = callEnded({
-      durationMs: 22 * 60_000, bullets: [bullet('up'), bullet('up'), bullet('down'), bullet()],
+      durationMs: 22 * 60_000, bullets: [{ ...bullet('up'), pinned: true }, bullet('up'), bullet('down'), { ...bullet(), pinned: true }, { ...bullet(), pinned: false }],
       timing: { cards: { count: 3, p50Ms: 2100, p95Ms: 4800, maxMs: 5000, within: 3 },
+        turns: { count: 5, fast: 1, failed: 0, ms: { count: 5, p50Ms: 3000, p95Ms: 6000, maxMs: 7000 },
+          model: { count: 5, p50Ms: 2200.4, p95Ms: 3900, maxMs: 4000 }, lookups: { count: 2, p50Ms: 800, p95Ms: 2100, maxMs: 2500 } },
         mcp: [{ server: 'Acme CRM', tool: 'search_accounts', calls: 4, p50Ms: 900, p95Ms: 3000, timeouts: 2, errors: 0, cacheHits: 0, storeHits: 0 },
           { server: 'Docs', tool: 'search_docs', calls: 1, p50Ms: 100, p95Ms: 100, timeouts: 1, errors: 0, cacheHits: 0, storeHits: 0 }] },
       servers: 2, tools: 11, providers: providers({ assistant: 'openai', openaiChatModel: 'gpt-5-mini', openaiPrepareModel: 'gpt-5', transcription: 'openai', openaiTranscribeModel: 'gpt-4o-transcribe' }),
+      firstCardMs: 41_250.6, goDeeper: 2, asks: 3, briefing: 'auto_picked',
     })
     expect(() => validateUsage(e as never)).not.toThrow()
     expect(e.properties).toEqual({
-      duration_bucket: '15_30m', card_count: 4, card_p50_ms: 2100, card_p95_ms: 4800, right_now_count: 3, helpful_count: 2, not_helpful_count: 1,
+      duration_bucket: '15_30m', card_count: 5, card_p50_ms: 2100, card_p95_ms: 4800, right_now_count: 3,
+      model_p50_ms: 2200, model_p95_ms: 3900, lookup_p50_ms: 800, lookup_p95_ms: 2100, first_card_ms: 41_251,
+      helpful_count: 2, not_helpful_count: 1, pin_count: 2, go_deeper_count: 2, ask_count: 3, briefing_status: 'auto_picked',
       lookup_timeouts: 3, mcp_servers: 2, mcp_tools: 11, assistant_mode: 'openai', chat_model: 'gpt-5-mini', prepare_model: 'gpt-5', transcription_mode: 'openai', transcribe_model: 'gpt-4o-transcribe',
     })
     const json = JSON.stringify(e)
@@ -295,12 +331,20 @@ describe('usage stats: the allowlist', () => {
   })
 
   it('call_ended with nothing measured, local and custom models', () => {
-    const local = callEnded({ durationMs: 60_000, bullets: [], timing: undefined, servers: 0, tools: 0, providers: providers({ assistant: 'local', transcription: 'local' }) })
-    expect(local.properties).toMatchObject({ duration_bucket: 'under_5m', card_count: 0, card_p50_ms: 0, right_now_count: 0, lookup_timeouts: 0, chat_model: 'local', prepare_model: 'local', transcribe_model: 'local' })
-    const custom = callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 1, tools: 3, providers: providers({ assistant: 'custom', customModel: '', prepareOn: 'local' }) })
+    const none = { firstCardMs: null, goDeeper: 0, asks: 0, briefing: 'none' as const }
+    const local = callEnded({ durationMs: 60_000, bullets: [], timing: undefined, servers: 0, tools: 0, providers: providers({ assistant: 'local', transcription: 'local' }), ...none })
+    expect(local.properties).toMatchObject({ duration_bucket: 'under_5m', card_count: 0, card_p50_ms: 0, right_now_count: 0, lookup_timeouts: 0,
+      model_p50_ms: 0, model_p95_ms: 0, lookup_p50_ms: 0, lookup_p95_ms: 0, first_card_ms: null, pin_count: 0, go_deeper_count: 0, ask_count: 0, briefing_status: 'none', chat_model: 'local', prepare_model: 'local', transcribe_model: 'local' })
+    const custom = callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 1, tools: 3, providers: providers({ assistant: 'custom', customModel: '', prepareOn: 'local' }), ...none })
     expect(custom.properties).toMatchObject({ assistant_mode: 'custom', chat_model: 'default', prepare_model: 'local' })
-    expect(callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 0, tools: 0, providers: providers({ assistant: 'custom', customModel: 'my model/with spaces' }) }).properties.chat_model).toBe('other')
+    expect(callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 0, tools: 0, providers: providers({ assistant: 'custom', customModel: 'my model/with spaces' }), ...none }).properties.chat_model).toBe('other')
     expect(() => validateUsage(custom as never)).not.toThrow()
+    expect(() => validateUsage(local as never)).not.toThrow()
+    // first_card_ms takes a count or null, nothing else; briefing_status only its labels
+    expect(() => validateUsage({ ...local, properties: { ...local.properties, first_card_ms: -1 } } as never)).toThrow(/first_card_ms/)
+    expect(() => validateUsage({ ...local, properties: { ...local.properties, first_card_ms: '5s' } } as never)).toThrow(/first_card_ms/)
+    expect(() => validateUsage({ ...local, properties: { ...local.properties, briefing_status: 'Acme Corp' } } as never)).toThrow(/briefing_status/)
+    expect(callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 0, tools: 0, providers: providers(), ...none, briefing: 'x' as never }).properties.briefing_status).toBe('none')
   })
 
   it('duration buckets', () => {
@@ -316,7 +360,7 @@ describe('usage stats: the allowlist', () => {
   })
 
   it('app_started reduces odd values to a token', () => {
-    expect(appStarted({ appVersion: '/Users/me/Ole.app', osVersion: '', arch: 'arm64', previewBuilds: false }).properties).toEqual({ app_version: 'other', os_version: 'unknown', arch: 'arm64', preview_builds: false })
+    expect(appStarted({ osVersion: '', arch: 'my arch', previewBuilds: false }).properties).toEqual({ os_version: 'unknown', arch: 'other', preview_builds: false })
   })
 })
 

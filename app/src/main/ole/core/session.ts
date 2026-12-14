@@ -33,7 +33,7 @@ import { createSpeedTally, saveCallSpeed, type SpeedTally } from './serverSpeed'
 import { createEarlyLines, type LiveReading } from './earlyLines'
 import { buildLocalStore, capturing, usable } from './prefetch'
 import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
-import { callEnded } from './usage'
+import { callEnded, type BriefingStatus } from './usage'
 import { createAccountStore, freshMsOf, retentionDaysOf, type StoredEntry } from './accountStore'
 import { inviteHints, type InviteHints } from './inviteHints'
 import { createDocsIndex, indexRequests, INDEX_DOCS_MAX, type IndexDoc } from './docsIndex'
@@ -238,6 +238,16 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   let callStartedAt: number | null = null
   let subject: { name: string; auto: boolean } | null = null
   let chosen = false, autoPicked = false
+  /** for the call's usage stats (usage.ts): when its first Right now card showed, its Go deeper and chat questions */
+  let firstCardAt: number | null = null, goDeeperCount = 0, askCount = 0
+  const countQuestion = (question: string, forMeeting: string) => {
+    if (forMeeting !== meetingId) return
+    if (deeperSubject(question)) goDeeperCount++
+    else askCount++
+  }
+  const firstCard = () => { if (firstCardAt === null) firstCardAt = host.clock.now() }
+  /** how the briefing stands now: the person's pick, Ole's pick from a heard name, an internal match held back, a match, or none */
+  const briefingStatus = (): BriefingStatus => chosen ? 'chosen' : autoPicked ? 'auto_picked' : offered ? 'held_internal' : hasMatchedRecord(prepared) ? 'ready' : 'none'
   /**
    * on an internal meeting, the record the title or the meeting's context matched, held back: offered as a choice, never
    * the call's subject or briefing until the person picks it. userBriefing: the person prepared this call's briefing
@@ -813,6 +823,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
    */
   async function askCall(question: string, forMeeting: string, signal?: AbortSignal): Promise<void> {
     const id = `a${++answerSeq}`
+    countQuestion(question, forMeeting)
     answers = [{ id, question, text: '', at: host.clock.now(), pending: true }, ...answers]
     send()
     const r = await answerFor(question, id, forMeeting, signal)
@@ -925,6 +936,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       settleEntry(id, forMeeting, entry)
       return entry
     }
+    countQuestion(routed.answer, forMeeting)
     // the actions show while the answer comes
     if (actions.length && forMeeting === meetingId) { answers = answers.map(a => a.id === id ? { ...a, ...withActions } : a); send() }
     const r = await answerFor(routed.answer, id, forMeeting, signal)
@@ -1114,6 +1126,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       autoPicked = false
       offered = null
       userBriefing = false
+      firstCardAt = null; goDeeperCount = 0; askCount = 0
       // a briefing from before the call is this call's only when it belongs to it (#128): auto-prepared for this same
       // calendar event with a call title that agrees, or prepared by hand in the last 15 minutes unless the calendar event
       // on now doesn't name its focus (then the event is prepared instead). Anything else is dropped, so the call starts
@@ -1196,7 +1209,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         detailChat: chat,
         // time to card (#198): from when the line it is about was said, and from when it reached Ole
         onCard: (b, about, turn) => {
-          if (!about || meetingId !== m.id) return
+          if (meetingId !== m.id) return
+          if (b.act) firstCard()
+          if (!about) return
           const shown = host.clock.now(), came = arrivals.get(about)
           latency?.card(shown - saidAt(about), came === undefined ? null : shown - came, !!b.act, turn.fast ? 'fast' : 'turn')
         },
@@ -1248,6 +1263,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         shown: () => engine?.bullets() ?? [],
         onCard: (card, about) => {
           if (meetingId !== m.id || !engine?.add(card)) return false
+          firstCard()
           const shown = host.clock.now(), came = arrivals.get(about)
           latency?.card(shown - saidAt(about), came === undefined ? null : shown - came, true, 'proactive')
           return true
@@ -1336,6 +1352,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     },
     meetingStopped(id) {
       if (id !== meetingId) return
+      // the briefing as it stood when the call ended, before the subject and the held-back match are cleared
+      const briefingAtEnd = briefingStatus()
       engine?.stop()
       summarizer?.stop()
       topics?.stop()
@@ -1358,7 +1376,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       if (latency) console.info(timingLine(timing))
       // the same numbers, and counts only, as anonymous usage stats when the person opted in (usage.ts)
       if (host.usage && callStartedAt !== null) {
-        try { host.usage(callEnded({ durationMs: host.clock.now() - callStartedAt, bullets, timing, servers: serversOf(host.settings.get()).filter(s => s.enabled).length, tools: tools.length, providers: providersOf(host.settings.get()) })) } catch { /* stats never get in a call's way */ }
+        try { host.usage(callEnded({ durationMs: host.clock.now() - callStartedAt, bullets, timing, servers: serversOf(host.settings.get()).filter(s => s.enabled).length, tools: tools.length, providers: providersOf(host.settings.get()),
+          firstCardMs: firstCardAt === null ? null : firstCardAt - callStartedAt, goDeeper: goDeeperCount, asks: askCount, briefing: briefingAtEnd })) } catch { /* stats never get in a call's way */ }
       }
       latency = null
       // each server's speed on this call, for its row in Settings (serverSpeed.ts)
