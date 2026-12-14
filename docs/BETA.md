@@ -172,6 +172,8 @@ Ole has a built-in MCP server, so AI apps on your Mac (Claude Code, Claude Deskt
   - **OpenAI:** call audio for transcription, and transcript text, briefing and lookups for cards, notes and Prepare (only when set to OpenAI).
   - **Your MCP servers:** the lookups for briefings and cards, under the names rule above.
   - **Google:** only the read-only calendar request.
+  - **Usage stats (only if you opt in):** counts and timings under a random id, such as how many cards a call had, how fast they came, and which models Ole is set to use. Never transcripts, titles, names, emails, notes, card text, or anything from your MCP servers.
+- **Usage stats:** off unless you choose **Share**: on the welcome screen, in the one-time prompt on Home, or in **Settings › ¡ole! › Privacy**. **See what's sent** there shows the last few payloads exactly as sent. Turning it off stops sending at once and deletes the random id.
 - **Backups:** **Settings › Backup › Export backup**, sealed with a passphrase (8 characters or more). Ole can't recover a lost passphrase. **Import notes** restores one.
 - **Retention:** **Settings › Ole › Local data › Keep account data for**, 90 days by default (1 to 365). Covers records fetched from your MCP servers, not your notes or transcripts.
 - **Recordings:** **Settings › General › Keep audio recordings after meetings** decides whether call audio is kept.
