@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { OleOpenAIStep, OleServersStep } from '../ole/OleOpenAIStep'
+import { OleCalendarStep } from '../ole/OleCalendarStep'
+import { oleProgress, oleScreenOrder, type OnboardingStage } from '../ole/oleOnboarding'
 import { LoaderCircle } from '../components/Icons'
 import type { OnboardingPlan, OnboardingStep, PermissionKind, SetupState } from '../../../shared/types'
 import { screensOf, type OnboardingScreen } from '../../../shared/onboarding'
@@ -20,8 +22,9 @@ import { t } from '../../../shared/i18n'
  * again. Then the download, if it isn't done yet. The models keep downloading in the background the whole time.
  */
 export function Onboarding({ state, plan, onDone }: { state: SetupState; plan: OnboardingPlan; onDone(): void }) {
-  const screens = useMemo(() => screensOf(plan.steps), [plan])
-  const [stage, setStage] = useState<'intro' | 'openai' | 'servers' | 'steps' | 'granola' | 'progress'>(plan.intro ? 'intro' : screens.length ? 'steps' : plan.granola ? 'granola' : 'progress')
+  // Ole: the calendar screen comes right after the MCP servers, ahead of the other permissions
+  const screens = useMemo(() => oleScreenOrder(screensOf(plan.steps)), [plan])
+  const [stage, setStage] = useState<OnboardingStage>(plan.intro ? 'intro' : screens.length ? 'steps' : plan.granola ? 'granola' : 'progress')
   // Ole: the OpenAI screen follows the welcome when no key is saved yet
   const [needsOpenAI, setNeedsOpenAI] = useState(false)
   useEffect(() => { void window.yogurt.ole?.secretStatus?.(['openai']).then(s => setNeedsOpenAI(!s.openai?.set), () => {}) }, [])
@@ -40,9 +43,7 @@ export function Onboarding({ state, plan, onDone }: { state: SetupState; plan: O
   const next = () => { if (i + 1 < screens.length) setI(i + 1); else afterPermissions() }
   const screen = screens[i]
   // the welcome counts as the first step, so the bar shows how much is left from the start
-  const ole = (needsOpenAI ? 1 : 0) + (needsServers ? 1 : 0)
-  const first = (plan.intro ? 1 : 0) + ole
-  const progress = { n: stage === 'intro' ? 0 : stage === 'openai' ? (plan.intro ? 1 : 0) : stage === 'servers' ? first - 1 : first + (stage === 'granola' ? screens.length : i), total: first + screens.length + Number(!!plan.granola) }
+  const progress = oleProgress({ stage, intro: plan.intro, needsOpenAI, needsServers, screens: screens.length, i, granola: !!plan.granola })
   return (
     <div data-testid="onboarding" data-phase={state.phase} data-stage={stage} className="setup-screen">
       {stage === 'intro' ? <Welcome state={state} progress={progress} onDone={introDone} />
@@ -52,6 +53,7 @@ export function Onboarding({ state, plan, onDone }: { state: SetupState; plan: O
           Layout={(p) => <Layout {...p} progress={progress} state={state} />} />
         : stage === 'steps' && screen ? (screen.id === 'calendar' && window.yogurt.capabilities.calendarLink
           ? <CalendarLinkScreen key={screen.id} state={state} progress={progress} onNext={next} />
+          : screen.id === 'calendar' && window.yogurt.ole?.googleStatus ? <OleCalendarScreen key={screen.id} screen={screen} state={state} progress={progress} onNext={next} />
           : <PermissionScreen key={screen.id} screen={screen} state={state} progress={progress} onNext={next} />)
           : stage === 'granola' ? <GranolaStep state={state} progress={progress} onNext={() => { void window.yogurt.granola.dismiss().finally(finish) }} />
           : <Ready state={state} />}
@@ -221,6 +223,20 @@ function CalendarLinkScreen({ state, progress, onNext }: { state: SetupState; pr
           extra={<button type="button" data-testid="step-later" onClick={onNext} className="ob-button quiet no-drag">{t('Not now')}</button>} />}
     />
   )
+}
+
+/**
+ * Ole: the Mac's calendar screen (OleCalendarStep): Google Calendar, or the Mac Calendar app through this permission's
+ * own flow (its prompt, or System Settings with the guide when it was turned off before), or Skip.
+ */
+function OleCalendarScreen({ screen, state, progress, onNext }: { screen: OnboardingScreen; state: SetupState; progress: Progress; onNext(): void }) {
+  const [on, setOn] = useState(false)
+  const flow = usePermissionFlow('calendar', screen.steps[0]?.status, () => setOn(true))
+  const away = flow.phase === 'away'
+  return <OleCalendarStep api={window.yogurt.ole} onNext={onNext}
+    art={away ? <SettingsArt kind="calendar" /> : <ScreenArt kind="calendar" />}
+    mac={{ phase: flow.phase, on: on || flow.phase === 'back', allow: () => void flow.allow(), openSettings: () => void flow.openSettings(), where: permissionCopy('calendar').where, guide: <GuideNote kind="calendar" /> }}
+    Layout={(p) => <Layout {...p} progress={progress} state={state} />} />
 }
 
 /** Recording permissions share one progress segment. Each native request needs its own Allow press. */

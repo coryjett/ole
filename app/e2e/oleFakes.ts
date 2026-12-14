@@ -114,7 +114,8 @@ export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCar
       return reply
     }
     if (url.pathname === '/mcp') return mcpReply(res, (body ?? {}) as Parameters<typeof mcpReply>[1])
-    if (url.pathname === '/oauth2/token') return json(res, 200, { access_token: 'fake-access', expires_in: 3600, token_type: 'Bearer' })
+    // a sign-in (the code from the browser) gets a refresh token too, as Google gives one
+    if (url.pathname === '/oauth2/token') return json(res, 200, { access_token: 'fake-access', expires_in: 3600, token_type: 'Bearer', ...(raw.includes('grant_type=authorization_code') && { refresh_token: 'fake-refresh-token' }) })
     if (url.pathname.startsWith('/oauth2/')) return json(res, 200, {})
     if (/^\/google\/calendars\/[^/]+\/events$/.test(url.pathname)) {
       const from = Date.parse(url.searchParams.get('timeMin') ?? ''), to = Date.parse(url.searchParams.get('timeMax') ?? '')
