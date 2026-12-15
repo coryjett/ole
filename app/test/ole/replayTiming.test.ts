@@ -79,11 +79,13 @@ describe('card timing in the replay (#198)', () => {
   })
 
   it('one call with several staleMs, side by side', async () => {
+    // waited, stale 0: a final counts as reaching Ole with its first early line (card tail), so the statement read at
+    // the 45 s turn waited from 12000, not from its final at 16000
     const runs = await Promise.all([0, 2_000, 4_000].map(async staleMs => ({ label: `stale ${staleMs}`, report: await replayCall(call(), { stub: {}, settings: { staleMs } }) })))
     expect(compareRuns(runs)).toBe([
       'early-lines-call: card timing, stub model',
       '              cards  p50   p95    within 5s  arrival p50  arrival p95  fast p50  turn p50  turns  fast  waited p50',
-      '  stale 0     2      2.5s  27.5s  1/2        1.5s         24.5s        1: 2.5s   1: 27.5s  3      1     15.0s',
+      '  stale 0     2      2.5s  27.5s  1/2        1.5s         24.5s        1: 2.5s   1: 27.5s  3      1     19.0s',
       '  stale 2000  3      5.5s  6.5s   1/3        3.5s         3.5s         3: 5.5s   -         4      3     0.0s',
       '  stale 4000  3      7.5s  8.5s   1/3        5.5s         5.5s         3: 7.5s   -         4      3     0.0s',
     ].join('\n'))

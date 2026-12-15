@@ -456,11 +456,18 @@ export const FAST_MIN_MS = 3_000
 export const FAST_PER_MINUTE = 6
 /**
  * while early lines flow (#198, alpha.54 call: fast cards p50 11.2 s): the floor between fast turns drops to 1.5 s and
- * the cap rises to 10 a minute. A fast turn still takes every line since the last turn, so a burst of early lines is one
+ * the cap rises to 12 a minute. A fast turn still takes every line since the last turn, so a burst of early lines is one
  * turn, not one per line, and a turn never starts while one runs
  */
 export const FAST_EARLY_MIN_MS = 1_500
-export const FAST_EARLY_PER_MINUTE = 10
+/** 12 since the card tail replays (#198, was 10): a final no longer waits staleMs again, so its turn comes sooner and counts too */
+export const FAST_EARLY_PER_MINUTE = 12
+/**
+ * the higher cap holds this long after the last early line (#198 card tail): the minute's turns came while early lines
+ * flowed, and the lower cap counting them left the next trigger, and the user's own lines (they have no early lines),
+ * waiting up to 30 s. The shorter floor still ends with the flow (EARLY_FLOW_MS)
+ */
+export const EARLY_CAP_HOLD_MS = 60_000
 /**
  * a line from the other side that has waited this long brings a turn forward like a question does (#198, alpha.55
  * call: statements waited 10 to 30 s for a later trigger or the 45 s rhythm, so cards p50 14 s); same floor and cap
@@ -724,7 +731,9 @@ export function createBulletsEngine(opts: {
       // early lines flowing (#198): a shorter floor and a higher cap
       const flowing = urgentFlowing || t - lastEarly <= EARLY_FLOW_MS
       const floor = flowing ? fastEarlyMinMs : fastMinMs
-      const cap = Math.max(1, flowing ? opts.fastEarlyPerMinute ?? FAST_EARLY_PER_MINUTE : opts.fastPerMinute ?? FAST_PER_MINUTE)
+      // the higher cap holds for a while after the flow (EARLY_CAP_HOLD_MS)
+      const held = flowing || t - lastEarly <= EARLY_CAP_HOLD_MS
+      const cap = Math.max(1, held ? opts.fastEarlyPerMinute ?? FAST_EARLY_PER_MINUTE : opts.fastPerMinute ?? FAST_PER_MINUTE)
       // past the per-minute cap the trigger waits for the oldest fast turn to be a minute old (#198)
       const free = fastStarts.length >= cap ? fastStarts[fastStarts.length - cap] + 60_000 : -Infinity
       at = Math.min(at, Math.max(lastRun + floor, free))
@@ -961,10 +970,10 @@ export function createBulletsEngine(opts: {
   }
 
   /** a line in: kept for the next turns; trigger: whether it may bring the next turn forward (#79) */
-  const take = (line: TranscriptLine, trigger: boolean, early = false) => {
+  const take = (line: TranscriptLine, trigger: boolean, early = false, reachedAt?: number) => {
     if (stopped || !line.text.trim()) return
     lines.push(line)
-    reached.set(line, now())
+    reached.set(line, reachedAt ?? now())
     if (early) lastEarly = now()
     if (lines.length > 1 && lines[lines.length - 2].startMs > line.startMs) lines.sort((a, b) => a.startMs - b.startMs)
     if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES)
@@ -1006,7 +1015,10 @@ export function createBulletsEngine(opts: {
       const said = early.reduce((n, l) => n + wordCount(l.text), 0)
       // a turn read them, and they said most of it: the next turn need not read it again
       if (read && said >= wordCount(final.text) * EARLY_READ_SHARE) { covered.add(final); published.add(final) }
-      take(final, !fired)
+      // its words began reaching Ole with its first early line, so its wait for a trigger (staleMs) counts from then: a
+      // final comes some 16 s after a long line started, and waiting staleMs more put its card in the tail (#198)
+      const first = early.reduce<number | null>((min, l) => { const at = reached.get(l); return at === undefined ? min : min === null ? at : Math.min(min, at) }, null)
+      take(final, !fired, false, first ?? undefined)
     },
     stop() {
       stopped = true

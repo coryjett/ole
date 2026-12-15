@@ -1,7 +1,7 @@
 // #79: a question or a new term from the other side brings the next bullets turn forward. #198: to 3 s after the last
 // turn started (was 10 s), at most FAST_PER_MINUTE fast turns a minute.
 import { describe, expect, it, vi } from 'vitest'
-import { candidateTerms, createBulletsEngine, EARLY_FLOW_MS, FAST_EARLY_MIN_MS, FAST_EARLY_PER_MINUTE, FAST_MIN_MS, FAST_PER_MINUTE, STALE_LINE_MS, fastTrigger, isQuestion, knownWords, type ChatFn } from '../../src/main/ole/core/bullets'
+import { candidateTerms, createBulletsEngine, EARLY_CAP_HOLD_MS, EARLY_FLOW_MS, FAST_EARLY_MIN_MS, FAST_EARLY_PER_MINUTE, FAST_MIN_MS, FAST_PER_MINUTE, STALE_LINE_MS, fastTrigger, isQuestion, knownWords, type ChatFn } from '../../src/main/ole/core/bullets'
 import { virtualClock } from '../../src/main/ole/core/replay'
 import type { PreparedContext } from '../../src/main/ole/core/types'
 
@@ -217,15 +217,15 @@ describe('fast turns while early lines flow (#198)', () => {
   })
 
   it(`at most ${FAST_EARLY_PER_MINUTE} fast turns a minute while they flow; the usual 45 s rhythm is unchanged`, async () => {
-    expect(FAST_EARLY_PER_MINUTE).toBe(10)
+    expect(FAST_EARLY_PER_MINUTE).toBe(12)
     const h = flow()
     await h.at(0, 'hello there', false)
     // an early question every 2 s: each past the 1.5 s floor
-    for (let i = 1; i <= 13; i++) await h.at(i * 2_000, `what about item ${i}?`)
+    for (let i = 1; i <= 15; i++) await h.at(i * 2_000, `what about item ${i}?`)
     await h.until(70_000)
     h.engine.stop()
-    // ten fast turns at 2 s to 20 s, then the questions wait until the oldest (2 s) is a minute old: one turn for the rest
-    expect(h.starts.slice(1)).toEqual([2_000, 4_000, 6_000, 8_000, 10_000, 12_000, 14_000, 16_000, 18_000, 20_000, 62_000])
+    // twelve fast turns at 2 s to 24 s, then the questions wait until the oldest (2 s) is a minute old: one turn for the rest
+    expect(h.starts.slice(1)).toEqual([2_000, 4_000, 6_000, 8_000, 10_000, 12_000, 14_000, 16_000, 18_000, 20_000, 22_000, 24_000, 62_000])
 
     const quiet = flow()
     await quiet.at(0, 'hello there')
@@ -233,6 +233,22 @@ describe('fast turns while early lines flow (#198)', () => {
     await quiet.until(50_000)
     quiet.engine.stop()
     expect(quiet.starts).toEqual([0, 45_000])
+  })
+
+  it(`the higher cap holds ${EARLY_CAP_HOLD_MS / 1000} s after the last early line (card tail): the minute's turns came while they flowed`, async () => {
+    expect(EARLY_CAP_HOLD_MS).toBe(60_000)
+    const h = flow()
+    await h.at(0, 'hello there', false)
+    // ten fast turns while early lines flow, 2 s to 20 s
+    for (let i = 1; i <= 10; i++) await h.at(i * 2_000, `what about item ${i}?`)
+    await h.until(39_000)
+    expect(h.starts).toHaveLength(11)
+    // 20 s after the last early line the flow is over (the 3 s floor is back), but its cap still holds: ten turns in the
+    // last minute are under it, so a final question runs now, not at the usual rhythm (65 s) the lower cap (6) left it
+    await h.at(40_000, 'and how does failover work?', false)
+    await h.until(70_000)
+    h.engine.stop()
+    expect(h.starts.slice(11)).toEqual([40_000])
   })
 
   it(`the flow ends ${EARLY_FLOW_MS / 1000} s after the last early line: back to the 3 s floor`, async () => {
