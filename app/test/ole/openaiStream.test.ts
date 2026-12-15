@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createOpenAIStreaming, pcm16Base64, REALTIME_URL, STREAM_MODEL, Upsampler, type WsLike } from '../../src/main/ole/yogurt/openaiStream'
-import { chunker, type Chunk } from '../../src/main/asr/chunker'
+import { createOpenAIStreaming, pcm16Base64, PROMPT_REFRESH_MS, REALTIME_URL, STREAM_MAX_CHUNK_MS, STREAM_MODEL, Upsampler, type WsLike } from '../../src/main/ole/yogurt/openaiStream'
+import { chunker, DEFAULT_MAX_CHUNK_MS, type Chunk } from '../../src/main/asr/chunker'
 import type { Transcribe } from '../../src/main/asr/transcribe'
 import type { Track } from '../../src/main/capture'
 
@@ -42,17 +42,17 @@ class FakeWs implements WsLike {
 /** the chunked transcriber's stand-in: says which chunk it was asked for */
 const chunkedFor = () => vi.fn<Transcribe>(async (c: Chunk, o?: { partial?: boolean }) => o?.partial ? [] : [{ track: c.track, startMs: c.startMs, endMs: c.startMs + 1, text: `chunked ${c.startMs}` }])
 
-function rig(o: { key?: () => string | null; finalTimeoutMs?: number; now?: () => number } = {}) {
+function rig(o: { key?: () => string | null; finalTimeoutMs?: number; now?: () => number; pipelineMaxMs?: number; prompt?: () => string } = {}) {
   const sockets: FakeWs[] = []
   const logs: string[] = []
   const fallback = chunkedFor()
   const s = createOpenAIStreaming({
     key: o.key ?? (() => 'sk-test-key'), fallback, ws: (url, headers) => { const w = new FakeWs(url, headers); sockets.push(w); return w },
-    log: (l) => logs.push(l), finalTimeoutMs: o.finalTimeoutMs ?? 300, lookupMs: 50, now: o.now,
+    log: (l) => logs.push(l), finalTimeoutMs: o.finalTimeoutMs ?? 300, lookupMs: 50, now: o.now, prompt: o.prompt,
   })
   // the pipeline's own chunker, seeing the same audio: the chunks it would ask for
   const chunks: Chunk[] = []
-  const ref = chunker((c) => chunks.push(c))
+  const ref = chunker((c) => chunks.push(c), undefined, undefined, { maxMs: o.pipelineMaxMs ?? s.maxChunkMs })
   /** audio in 100 ms frames from meeting time ms, to the stream first (as asr/index.ts does), then the pipeline's chunker */
   const feed = (track: Track, ms: number, audio: Float32Array) => {
     for (let i = 0; i < audio.length; i += 1600) {
@@ -303,6 +303,95 @@ describe('streaming transcription (#85)', () => {
     expect(w.of('input_audio_buffer.commit')).toHaveLength(1)
     r.s.close()
     expect(w.closed).toBe(true)
+  })
+
+  it('cuts turns at 8 s, where the pipeline given the stream\'s maxChunkMs cuts its chunks: every chunk gets its streamed final', async () => {
+    expect(STREAM_MAX_CHUNK_MS).toBe(8000)
+    const r = rig()
+    expect(r.s.maxChunkMs).toBe(8000)
+    const chunks = r.say('them', 1000, 30)
+    expect(chunks.length).toBeGreaterThanOrEqual(4)
+    for (const c of chunks) expect(c.samples.length / RATE).toBeLessThanOrEqual(8)
+    const w = r.sockets[0]
+    w.ready()
+    expect(w.of('input_audio_buffer.commit')).toHaveLength(chunks.length)
+    w.answer(...chunks.map((_, i) => `part ${i}`))
+    const lines = await Promise.all(chunks.map((c) => r.s.transcribe(c)))
+    expect(lines.map((l) => l[0]?.text)).toEqual(chunks.map((_, i) => `part ${i}`))
+    expect(lines.map((l) => l[0].startMs)).toEqual(chunks.map((c) => c.startMs))
+    expect(r.fallback).not.toHaveBeenCalled()
+  })
+
+  it('why both must agree: a pipeline left at the 15 s default would take an 8 s turn\'s text for its longer chunk and lose the rest', async () => {
+    const r = rig({ pipelineMaxMs: DEFAULT_MAX_CHUNK_MS })
+    const chunks = r.say('them', 1000, 30)
+    const w = r.sockets[0]
+    w.ready()
+    const turns = w.of('input_audio_buffer.commit').length
+    expect(turns).toBeGreaterThan(chunks.length)
+    w.answer(...Array.from({ length: turns }, (_, i) => `part ${i}`))
+    const first = await r.s.transcribe(chunks[0])
+    expect(chunks[0].samples.length / RATE).toBeGreaterThan(8)
+    expect(first.map((l) => l.text)).toEqual(['part 0'])
+  })
+
+  it('gives the meeting\'s words to the session as the transcription prompt, without the characters the API refuses', () => {
+    const r = rig({ prompt: () => 'Roadmap review.\nWith Ana <Lopez> and Bo Chen of Acme.' })
+    r.feed('them', 0, tone(0.5))
+    const w = r.sockets[0]
+    w.open()
+    expect(w.of('session.update')).toEqual([{ type: 'session.update', session: { type: 'transcription', audio: { input: { format: { type: 'audio/pcm', rate: 24000 }, transcription: { model: STREAM_MODEL, prompt: 'Roadmap review. With Ana Lopez and Bo Chen of Acme.' }, turn_detection: null } } } }])
+  })
+
+  it('sends a changed prompt before the next turn, at most once a minute per connection, and never an unchanged one', () => {
+    expect(PROMPT_REFRESH_MS).toBe(60_000)
+    let clock = 0, words = 'With Ana.'
+    const r = rig({ now: () => clock, prompt: () => words })
+    r.say('them', 0)
+    const w = r.sockets[0]
+    w.ready()
+    const prompts = () => w.of('session.update').map((e) => (e.session as { audio: { input: { transcription: { prompt?: string } } } }).audio.input.transcription.prompt)
+    expect(prompts()).toEqual(['With Ana.'])
+    // someone joins 10 s in: too soon to send again
+    clock = 10_000; words = 'With Ana and Bo.'
+    r.say('them', 10_000)
+    expect(prompts()).toEqual(['With Ana.'])
+    // a minute after the first: the next turn starts with the new prompt, sent before its audio
+    clock = 61_000
+    const before = w.sent.length
+    r.say('them', 61_000)
+    expect(prompts()).toEqual(['With Ana.', 'With Ana and Bo.'])
+    expect(w.sent[before].type).toBe('session.update')
+    // unchanged two minutes on: nothing more
+    clock = 200_000
+    r.say('them', 200_000)
+    expect(prompts()).toHaveLength(2)
+  })
+
+  it('drops a streamed line that is only the prompt read back, and cuts names read back as a speaker label', async () => {
+    const r = rig({ prompt: () => 'Roadmap review. With Ana Lopez and Bo Chen of Acme.' })
+    const [a] = r.say('them', 0)
+    const [b] = r.say('them', 3000)
+    const [c] = r.say('them', 6000)
+    const w = r.sockets[0]
+    w.ready()
+    w.answer('With Ana Lopez and Bo Chen of Acme.', 'Ana Lopez and Bo Chen: so the launch moves to May.', 'Ana, can you share the deck?')
+    expect(await r.s.transcribe(a)).toEqual([])
+    expect((await r.s.transcribe(b)).map((l) => l.text)).toEqual(['so the launch moves to May.'])
+    expect((await r.s.transcribe(c)).map((l) => l.text)).toEqual(['Ana, can you share the deck?'])
+  })
+
+  it('a refused prompt: the session goes on without one for the rest of the recording, logged once', () => {
+    const r = rig({ prompt: () => 'With Ana.' })
+    r.feed('them', 0, tone(0.5))
+    const w = r.sockets[0]
+    w.open()
+    w.server({ type: 'error', error: { type: 'invalid_request_error', code: 'invalid_value', param: 'session.audio.input.transcription.prompt' } })
+    const last = w.of('session.update').at(-1) as unknown as { session: { audio: { input: { transcription: Record<string, unknown> } } } }
+    expect(last.session.audio.input.transcription).toEqual({ model: STREAM_MODEL })
+    w.server({ type: 'session.updated', session: {} })
+    expect(r.s.fellBack()).toBeNull()
+    expect(r.logs).toEqual(['ole: the streaming session refused the transcription prompt; none for the rest of this recording'])
   })
 
   it('logs nothing with the key, the audio or the text', async () => {

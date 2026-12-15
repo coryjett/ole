@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chunker, type Chunk } from '../src/main/asr/chunker'
+import { chunker, DEFAULT_MAX_CHUNK_MS, type Chunk } from '../src/main/asr/chunker'
 
 const RATE = 16000
 const tone = (sec: number, amp = 0.3) => Float32Array.from({ length: Math.round(sec * RATE) }, (_, i) => amp * Math.sin(i / 10))
@@ -10,9 +10,9 @@ function feed(push: (t: 'me' | 'them', ms: number, s: Float32Array) => void, tra
   const step = RATE / 10
   for (let i = 0; i < all.length; i += step) push(track, startMs + i / 16, all.subarray(i, i + step))
 }
-const run = (all: Float32Array, track: 'me' | 'them' = 'me') => {
+const run = (all: Float32Array, track: 'me' | 'them' = 'me', maxMs?: number) => {
   const out: Chunk[] = []
-  const c = chunker((x) => out.push(x))
+  const c = chunker((x) => out.push(x), undefined, undefined, maxMs === undefined ? undefined : { maxMs })
   feed(c.push, track, all)
   c.flush()
   return out
@@ -177,6 +177,30 @@ describe('partials while someone keeps talking', () => {
 })
 
 describe('partials of a long sentence', () => {
+  it('Ole: a shorter cap (streamed transcription, 8 s) cuts nonstop talk at 8 s or less, covering it all', () => {
+    const out = run(tone(40), 'them', 8000)
+    expect(out.length).toBeGreaterThanOrEqual(5)
+    for (const c of out) expect(secs(c)).toBeLessThanOrEqual(8)
+    expect(Math.max(...out.map(secs))).toBeGreaterThan(6)
+    expect(out.reduce((n, c) => n + c.samples.length, 0)).toBe(40 * RATE)
+    for (let i = 1; i < out.length; i++) expect(out[i].startMs).toBe(out[i - 1].startMs + secs(out[i - 1]) * 1000)
+  })
+
+  it('Ole: with an 8 s cap the cut is still the quietest 100 ms of the last 2 s', () => {
+    const all = tone(20)
+    all.fill(0.01, 6.4 * RATE, 6.5 * RATE)
+    const out = run(all, 'them', 8000)
+    expect(secs(out[0])).toBeCloseTo(6.5, 1)
+    // the same dip is outside a 15 s cap's last 2 s: no cut there
+    expect(secs(run(all, 'them')[0])).toBeGreaterThan(13)
+  })
+
+  it('Ole: the default cap stays 15 s, and no cap goes below the 2 s searched for the cut', () => {
+    expect(DEFAULT_MAX_CHUNK_MS).toBe(15_000)
+    expect(Math.max(...run(tone(40)).map(secs))).toBeGreaterThan(13)
+    for (const c of run(tone(10), 'them', 500)) expect(secs(c)).toBeLessThanOrEqual(2)
+  })
+
   it('read the whole open chunk, from its start, every time', () => {
     const parts: Chunk[] = []
     const c = chunker(() => {}, (x) => parts.push(x))

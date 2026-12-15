@@ -1,6 +1,7 @@
 import type { Track } from '../../capture'
 import { chunker, type Chunk } from '../../asr/chunker'
 import type { Line, Transcribe } from '../../asr/transcribe'
+import { isPromptEcho, withoutPromptLabel } from '../../asr/hallucination'
 import { pcm16Base64, Upsampler } from '../core/pcm'
 
 export { pcm16Base64, Upsampler }
@@ -16,6 +17,17 @@ export { pcm16Base64, Upsampler }
  *
  * Lines keep the chunked transcriber's shape: one line per chunk, timed by the chunk on the meeting clock.
  *
+ * Chunks are cut shorter here (STREAM_MAX_CHUNK_MS, 8 s) than for the chunked transcriber (15 s). The pipeline's chunker
+ * must cut at the same length, so asr/index.ts hands it `maxChunkMs`, decided once when the recording starts: a recording
+ * that falls back keeps 8 s chunks to the end, and the chunked transcriber reads them.
+ *
+ * The meeting's words (whisperPrompt: its title, the people in it, their companies, the person's jargon) go to the session as
+ * the transcription prompt, as local Whisper gets them, so names are spelled right more often. Read when a connection
+ * opens, and again as a turn starts: a changed prompt is sent (another session.update) at most once a minute per
+ * connection. A streamed line that is only the prompt read back is dropped, and names read back as a speaker label are
+ * cut off, with the same guards as local Whisper (asr/hallucination.ts). A prompt the API refuses is left off for the rest
+ * of the recording, logged once.
+ *
  * Any trouble sends a chunk the chunked way (`fallback`): no key yet, a connection still opening or backing off after a
  * drop, a failed or late turn. An auth or model refusal, a connection that can't be made three times running, or errors
  * that keep coming switch the rest of the recording to the chunked transcriber, logged once. Logs never hold audio,
@@ -24,6 +36,16 @@ export { pcm16Base64, Upsampler }
 
 export const STREAM_MODEL = 'gpt-live-transcribe'
 export const REALTIME_URL = 'wss://api.openai.com/v1/realtime?intent=transcription'
+/**
+ * The longest chunk while streaming. A turn's final text comes back only when its chunk closes, so on a long sentence it
+ * came about 16 s after the line started with the 15 s cap chosen for chunked Whisper (which reads whole sentences better).
+ * At 8 s, cut at the quietest 100 ms of its last 2 s as before, a long sentence's first part is final about 8 s sooner.
+ */
+export const STREAM_MAX_CHUNK_MS = 8000
+/** a changed prompt goes to a connection at most this often */
+export const PROMPT_REFRESH_MS = 60_000
+/** the Realtime API refuses a prompt holding these */
+export const cleanPrompt = (text: string): string => text.replace(/[<>\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
 /** the Realtime API takes PCM16 at 24 kHz only */
 const OUT_RATE = 24000
 
@@ -64,6 +86,12 @@ type Opts = {
   connectTimeoutMs?: number
   /** how long a final waits for its turn to be known (the chunk usually is, already) */
   lookupMs?: number
+  /** the meeting's words for the transcription prompt (asr/index.ts promptOf), read at connect and as turns start; '' or none: no prompt */
+  prompt?: () => string
+  /** the least time between two prompts sent to one connection (default PROMPT_REFRESH_MS) */
+  promptRefreshMs?: number
+  /** the longest chunk (default STREAM_MAX_CHUNK_MS); the pipeline's chunker must be given the same (`maxChunkMs` below) */
+  maxChunkMs?: number
 }
 
 export type Streaming = {
@@ -76,6 +104,8 @@ export type Streaming = {
   close(): void
   /** for tests and the log: whether the recording still streams */
   fellBack(): FallbackReason | null
+  /** the longest chunk this stream cuts: the pipeline's chunker is given the same, so their chunks agree */
+  maxChunkMs: number
 }
 
 type Turn = {
@@ -86,6 +116,8 @@ type Turn = {
   startMs?: number
   endMs?: number
   itemId?: string
+  /** the prompt its connection had when it started, for the read-back guards */
+  prompt: string
   /** deltas so far */
   text: string
   final?: string
@@ -103,6 +135,9 @@ type Conn = {
   items: Map<string, Turn>
   up: Upsampler
   timer?: NodeJS.Timeout
+  /** the prompt last sent, and when */
+  prompt: string
+  promptAt: number
 }
 
 type TrackState = {
@@ -136,6 +171,15 @@ export function createOpenAIStreaming(o: Opts): Streaming {
   const finalTimeoutMs = o.finalTimeoutMs ?? 10_000
   const connectTimeoutMs = o.connectTimeoutMs ?? 10_000
   const lookupMs = o.lookupMs ?? 1000
+  const maxChunkMs = o.maxChunkMs ?? STREAM_MAX_CHUNK_MS
+  const promptRefreshMs = o.promptRefreshMs ?? PROMPT_REFRESH_MS
+  /** the API refused a prompt: none for the rest of the recording */
+  let promptOff = false
+  const promptNow = () => { if (promptOff || !o.prompt) return ''; try { return cleanPrompt(o.prompt() ?? '') } catch { return '' } }
+  const sessionUpdate = (prompt: string) => JSON.stringify({
+    type: 'session.update',
+    session: { type: 'transcription', audio: { input: { format: { type: 'audio/pcm', rate: OUT_RATE }, transcription: { model, ...(prompt ? { prompt } : {}) }, turn_detection: null } } },
+  })
 
   const tracks: Record<Track, TrackState> = {
     me: { conn: null, open: null, cut: [], preroll: [], nextTryAt: 0, lookups: [] },
@@ -181,13 +225,14 @@ export function createOpenAIStreaming(o: Opts): Streaming {
     if (!key) return null
     let ws: WsLike
     try { ws = makeWs(url, { Authorization: `Bearer ${key}` }) } catch { setupFailed(track); return null }
-    const c: Conn = { ws, ready: false, dead: false, queue: [], turns: [], items: new Map(), up: new Upsampler() }
+    const c: Conn = { ws, ready: false, dead: false, queue: [], turns: [], items: new Map(), up: new Upsampler(), prompt: '', promptAt: 0 }
     c.timer = setTimeout(() => { if (!c.ready && !c.dead) { shut(c); setupFailed(track) } }, connectTimeoutMs)
     ws.onopen = () => {
-      ws.send(JSON.stringify({
-        type: 'session.update',
-        session: { type: 'transcription', audio: { input: { format: { type: 'audio/pcm', rate: OUT_RATE }, transcription: { model }, turn_detection: null } } },
-      }))
+      c.prompt = promptNow()
+      c.promptAt = now()
+      // turns begun while it was opening are read with this prompt
+      for (const t of c.turns) t.prompt = c.prompt
+      ws.send(sessionUpdate(c.prompt))
     }
     ws.onmessage = (ev) => onEvent(track, c, ev.data)
     ws.onerror = () => { /* onclose follows */ }
@@ -255,6 +300,14 @@ export function createOpenAIStreaming(o: Opts): Streaming {
       case 'error': {
         const code = `${e.error?.code ?? ''} ${e.error?.type ?? ''}`
         const param = `${e.error?.param ?? ''}`
+        // the prompt refused (too long, a character it takes no): the session goes on without one
+        if (/prompt/i.test(param) && c.prompt) {
+          if (!promptOff) log('ole: the streaming session refused the transcription prompt; none for the rest of this recording')
+          promptOff = true
+          c.prompt = ''
+          try { c.ws.send(sessionUpdate('')) } catch { /* onclose follows */ }
+          return
+        }
         if (/api_key|auth|permission|insufficient_quota|billing/i.test(code)) return fallBack('auth')
         if (/model/i.test(code) || /model/i.test(param)) return fallBack('model')
         if (!c.ready) { shut(c); if (tracks[track].conn === c) tracks[track].conn = null; return setupFailed(track) }
@@ -287,10 +340,21 @@ export function createOpenAIStreaming(o: Opts): Streaming {
     sendOn(c, { type: 'input_audio_buffer.append', audio: pcm16Base64(c.up.push(samples)) })
   }
 
+  /** the meeting's words changed (someone joined, a name was fixed): sent before the next turn, at most once per promptRefreshMs */
+  const refreshPrompt = (c: Conn) => {
+    if (!c.ready || c.dead || now() - c.promptAt < promptRefreshMs) return
+    const p = promptNow()
+    if (p === c.prompt) return
+    c.prompt = p
+    c.promptAt = now()
+    sendOn(c, JSON.parse(sessionUpdate(p)))
+  }
+
   const startTurn = (track: Track): Turn => {
     const st = tracks[track]
     const conn = connFor(track)
-    const t: Turn = { track, conn, status: conn ? 'open' : 'lost', text: '', waiters: [] }
+    if (conn) refreshPrompt(conn)
+    const t: Turn = { track, conn, status: conn ? 'open' : 'lost', prompt: conn?.prompt ?? '', text: '', waiters: [] }
     if (conn) { conn.turns.push(t); conn.up.reset() }
     st.open = t
     for (const p of st.preroll) append(t, p)
@@ -336,10 +400,12 @@ export function createOpenAIStreaming(o: Opts): Streaming {
   }
 
   const emitted: Chunk[] = []
-  const cut = chunker((c) => emitted.push(c))
+  const cut = chunker((c) => emitted.push(c), undefined, undefined, { maxMs: maxChunkMs })
 
-  const lineOf = (c: Chunk, text: string): Line[] => {
-    const said = text.replace(/\s+/g, ' ').trim()
+  /** a streamed text as a line, less the prompt read back (the same guards as local Whisper's, asr/transcribe.ts) */
+  const lineOf = (c: Chunk, text: string, prompt = ''): Line[] => {
+    let said = text.replace(/\s+/g, ' ').trim()
+    if (prompt && said) { said = withoutPromptLabel(said, prompt); if (isPromptEcho(said, prompt)) said = '' }
     return said ? [{ track: c.track, startMs: c.startMs, endMs: c.startMs + Math.round(c.samples.length / 16), text: said }] : []
   }
 
@@ -350,7 +416,7 @@ export function createOpenAIStreaming(o: Opts): Streaming {
     if (opts?.partial) {
       if (fell) return o.fallback(c, opts)
       const t = tracks[c.track].open
-      return t && t.status === 'open' ? lineOf(c, t.text) : []
+      return t && t.status === 'open' ? lineOf(c, t.text, t.prompt) : []
     }
     let t = take(c.track, c)
     if (!t && !fell && !closed) {
@@ -371,7 +437,7 @@ export function createOpenAIStreaming(o: Opts): Streaming {
       if (late && !isDone(t)) { settle(t, 'lost'); turnFailed() }
     }
     if (!isDone(t)) return o.fallback(c)
-    return lineOf(c, t.final ?? '')
+    return lineOf(c, t.final ?? '', t.prompt)
   }
 
   return {
@@ -412,5 +478,6 @@ export function createOpenAIStreaming(o: Opts): Streaming {
       }
     },
     fellBack: () => fell,
+    maxChunkMs,
   }
 }

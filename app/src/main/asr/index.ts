@@ -364,7 +364,11 @@ export function hookTranscription(p: {
     else if (p.useOpenAI?.() && p.openai) {
       const chunked = createOpenAITranscriber(p.openai)
       // a live recording streams (#85), falling back to chunks; a saved one has no live view to hurry
-      if (!later && p.openai.streaming?.()) { stream = createOpenAIStreaming({ key: p.openai.key, fallback: chunked, ws: p.openai.ws }); transcribe = stream.transcribe }
+      if (!later && p.openai.streaming?.()) {
+        stream = createOpenAIStreaming({ key: p.openai.key, fallback: chunked, ws: p.openai.ws, prompt: promptOf }); transcribe = stream.transcribe
+        // Ole: decided once per recording, so the stream's and the pipeline's chunks agree even after a fallback to chunks
+        console.info('ASR', `streamed transcription: chunks of up to ${stream.maxChunkMs / 1000} s for this recording`)
+      }
       else transcribe = chunked
     }
     else {
@@ -517,7 +521,7 @@ export function hookTranscription(p: {
       }, emitReading: options?.save || !p.sendReading ? undefined : r => p.sendReading?.(r), holdMs: p.holdMs, extraWaitMs: p.extraWaitMs, onWarn: warnOnce,
         nameOf: (a, b) => p.store.meeting?.(id)?.source === 'audio-file' ? AUDIO_SPEAKER : options?.nameOf?.(a, b) ?? p.nameOf?.(id, a, b) ?? previousSpeaker(priorSegments,'them',a,b),
         respell: (t) => { const m = p.store.meeting?.(id); return m ? respell(t, meetingWords(m)) : t },
-        cleanMic: cleanMic && ((ms, x) => cleanMic.push(ms, x)) }) : null,
+        cleanMic: cleanMic && ((ms, x) => cleanMic.push(ms, x)), maxChunkMs: stream?.maxChunkMs }) : null,
     }
     if (s.speech) s.pipeline?.setQuickReads(false)
     // the speed check found no speech model that keeps up live here: the meeting is recorded, and the saved recording

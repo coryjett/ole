@@ -54,6 +54,8 @@ export function createPipeline(p: {
   cancelEcho?: () => Canceller | null
   /** the mic after the echo canceller, on meeting time: kept for listening back where the meeting had echo (cleanMic.ts) */
   cleanMic?: (ms: number, samples: Float32Array) => void
+  /** Ole: the longest chunk (chunker.ts, 15 s by default); a streamed recording's chunker cuts at the same length (index.ts) */
+  maxChunkMs?: number
 }) {
   const hold = p.holdMs ?? 2000
   const extraWait = p.extraWaitMs ?? EXTRA_WAIT_MS
@@ -237,7 +239,7 @@ export function createPipeline(p: {
       .catch((e) => { console.warn(`a quick reading of a ${t} chunk failed`, e); if (point) reading(t, c.startMs, end, point) })
       .finally(() => { lastPartialMs = Date.now() - t0; running[t] = false; pump(t) })
   }
-    const cut = chunker(queue, p.emitPartial ? partial : undefined, p.emitReading ? (c, point) => { if (c.track === 'them') partial(c, point) } : undefined)
+  const cut = chunker(queue, p.emitPartial ? partial : undefined, p.emitReading ? (c, point) => { if (c.track === 'them') partial(c, point) } : undefined, { maxMs: p.maxChunkMs })
   // their voice taken off the mic before it is cut into chunks; the echo detector above hears the mic as recorded
   const aec = createEchoCancel({ make: p.cancelEcho ?? aec3, offsetMs: () => echo.offsetMs(), out: (track, ms, samples) => {
     if (track === 'me' && p.cleanMic) { try { p.cleanMic(ms, samples) } catch (e) { console.error('keeping the mic without echo failed', e) } }

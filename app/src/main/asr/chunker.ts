@@ -4,6 +4,8 @@ import type { Track } from '../capture'
  * Cuts each track's audio into pieces of speech for the transcriber.
  * Whisper drops lines on long audio, so it only ever gets short pieces cut at pauses.
  * A chunk ends at 1 s of silence, or at 15 s, cut at the quietest 100 ms in its last 2 s.
+ * Ole: the 15 s cap is the default (DEFAULT_MAX_CHUNK_MS); a caller may give a shorter one (`maxMs`), as Ole's streamed
+ * transcription does, and the last 2 s are searched for the cut whatever the cap.
  * While someone keeps talking, the open chunk so far goes out as a partial every 0.8 s (shown at once, never saved).
  * Ole (#198): a live point (onLive) marks where the words so far are a line for the live call companion: a shorter pause
  * (LIVE_PAUSE_WINS) or a stretch of talk without one (LIVE_MAX_WINS). It only tells; chunks, and so the saved
@@ -22,7 +24,8 @@ const WIN = RATE / 10 // 100 ms
 /** 1 s: at 600 ms a room conversation came out as 1-2 s scraps, which whisper reads worse than whole sentences */
 const SILENCE_WINS = 10
 const KEEP_SILENCE_WINS = 2 // a little quiet at the end so the last word isn't clipped
-const MAX_WINS = 150
+/** Ole: the longest chunk unless the caller says otherwise; Whisper reads whole sentences of up to this better */
+export const DEFAULT_MAX_CHUNK_MS = 15_000
 const SEARCH_WINS = 20
 const MIN_VOICED_WINS = 3
 /**
@@ -48,14 +51,14 @@ const WARMUP_WINS = 20
 /** a jump in meeting time bigger than this is a pause or a restart, not the next frame */
 const GAP_MS = 200
 /**
- * partials: one every 0.8 s of an open chunk, once it holds 0.8 s of speech. Always the whole chunk (15 s at most): a reading
+ * partials: one every 0.8 s of an open chunk, once it holds 0.8 s of speech. Always the whole chunk (its cap at most): a reading
  * of only its end would cut a word in two at the edge, and whisper reads a 30 s window whatever it is given, so it costs little more.
  */
 const PARTIAL_EVERY_WINS = 8
 const PARTIAL_MIN_VOICED_WINS = 8
 /** Ole (#198): a live point after 0.6 s of quiet inside a chunk (a chunk itself waits 1 s) */
 export const LIVE_PAUSE_WINS = 6
-/** Ole (#198): a live point after 3 s of talk with no such pause (a chunk itself runs up to 15 s); 5 s before alpha.55 */
+/** Ole (#198): a live point after 3 s of talk with no such pause (a chunk itself runs up to its cap, 15 s by default); 5 s before alpha.55 */
 export const LIVE_MAX_WINS = 30
 export type LivePoint = 'pause' | 'max'
 
@@ -96,8 +99,12 @@ export function hasVoice(samples: Float32Array, history: number[]) {
   return rms > thresholdsOf(history, rms).voiced
 }
 
-/** onPartial: the open chunk so far, from its start; onLive (Ole, #198): the open chunk so far at a live point */
-export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => void, onLive?: (c: Chunk, why: LivePoint) => void) {
+/**
+ * onPartial: the open chunk so far, from its start; onLive (Ole, #198): the open chunk so far at a live point;
+ * opts.maxMs (Ole): the longest chunk, in whole 100 ms windows, at least the 2 s searched for the cut (default 15 s)
+ */
+export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => void, onLive?: (c: Chunk, why: LivePoint) => void, opts?: { maxMs?: number }) {
+  const maxWins = Math.max(SEARCH_WINS, Math.round((opts?.maxMs ?? DEFAULT_MAX_CHUNK_MS) / 100))
   const tracks: Record<Track, State> = {
     me: { next: null, rest: new Float32Array(0), open: null, winStart: 0, history: [] },
     them: { next: null, rest: new Float32Array(0), open: null, winStart: 0, history: [] },
@@ -144,7 +151,7 @@ export function chunker(onChunk: (c: Chunk) => void, onPartial?: (c: Chunk) => v
     if (onPartial && voiced && wins.length % PARTIAL_EVERY_WINS === 0 && wins.filter((v) => v.voiced).length >= PARTIAL_MIN_VOICED_WINS && !(track === 'me' && tracks.them.open)) {
       onPartial({ track, startMs: st.open.startMs, samples: join(wins), clearMs: wins.filter((v) => v.clear).length * 100 })
     }
-    if (wins.length >= MAX_WINS) {
+    if (wins.length >= maxWins) {
       // the quietest of the last 2 s; the first of equals, so a flat run cuts as early as it may
       let cut = wins.length - SEARCH_WINS
       for (let i = cut; i < wins.length; i++) if (wins[i].rms < wins[cut].rms) cut = i

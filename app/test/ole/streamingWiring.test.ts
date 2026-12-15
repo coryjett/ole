@@ -19,8 +19,8 @@ function fakeProc() {
   const proc: CaptureProc = { stdout: out, stdin, on: (e, fn) => { ev.on(e, fn); return proc }, kill: () => { ev.emit('exit', null, 'SIGKILL'); return true } }
   return {
     proc, exit: (code: number | null) => ev.emit('exit', code, null),
-    say: (track: 'me' | 'them', ms: number) => {
-      const all = Float32Array.from([...tone(1), ...new Float32Array(RATE * 1.5)])
+    say: (track: 'me' | 'them', ms: number, sec = 1) => {
+      const all = Float32Array.from([...tone(sec), ...new Float32Array(RATE * 1.5)])
       for (let i = 0; i < all.length; i += 1600) out.write(encodeFrame({ t: 'pcm', track, ms: ms + i / 16, samples: all.subarray(i, i + 1600) }))
     },
   }
@@ -34,10 +34,12 @@ class AutoWs implements WsLike {
   onerror: ((ev: unknown) => void) | null = null
   onclose: ((ev: { code?: number }) => void) | null = null
   static n = 0
+  static prompts: Array<string | undefined> = []
   constructor(public refuse = false) { setImmediate(() => { this.readyState = 1; this.onopen?.({}) }) }
   private reply(e: object) { setImmediate(() => this.onmessage?.({ data: JSON.stringify(e) })) }
   send(d: string) {
     const e = JSON.parse(d)
+    if (e.type === 'session.update') AutoWs.prompts.push(e.session.audio.input.transcription.prompt)
     if (e.type === 'session.update') this.reply(this.refuse ? { type: 'error', error: { type: 'invalid_request_error', code: 'invalid_api_key', message: 'no' } } : { type: 'session.updated', session: {} })
     if (e.type === 'input_audio_buffer.commit') {
       const id = `item_${AutoWs.n++}`
@@ -49,7 +51,7 @@ class AutoWs implements WsLike {
 }
 
 let store: Store
-beforeEach(() => { store = openStore(':memory:'); AutoWs.n = 0 })
+beforeEach(() => { store = openStore(':memory:'); AutoWs.n = 0; AutoWs.prompts = [] })
 const disposers: Array<() => void> = []
 afterEach(async () => { disposers.splice(0).forEach((d) => d()); await settleTranscription(2000); stopTranscriptionServer() })
 const meeting = (): Meeting => store.createMeeting({ title: 't', startedAt: 1, endedAt: null, eventId: null, app: null, attendees: [], state: 'recording' })
@@ -101,6 +103,18 @@ describe('OpenAI streaming in a live meeting (#85)', () => {
     expect(store.meeting(m.id)?.transcriptionPending).not.toBe(true)
   })
 
+  it('the stream gets the meeting\'s words as its transcription prompt', async () => {
+    const r = rig({ streaming: true })
+    const m = store.createMeeting({ title: 'Roadmap review', titleSource: 'calendar', startedAt: 1, endedAt: null, eventId: null, app: null, attendees: [{ name: 'Ana Lopez', email: 'ana@acme.com' }], state: 'recording' })
+    r.begin(m)
+    r.procs[0].say('them', 500)
+    await tick(100)
+    await r.stop(m)
+    expect(AutoWs.prompts[0]).toContain('Roadmap review.')
+    expect(AutoWs.prompts[0]).toContain('Ana Lopez')
+    expect(AutoWs.prompts[0]).toContain('Acme')
+  })
+
   it('a refused key: the meeting is still transcribed, in chunks', async () => {
     const r = rig({ streaming: true, refuse: true })
     const m = meeting()
@@ -135,6 +149,46 @@ describe('OpenAI streaming in a live meeting (#85)', () => {
     await r.stop(m)
     expect(store.segments(m.id).map((s) => s.text)).toEqual(['chunked 1'])
     expect(r.sockets).toHaveLength(0)
+  })
+
+  it('a streamed recording cuts a long monologue at 8 s on both sides: every line streamed, none uploaded', async () => {
+    const r = rig({ streaming: true })
+    const m = meeting()
+    r.begin(m)
+    r.procs[0].say('them', 500, 20)
+    await tick(200)
+    await r.stop(m)
+    const saved = store.segments(m.id)
+    expect(saved.length).toBeGreaterThanOrEqual(3)
+    for (const s of saved) expect(s.endMs - s.startMs).toBeLessThanOrEqual(8000)
+    expect(saved.every((s) => s.text.startsWith('streamed'))).toBe(true)
+    expect(r.uploads()).toBe(0)
+  })
+
+  it('a recording that falls back to chunks keeps the 8 s cut it started with', async () => {
+    const r = rig({ streaming: true, refuse: true })
+    const m = meeting()
+    r.begin(m)
+    r.procs[0].say('them', 500, 20)
+    await tick(200)
+    await r.stop(m)
+    const saved = store.segments(m.id)
+    expect(saved.length).toBeGreaterThanOrEqual(3)
+    for (const s of saved) expect(s.endMs - s.startMs).toBeLessThanOrEqual(8000)
+    expect(saved.every((s) => s.text.startsWith('chunked'))).toBe(true)
+  })
+
+  it('streaming off keeps the 15 s cut for the chunked transcriber', async () => {
+    const r = rig({ streaming: false })
+    const m = meeting()
+    r.begin(m)
+    r.procs[0].say('them', 500, 20)
+    await tick(200)
+    await r.stop(m)
+    const saved = store.segments(m.id)
+    expect(saved).toHaveLength(2)
+    expect(saved[0].endMs - saved[0].startMs).toBeGreaterThan(13_000)
+    expect(saved[0].endMs - saved[0].startMs).toBeLessThanOrEqual(15_000)
   })
 
   it('a saved recording is transcribed in chunks, never streamed', async () => {
