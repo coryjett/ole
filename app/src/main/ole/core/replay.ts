@@ -4,7 +4,7 @@ import { callKey, createBulletsEngine, EXCERPT_MATCH, generalTools, hasMatchedRe
 import { isLiveTool } from './tools'
 import type { LocalStore, OleBullet, OleCallTiming, OleTool, PreparedContext } from './types'
 import { classifyFailure, type FailureKind, type ReplayFixture, type ReplaySettings } from './replayFormat'
-import { createLatencyRecorder, timingLine } from './latency'
+import { createLatencyRecorder, timingLine, type CardPath } from './latency'
 import { createLiveLookup, LATE_TIMEOUT_MS, LIVE_TIMEOUT_MAX_MS, LIVE_TIMEOUT_MIN_MS, LIVE_TIMEOUT_MS, SLOW_RESULT } from './liveLookup'
 import { createToolBench, searchGroup } from './toolBench'
 import { createFinder, type Found, type LookupKind } from './finder'
@@ -123,7 +123,9 @@ export function stubChat(o: { latencyMs: number; timers: { set(fn: () => void, m
   now?: () => number
   skipped?: (name: string) => void
   /** each card the stub gives, and whether a lookup answered the turn it came from */
-  answered?: (text: string, fromLookup: boolean) => void }): ChatFn {
+  answered?: (text: string, fromLookup: boolean) => void
+  /** --stub-own: a recorded card about the user's own line is given too (the real model gives some; by default the stub gives only the other side's) */
+  own?: boolean }): ChatFn {
   let n = 0
   const usedPlans = new Set<StubPlan>(), usedMoments = new Set<number>(), usedCards = new Set<number>()
   let current: { plan: StubPlan | null; moments: Array<{ kind: string; subject: string; heard: string }> } = { plan: null, moments: [] }
@@ -149,7 +151,7 @@ export function stubChat(o: { latencyMs: number; timers: { set(fn: () => void, m
     if (calls.length) {
       reply = { content: null, tool_calls: calls.map((c, i) => ({ id: `stub_${n}_${step}_${i}`, type: 'function' as const, function: { name: c.name, arguments: JSON.stringify(c.arguments ?? {}) } })) }
     } else {
-      const theirs = parsed.filter(m => m[1].trim().toLowerCase() !== 'me').map(m => m[2])
+      const theirs = parsed.filter(m => o.own || m[1].trim().toLowerCase() !== 'me').map(m => m[2])
       // what the cards heard: the recorded cards whose line is here, else the newest line from the other side
       let heards: string[]
       if (o.cards) {
@@ -244,6 +246,16 @@ const offered = (names: string[], closedWorld?: readonly string[] | 'all'): OleT
 })
 
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean).length
+/** how much of the time to `until` the intervals cover (lookups of one round run together) */
+const unionMs = (spans: Array<[number, number]>, until: number) => {
+  let total = 0, end = -Infinity
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+    const lo = Math.max(a, end), hi = Math.min(b, until)
+    if (hi > lo) total += hi - lo
+    end = Math.max(end, b)
+  }
+  return total
+}
 const median = (xs: number[]) => {
   if (!xs.length) return 0
   const s = [...xs].sort((a, b) => a - b), m = s.length >> 1
@@ -258,7 +270,7 @@ const median = (xs: number[]) => {
 export type ReplayOptions = {
   chat?: ChatFn
   /** lookups: the stub asks the recorded lookups at the lines their turns were about (#198) */
-  stub?: { latencyMs?: number; lookups?: boolean }
+  stub?: { latencyMs?: number; lookups?: boolean; own?: boolean }
   settings?: ReplaySettings
   /**
    * lookups on the replay's clock (#198): how long each takes (replayLookups.ts lookupModel; default: the times the
@@ -272,7 +284,25 @@ export type ReplayOptions = {
    * closedWorld: which tools their server marked closed-world when the fixture does not say (default all)
    */
   proactive?: { rewriteMs?: number; closedWorld?: 'all' | 'none'; store?: boolean }
+  /** where each card's time went (scripts/ole-replay.mjs --breakdown): every turn and every Right now card, numbers only */
+  trace?: (e: ReplayTrace) => void
 }
+
+/** the line a card is about, as the trace sees it: when it was said and reached Ole, early or final, whose, how long */
+export type ReplayTraceLine = { startMs: number; arrivalMs: number; early: boolean; own: boolean; words: number
+  /**
+   * a final that replaced early lines: when the first of them reached Ole, and when the words the card heard had all
+   * reached Ole in them (null when the card heard nothing they hold); the rest of the line's time waited for its final
+   */
+  firstEarlyMs?: number; heardMs?: number | null }
+/**
+ * the replay's trace (--breakdown): a bullets turn from its start to its end; a Right now card with the line it is about
+ * and, for a turn's card, when that turn started and how much of the time to the card went on lookups (the rest is the
+ * model's), or for a proactive card, the lookup that found it (the rest is the rewrite). Never a line's or a card's text
+ */
+export type ReplayTrace =
+  | { kind: 'turn'; startMs: number; endMs: number; fast: boolean; ok: boolean; lookupMs: number }
+  | { kind: 'card'; path: CardPath; shownMs: number; about: ReplayTraceLine; startMs: number | null; lookupMs: number; modelMs: number }
 
 export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {}): Promise<ReplayReport> {
   const clock = virtualClock()
@@ -322,7 +352,7 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
   // a recorded slow answer is the slow text, not what the server said: a replay answers it as unrecorded
   const isSlowText = (r: string) => r.startsWith(SLOW_RESULT.slice(0, 30))
 
-  type Turn = { atMs: number; last: string | null; log?: Omit<TurnReport, 'atMs'>; fresh: OleBullet[]; answered: boolean }
+  type Turn = { atMs: number; last: string | null; log?: Omit<TurnReport, 'atMs'>; fresh: OleBullet[]; answered: boolean; looks: Array<[number, number]> }
   const turns: Turn[] = []
   let unrecordedTurns = 0, made = 0, unrecordedLookups = 0, callSeq = 0
   let modelCalls = 0, attempted = 0, benchedLookups = 0, cut = 0, benchFired = 0
@@ -358,7 +388,7 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
     ...(settings.benchKeepLastSearch !== false ? { group: searchGroup } : {}) })
   const stubLatency = Math.max(0, opts.stub?.latencyMs ?? STUB_LATENCY_MS)
   const { plans, unanchored } = opts.stub?.lookups ? stubPlans(fixture) : { plans: [], unanchored: 0 }
-  const stub = opts.chat ? null : opts.stub ? stubChat({ latencyMs: stubLatency, timers: clock.timers,
+  const stub = opts.chat ? null : opts.stub ? stubChat({ latencyMs: stubLatency, timers: clock.timers, ...(opts.stub.own ? { own: true } : {}),
     ...(opts.stub.lookups && fixture.turns.length ? { cards: recordedCards(fixture) } : {}),
     ...(opts.stub.lookups ? { plans, now: clock.now, skipped: (name: string) => { if (bench.benched(name)) benchedLookups++; else cut++ } } : {}),
     ...(opts.proactive ? { moments: recordedMoments(fixture) } : {}),
@@ -366,7 +396,7 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
   const chat: ChatFn = async (req) => {
     const last = req.messages.at(-1)
     modelCalls++
-    if (last?.role === 'user') turns.push({ atMs: clock.now(), last: null, fresh: [], answered: false })
+    if (last?.role === 'user') turns.push({ atMs: clock.now(), last: null, fresh: [], answered: false, looks: [] })
     const p = opts.chat ? opts.chat(req) : stub ? stub(req) : recorded(req)
     if (opts.chat) { pending.add(p); void p.finally(() => pending.delete(p)).catch(() => {}) }
     const reply = await p
@@ -410,7 +440,9 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
   const callTool: CallToolFn = async (name, argsJson, o) => {
     made++
     const turn = turns.at(-1)
+    const asked = clock.now()
     const result = await callLive(name, argsJson, o)
+    turn?.looks.push([asked, clock.now()])
     if (turn && answeredWith(result)) turn.answered = true
     return result
   }
@@ -418,6 +450,19 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
   // time to card as session.ts measures it (#198): the call starts at 0 on the replay's clock
   const latency = createLatencyRecorder()
   const arrivals = new Map<TranscriptLine, number>()
+  const lineInfo = new Map<TranscriptLine, { early: boolean; words: number }>()
+  /** the early lines each final replaced, with when each reached Ole */
+  const earlyOf = new Map<TranscriptLine, Array<{ line: TranscriptLine; at: number }>>()
+  const traceLine = (l: TranscriptLine, heard?: string): ReplayTraceLine => {
+    const out: ReplayTraceLine = { startMs: l.startMs, arrivalMs: arrivals.get(l) ?? l.startMs, early: lineInfo.get(l)?.early ?? false,
+      own: l.speaker.trim().toLowerCase() === 'me', words: lineInfo.get(l)?.words ?? words(l.text) }
+    const parts = (earlyOf.get(l) ?? []).slice().sort((a, b) => a.at - b.at)
+    if (!parts.length) return out
+    out.firstEarlyMs = parts[0].at
+    out.heardMs = null
+    if (heard) for (let k = 1; k <= parts.length; k++) if (overlap(heard, parts.slice(0, k).map(p => p.line.text).join(' ')) >= EXCERPT_MATCH) { out.heardMs = parts[k - 1].at; break }
+    return out
+  }
   const saidAt = (l: TranscriptLine) => { const came = arrivals.get(l); return came === undefined ? l.startMs : Math.min(l.startMs, came) }
   const engine = createBulletsEngine({
     chat,
@@ -433,8 +478,12 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
       if (!about) return
       const shown = clock.now(), came = arrivals.get(about)
       latency.card(shown - saidAt(about), came === undefined ? null : shown - came, !!b.act, turn.fast ? 'fast' : 'turn')
+      if (opts.trace && b.act) {
+        const t = turns.at(-1), start = t?.atMs ?? shown, look = unionMs(t?.looks ?? [], shown)
+        opts.trace({ kind: 'card', path: turn.fast ? 'fast' : 'turn', shownMs: shown, about: traceLine(about, b.heard), startMs: start, lookupMs: look, modelMs: Math.max(0, shown - start - look) })
+      }
     },
-    onTurn: t => latency.turn(t),
+    onTurn: t => { latency.turn(t); const end = clock.now(); opts.trace?.({ kind: 'turn', startMs: end - t.ms, endMs: end, fast: t.fast, ok: t.ok, lookupMs: t.lookupMs }) },
     now: clock.now,
     timers: clock.timers,
     tools: callTools,
@@ -475,11 +524,18 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
    * anything else goes to the finder
    */
   const storeFound = new Map<string, Found>()
+  /** the proactive lookups' times, for the trace: the one a card came from is the last to end before it, after its line came */
+  const finds: Array<{ startMs: number; endMs: number }> = []
   const find = async (q: { kind: LookupKind; query: string; quick?: boolean }): Promise<Found> => {
     const key = `${q.kind}\0${q.query.replace(/\s+/g, ' ').trim()}`
     const kept = storeFound.get(key)
-    if (kept) { latency.lookup('cached'); return { ...kept, cached: true } }
-    if (!matched || !model.storeHit(q.query)) return finder.find(q)
+    if (kept) { latency.lookup('cached'); finds.push({ startMs: clock.now(), endMs: clock.now() }); return { ...kept, cached: true } }
+    if (!matched || !model.storeHit(q.query)) {
+      const f = { startMs: clock.now(), endMs: Number.POSITIVE_INFINITY }
+      finds.push(f)
+      try { return await finder.find(q) } finally { f.endMs = clock.now() }
+    }
+    finds.push({ startMs: clock.now(), endMs: clock.now() })
     latency.lookup('made')
     latency.tier('local')
     const found: Found = { kind: q.kind, query: q.query, hits: [{ from: 'local', name: 'store__record', argsJson: '{}', server: 'on file', tool: 'record',
@@ -499,6 +555,11 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
       proCards.push(card)
       const shown = clock.now(), came = arrivals.get(about)
       latency.card(shown - saidAt(about), came === undefined ? null : shown - came, true, 'proactive')
+      if (opts.trace) {
+        const from = came ?? saidAt(about)
+        const f = finds.filter(x => x.endMs <= shown && x.startMs >= from).at(-1) ?? null
+        opts.trace({ kind: 'card', path: 'proactive', shownMs: shown, about: traceLine(about), startMs: f?.startMs ?? null, lookupMs: f ? f.endMs - f.startMs : 0, modelMs: f ? shown - f.endMs : 0 })
+      }
       return true
     },
     names: callNames,
@@ -529,12 +590,14 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
     await clock.advanceTo(ev.at, settle)
     const { line, at } = ev.early ? early[ev.i] : finals[ev.i]
     arrivals.set(line, ev.at)
+    lineInfo.set(line, { early: ev.early, words: words(line.text) })
     if (at !== null) latency.heard(ev.at - line.startMs, ev.early ? 'partial' : 'final')
     const own = line.speaker.trim().toLowerCase() === 'me'
     if (!own && !/^(?:them|you)$/i.test(line.speaker.trim())) speakers.add(line.speaker)
     if (ev.early) { pushed.add(ev.i); engine.push(line, { early: true }); proactive?.push(line, false, { early: true }) }
     else {
       const replaced = finals[ev.i].replaces.filter(j => pushed.has(j)).map(j => early[j].line)
+      if (opts.trace) earlyOf.set(line, finals[ev.i].replaces.filter(j => pushed.has(j)).map(j => ({ line: early[j].line, at: early[j].at ?? early[j].line.startMs })))
       for (const j of finals[ev.i].replaces) pushed.delete(j)
       if (replaced.length) engine.replace(replaced, line)
       else engine.push(line)
@@ -679,7 +742,11 @@ export type ReplayArgs = { json: boolean; live: boolean; stub: number | null; st
   /** --grid <spec> (replayLookups.ts parseGridSpec) and how many rows each table shows */
   grid: string | null; gridTop: number
   /** --compare: check each fixture against its call's live timing line in this log (default the app's main.log) */
-  compare: string | null }
+  compare: string | null
+  /** --breakdown: where the time went for the slow Right now cards (above p75), per call */
+  breakdown: boolean
+  /** --stub-own: the stub also gives the recorded cards about the user's own lines */
+  stubOwn: boolean }
 
 /** the app's own log, where a call's end-of-call timing line is (#198) */
 export const APP_LOG = '~/Library/Application Support/Ole/logs/main.log'
@@ -690,12 +757,12 @@ export const APP_LOG = '~/Library/Application Support/Ole/logs/main.log'
  * lines flow), --tools-max, --live-timeout and --quick-timeout <ms>, --bench off|<ms or 2m>|keep; lookups (#198):
  * --lookup-latency <tool=p50:p95[,timeoutRate[,hit]];...|@profile.json>, --profile <name>=<spec|@file>, --seed <n>,
  * --lookup-hit <0..1>, --store-hit <0..1,...> (one per fixture), --rewrite-latency <ms>, --bullets-only (no proactive path, no recorded lookups in the stub);
- * --grid <spec|default> with --grid-top <n>; --compare (the app's main.log) or --compare-log <path>. A value after a
+ * --grid <spec|default> with --grid-top <n>; --stub-own (the stub cards the user's own lines too); --breakdown (the slow cards' time, part by part); --compare (the app's main.log) or --compare-log <path>. A value after a
  * space or an "=".
  */
 export function parseReplayArgs(argv: string[]): ReplayArgs | { error: string } {
   const out: ReplayArgs = { json: false, live: false, stub: null, stale: null, settings: {}, files: [], latency: [], profiles: {}, seed: 1, hit: null, proactive: true,
-    rewriteMs: null, storeHit: null, grid: null, gridTop: 15, compare: null }
+    rewriteMs: null, storeHit: null, grid: null, gridTop: 15, compare: null, breakdown: false, stubOwn: false }
   type NumberKey = 'minIntervalMs' | 'fastMinMs' | 'fastEarlyMinMs' | 'fastEarlyPerMinute' | 'toolsMax' | 'liveTimeoutMs' | 'quickTimeoutMs'
   const numbers: Record<string, NumberKey> = { '--min-interval': 'minIntervalMs', '--fast-min': 'fastMinMs', '--fast-early-min': 'fastEarlyMinMs',
     '--fast-cap': 'fastEarlyPerMinute', '--tools-max': 'toolsMax', '--live-timeout': 'liveTimeoutMs', '--quick-timeout': 'quickTimeoutMs' }
@@ -735,6 +802,8 @@ export function parseReplayArgs(argv: string[]): ReplayArgs | { error: string } 
     else if (flag === '--bullets-only') out.proactive = false
     else if (flag === '--grid') { const v = value(); if (!v?.trim()) return { error: '--grid takes a spec, or default' }; out.grid = v.trim() }
     else if (flag === '--grid-top') { const v = ms(value()); if (!v) return { error: '--grid-top takes a number' }; out.gridTop = v }
+    else if (flag === '--breakdown') out.breakdown = true
+    else if (flag === '--stub-own') { out.stubOwn = true; stub = true }
     else if (flag === '--compare') out.compare = APP_LOG
     else if (flag === '--compare-log') { const v = value(); if (!v?.trim()) return { error: '--compare-log takes the log\'s path' }; out.compare = v.trim() }
     else return { error: `unknown flag ${flag}` }
