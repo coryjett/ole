@@ -27,8 +27,8 @@ export type FakeServer = {
   port: number
   /** the https address Ole is given; the app's fetch is pointed at this server instead (pointFetchAt) */
   base: string
-  /** every request, in order: method, path and parsed JSON body */
-  requests: Array<{ method: string; path: string; body: unknown }>
+  /** every request, in order: method, path, parsed JSON body and the Authorization header it carried */
+  requests: Array<{ method: string; path: string; body: unknown; auth?: string }>
   googleEvents: GoogleEvent[]
   /**
    * with `manyCards`, how many bullets turns answer at once (0.1.6: a spec scrolls between them); a later turn's reply
@@ -124,7 +124,7 @@ export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCar
     const raw = await readBody(req)
     let body: unknown = null
     try { body = raw ? JSON.parse(raw) : null } catch { body = raw }
-    requests.push({ method: req.method ?? 'GET', path: url.pathname, body })
+    requests.push({ method: req.method ?? 'GET', path: url.pathname, body, ...(req.headers.authorization ? { auth: req.headers.authorization } : {}) })
     if (url.pathname === '/v1/models') return json(res, 200, { object: 'list', data: [{ id: 'fake-model', object: 'model' }] })
     if (url.pathname === '/v1/chat/completions') {
       const chat = (body ?? {}) as Chat

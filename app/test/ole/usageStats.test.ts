@@ -335,7 +335,7 @@ describe('usage stats: the allowlist', () => {
     const local = callEnded({ durationMs: 60_000, bullets: [], timing: undefined, servers: 0, tools: 0, providers: providers({ assistant: 'local', transcription: 'local' }), ...none })
     expect(local.properties).toMatchObject({ duration_bucket: 'under_5m', card_count: 0, card_p50_ms: 0, right_now_count: 0, lookup_timeouts: 0,
       model_p50_ms: 0, model_p95_ms: 0, lookup_p50_ms: 0, lookup_p95_ms: 0, first_card_ms: null, pin_count: 0, go_deeper_count: 0, ask_count: 0, briefing_status: 'none', chat_model: 'local', prepare_model: 'local', transcribe_model: 'local' })
-    const custom = callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 1, tools: 3, providers: providers({ assistant: 'custom', customModel: '', prepareOn: 'local' }), ...none })
+    const custom = callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 1, tools: 3, providers: providers({ assistant: 'custom', customModel: '', customKeySource: 'key', customKeyCommand: '', customKeyRefreshSec: 60, prepareOn: 'local' }), ...none })
     expect(custom.properties).toMatchObject({ assistant_mode: 'custom', chat_model: 'default', prepare_model: 'local' })
     expect(callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 0, tools: 0, providers: providers({ assistant: 'custom', customModel: 'my model/with spaces' }), ...none }).properties.chat_model).toBe('other')
     expect(() => validateUsage(custom as never)).not.toThrow()

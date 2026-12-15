@@ -51,6 +51,7 @@ import { askFakeNotifications, chatMeetings, fakeAccess, fakeDownloadDeps, fakeH
 import { createPermissions } from './permissions'
 import { hookPreferences, onboardingShowing } from './preferences'
 import { hookOleSecrets, readSecret } from './ole/yogurt/secrets'
+import { providerKeysFor } from './ole/yogurt/providerKeys'
 import { hookOleProviders, providersOf } from './ole/yogurt/providers'
 import { createOpenAIModel } from './ole/yogurt/openaiModel'
 import { hookOle, testServer } from './ole/yogurt/session'
@@ -1136,6 +1137,8 @@ app.whenReady().then(() => {
     key: () => custom() ? (readSecret(settingsFile, 'custom') ?? '') : readSecret(settingsFile, 'openai'),
     model: () => custom() ? (oleProviders().customModel || 'default') : oleProviders().openaiChatModel,
     baseUrl: () => custom() ? oleProviders().customBaseUrl : 'https://api.openai.com/v1',
+    // the Custom server's key through Ole's one getter: saved, or from the person's command (fetched before it expires)
+    auth: () => custom() ? providerKeysFor(settingsFile).custom : undefined,
   })
   const onOpenAI = () => oleProviders().assistant !== 'local'
   const model: typeof localModel = {

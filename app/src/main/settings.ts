@@ -113,6 +113,10 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   olePrepareModel?: string
   oleCustomBaseUrl?: string
   oleCustomModel?: string
+  /** Ole: the Custom server's key from a command (ole/core/keyCommand.ts): the source, the command (never a key), seconds between runs */
+  oleCustomKeySource?: 'key' | 'command'
+  oleCustomKeyCommand?: string
+  oleCustomKeyRefreshSec?: number
   olePrepareOn?: 'assistant' | 'local'
   /** Ole: the person picked these providers themselves; the OpenAI key never changes them (#10) */
   oleTranscriptionChosen?: boolean

@@ -25,6 +25,19 @@ export class OpenAIError extends Error {
 /** some proxies in front of self-hosted servers block default client user agents (#17) */
 export const OLE_USER_AGENT = 'Ole (+https://github.com/coryjett/ole)'
 
+/**
+ * Where a request's key comes from when it is not a fixed string (keyCommand.ts, providerKeys.ts): get() gives the key
+ * to send now ('' for none); after a 401 or 403, refresh() gives a fresh one, or null when there is nothing fresher (a
+ * fixed key). report() hears how the server took it: KEY_REFUSED_403 after a refused retry, null after a success.
+ */
+export type KeyAuth = { get(): Promise<string>; refresh(): Promise<string | null>; report?(problem: string | null): void }
+
+/** a server that answers 403 looks the same whether the key is wrong or a VPN is off: Ole names neither */
+export const KEY_REFUSED_403 = "The server refused the key (403). If it needs a VPN, check that you're connected."
+export const KEY_REFUSED_401 = 'The server rejected the key (401)'
+
+const isCustomBase = (baseUrl?: string) => !!baseUrl && baseUrl.replace(/\/+$/, '') !== OPENAI_BASE_URL
+
 /** OpenAI needs a key; a custom server (another baseUrl) may run without one (#17) */
 export const needKey = (key: string | null | undefined, baseUrl?: string): string => {
   if (key?.trim()) return key.trim()
@@ -42,7 +55,10 @@ export const reason = async (res: Response, key: string): Promise<string> => {
 }
 
 type Request = {
-  key: string; model: string; baseUrl?: string; fetch?: typeof fetch; signal?: AbortSignal
+  key: string
+  /** the key from a getter instead of `key`: read per request, refreshed and retried once on a 401 or 403 */
+  auth?: KeyAuth
+  model: string; baseUrl?: string; fetch?: typeof fetch; signal?: AbortSignal
   messages: OpenAIMessage[]; stream: boolean; maxTokens?: number; temperature?: number; tools?: unknown[]; response_format?: unknown
   /** false: leave reasoning_effort out (a model that does not take it, see postSampled) */
   reasoning?: boolean
@@ -58,8 +74,12 @@ type Request = {
 const refusesEffort = new Set<string>()
 const effortKey = (r: Pick<Request, 'baseUrl' | 'model'>) => `${r.baseUrl ?? OPENAI_BASE_URL}\0${r.model}`
 
-/** POST /chat/completions; a refused request rejects with a readable OpenAIError */
-async function post(r: Request): Promise<Response> {
+/**
+ * POST /chat/completions; a refused request rejects with a readable OpenAIError. With `auth`, the key is read for this
+ * request, and a 401 or 403 gets a fresh key and one retry
+ */
+async function post(r: Request, retried = false): Promise<Response> {
+  const key = r.auth ? await r.auth.get() : r.key
   const body: Record<string, unknown> = { model: r.model, stream: r.stream, messages: r.messages }
   if (r.maxTokens) body.max_completion_tokens = r.maxTokens
   if (r.temperature !== undefined) body.temperature = r.temperature
@@ -71,13 +91,18 @@ async function post(r: Request): Promise<Response> {
   if (r.response_format !== undefined) body.response_format = r.response_format
   const res = await (r.fetch ?? fetch)(`${(r.baseUrl ?? OPENAI_BASE_URL).replace(/\/+$/, '')}/chat/completions`, {
     method: 'POST',
-    headers: { ...(r.key ? { Authorization: `Bearer ${r.key}` } : {}), 'Content-Type': 'application/json', 'User-Agent': OLE_USER_AGENT },
+    headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}), 'Content-Type': 'application/json', 'User-Agent': OLE_USER_AGENT },
     body: JSON.stringify(body),
     signal: r.signal,
   })
-  if (res.ok) return res
+  if (res.ok) { r.auth?.report?.(null); return res }
+  if ((res.status === 401 || res.status === 403) && r.auth && !retried) {
+    if (await r.auth.refresh() !== null) { res.body?.cancel().catch(() => {}); return post(r, true) }
+  }
+  if (res.status === 403 && isCustomBase(r.baseUrl)) { r.auth?.report?.(KEY_REFUSED_403); throw new OpenAIError(KEY_REFUSED_403, 403) }
+  if (res.status === 401 && isCustomBase(r.baseUrl)) { r.auth?.report?.(KEY_REFUSED_401); throw new OpenAIError(KEY_REFUSED_401, 401) }
   if (res.status === 401) throw new OpenAIError('OpenAI rejected the API key', 401)
-  const why = await reason(res, r.key)
+  const why = await reason(res, key)
   throw new OpenAIError(`OpenAI request failed (${res.status})${why ? `: ${why}` : ''}`, res.status)
 }
 
@@ -137,7 +162,7 @@ async function readStream(res: Response, onToken: (text: string) => void, signal
  * host's notes model needs; the temperature and reasoning fallbacks of postSampled apply.
  */
 export async function openaiText(o: {
-  key: string; model: string; baseUrl?: string; fetch?: typeof fetch; signal?: AbortSignal
+  key: string; auth?: KeyAuth; model: string; baseUrl?: string; fetch?: typeof fetch; signal?: AbortSignal
   messages: OpenAIMessage[]; maxTokens?: number; temperature?: number; onToken: (text: string) => void
 }): Promise<string> {
   const { onToken, ...rest } = o
@@ -221,13 +246,15 @@ async function readMessageStream(res: Response, onDelta: (text: string) => void,
  */
 export async function openaiChat(o: {
   key: string | null; model: string; messages: OpenAIMessage[]; tools?: unknown[]; response_format?: unknown
+  /** the key from a getter (the Custom server, providerKeys.ts); `key` is ignored then */
+  auth?: KeyAuth
   maxTokens?: number; temperature?: number; signal?: AbortSignal; fetch?: typeof fetch; baseUrl?: string
   onDelta?: (text: string) => void
   /** a short live request (#198): reasoning_effort 'none' even without tools, see Request.fast */
   fast?: boolean
 }): Promise<OpenAIMessage> {
   const { onDelta, ...rest } = o
-  const key = needKey(o.key, o.baseUrl)
+  const key = o.auth ? '' : needKey(o.key, o.baseUrl)
   if (onDelta) {
     let res: Response | null = null
     try { res = await postSampled({ ...rest, key, stream: true }) } catch (e) {

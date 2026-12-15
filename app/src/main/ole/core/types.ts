@@ -28,6 +28,12 @@ export type OleProviders = {
   customBaseUrl: string;
   /** the model asked of the Custom server for Prepare, bullets and summaries */
   customModel: string;
+  /** where the Custom server's key comes from: the saved key, or a command that prints one (keyCommand.ts) */
+  customKeySource: 'key' | 'command';
+  /** that command: a program path and its arguments, split without a shell; '' until set */
+  customKeyCommand: string;
+  /** how often a key from the command that is not a JWT is fetched again, in seconds (a JWT follows its exp) */
+  customKeyRefreshSec: number;
   /** where Prepare runs: with the Assistant (OpenAI or Custom server), or on the Mac's own model (#5); live bullets never run locally */
   prepareOn: 'assistant' | 'local';
   /** keep Ole's windows out of screen sharing and screenshots while a call records (#51, #61); off unless turned on */
@@ -248,6 +254,8 @@ export type OleLiveState = {
   blocked: string | null
   /** enabled MCP servers Ole couldn't use for this briefing or call, and why (#33) */
   unavailable: Array<{ name: string; reason: string }>
+  /** the Custom server's key isn't working: its command failed, or the server refused the key (providerKeys.ts); absent on older states */
+  keyProblem?: string | null
   /** the briefing has a matched record (#126); absent from a state sent before it existed */
   matched?: boolean
   /** who the matched briefing is for: the matched record, else the focus or meeting title it was prepared for (#138) */

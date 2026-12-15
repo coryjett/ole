@@ -35,6 +35,10 @@ export type OleSettingsApi = {
   /** the Custom server's models and a reachability and key check (#17) */
   customModels(): Promise<import('../../../main/ole/core/openaiTest').OpenAIModels>
   testCustom(): Promise<import('../../../main/ole/core/openaiTest').OpenAITestResult>
+  /** runs the Custom server's key command now: whether it gave a key and how long it is, never the key */
+  testKeyCommand?(): Promise<import('../../../main/ole/core/keyCommand').KeyTest>
+  /** the key command's last run, and what Home says about the key (a failed command, a refused key) */
+  keyCommandStatus?(): Promise<import('../../../main/ole/core/keyCommand').KeyStatus & { problem: string | null }>
   adoptOpenAI(): Promise<{ switched: Array<'transcription' | 'assistant'>; providers: OleProviders }>
   /** undo the switch (undo: true also keeps Local as the person's choice), or put it back when the key is removed */
   revertOpenAI(undo: boolean): Promise<{ reverted: Array<'transcription' | 'assistant'>; providers: OleProviders }>
@@ -299,9 +303,81 @@ export function CallRows({ hideWhileSharing, autoPrepare, autoPrepareLead, trayM
 
 type OpenAIModelList = Awaited<ReturnType<OleSettingsApi['openaiModels']>>
 
+const KEY_SOURCES: Array<['key' | 'command', string]> = [['key', 'Key'], ['command', 'Get the key from a command']]
+
+type KeyTestResult = Awaited<ReturnType<NonNullable<OleSettingsApi['testKeyCommand']>>>
+type KeyStatusNow = Awaited<ReturnType<NonNullable<OleSettingsApi['keyCommandStatus']>>>
+
+/** what a key command's Test says: only that it worked, the key's length and when it expires, never the key */
+export const keyTestText = (r: KeyTestResult): string => !r.ok ? r.error
+  : `Got a key (${r.length} characters${r.expiresInSec !== undefined ? `, expires in ${r.expiresInSec >= 120 ? `${Math.round(r.expiresInSec / 60)} min` : `${Math.max(0, r.expiresInSec)} s`}` : ''})`
+
+/** the status line under the command: its last run, or why the key isn't working */
+export const keyStatusLine = (s: KeyStatusNow | null): string => !s ? 'Not run yet'
+  : s.problem ?? (s.state === 'ok' ? `Working: the last key was ${s.length} characters` : s.state === 'failed' ? (s.error ?? "Couldn't get a key from your command") : 'Not run yet')
+
+/**
+ * The Custom server's key from a command: the program and its arguments (split without a shell, ~ is the home folder),
+ * how often a key that isn't a JWT is fetched again, and a Test that shows only the key's length
+ */
+export function KeyCommandRows({ api, providers, disabled, patch, serverTest }: {
+  api: Pick<OleSettingsApi, 'testKeyCommand' | 'keyCommandStatus'>; providers: OleProviders; disabled: boolean; patch: (p: Partial<OleProviders>) => void
+  serverTest: { button: ReactNode; badge: ReactNode }
+}) {
+  const [cmd, setCmd] = useState(providers.customKeyCommand)
+  const [every, setEvery] = useState(String(providers.customKeyRefreshSec))
+  const [result, setResult] = useState<KeyTestResult | null>(null)
+  const [status, setStatus] = useState<KeyStatusNow | null>(null)
+  const [testing, setTesting] = useState(false)
+  useEffect(() => setCmd(providers.customKeyCommand), [providers.customKeyCommand])
+  useEffect(() => setEvery(String(providers.customKeyRefreshSec)), [providers.customKeyRefreshSec])
+  const loadStatus = () => void api.keyCommandStatus?.().then(setStatus, () => {})
+  useEffect(loadStatus, [providers.customKeyCommand])
+  const run = async () => {
+    setTesting(true); setResult(null)
+    try { setResult(await api.testKeyCommand!()) } catch { setResult({ ok: false, error: 'Test failed' }) } finally { setTesting(false); loadStatus() }
+  }
+  const saved = providers.customKeyCommand
+  const unsaved = cmd.trim() !== '' && cmd.trim() !== saved
+  const seconds = Number(every)
+  const everyOk = Number.isInteger(seconds) && seconds >= 5 && seconds <= 3600
+  const failing = !!status && (!!status.problem || status.state === 'failed')
+  return <>
+    <div className="settings-row">
+      <div className="settings-row-copy" style={{ flex: 1, minWidth: 0 }}>
+        <label htmlFor="ole-custom-key-command" className="settings-label">Key command</label>
+        <p className="settings-description">A program and its arguments, run without a shell. It must print only the key. Ole keeps the key in memory and runs the command again before the key expires.</p>
+        <input id="ole-custom-key-command" data-testid="ole-custom-key-command" value={cmd} disabled={disabled} spellCheck={false} autoComplete="off" maxLength={1000}
+          placeholder="~/bin/key-helper token --audience models"
+          onChange={(e) => setCmd(e.target.value)} onBlur={() => { if (cmd.trim() !== saved) patch({ customKeyCommand: cmd.trim() }) }}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+          style={{ display: 'block', width: '100%', height: 32, marginTop: 8, padding: '0 10px', boxSizing: 'border-box', border: '1px solid var(--line)', borderRadius: 6, background: 'var(--bg)', color: 'var(--ink)', fontSize: 13, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }} />
+        {unsaved && <p role="alert" className="settings-description" style={{ color: '#ff6b6b' }}>Not saved: check that every quote is closed.</p>}
+        <p data-testid="ole-custom-key-status" role={failing ? 'alert' : 'status'} className="settings-description" style={{ marginTop: 6, ...(failing ? { color: '#ff6b6b' } : {}) }}>{saved ? keyStatusLine(status) : 'Not set'}</p>
+        {result && <TestBadge testId="ole-custom-key-result" ok={result.ok} text={keyTestText(result)} />}
+        {serverTest.badge}
+      </div>
+      <div className="flex shrink-0 flex-col items-end gap-2" style={{ marginTop: 28 }}>
+        <button data-testid="ole-custom-key-test" className="workspace-button" disabled={testing || disabled || !saved} onClick={() => void run()}>{testing ? 'Running…' : 'Test command'}</button>
+        {serverTest.button}
+      </div>
+    </div>
+    <div className="settings-row">
+      <div className="settings-row-copy">
+        <label htmlFor="ole-custom-key-refresh" className="settings-label">Run it again every</label>
+        <p className="settings-description">Seconds, for a key that isn't a JWT (5 to 3600). A JWT is renewed 60 seconds before it expires. A key the server refuses is renewed at once.</p>
+        {!everyOk && <p role="alert" className="settings-description" style={{ color: '#ff6b6b' }}>Use a whole number from 5 to 3600.</p>}
+      </div>
+      <input id="ole-custom-key-refresh" data-testid="ole-custom-key-refresh" type="number" min={5} max={3600} step={1} value={every} disabled={disabled}
+        onChange={(e) => setEvery(e.target.value)} onBlur={() => { if (everyOk && seconds !== providers.customKeyRefreshSec) patch({ customKeyRefreshSec: seconds }) }}
+        className="settings-name-field" style={{ width: 90 }} />
+    </div>
+  </>
+}
+
 /** Assistant = Custom server (#17): any OpenAI-compatible server the person runs: its address, key, model and a Test */
 export function CustomServerRows({ api, providers, status, saveKey, disabled, patch }: {
-  api: Pick<OleSettingsApi, 'customModels' | 'testCustom'>; providers: OleProviders; status?: { set: boolean; masked: string }
+  api: Pick<OleSettingsApi, 'customModels' | 'testCustom' | 'testKeyCommand' | 'keyCommandStatus'>; providers: OleProviders; status?: { set: boolean; masked: string }
   saveKey: (name: SecretName, value: string) => Promise<boolean>; disabled: boolean; patch: (p: Partial<OleProviders>) => void
 }) {
   const [url, setUrl] = useState(providers.customBaseUrl)
@@ -309,10 +385,14 @@ export function CustomServerRows({ api, providers, status, saveKey, disabled, pa
   const [result, setResult] = useState<OpenAITest | null>(null)
   const [testing, setTesting] = useState(false)
   useEffect(() => setUrl(providers.customBaseUrl), [providers.customBaseUrl])
-  useEffect(() => { if (providers.customBaseUrl) void api.customModels().then(setModels, () => setModels(null)) }, [providers.customBaseUrl, status?.set, status?.masked])
+  useEffect(() => { if (providers.customBaseUrl) void api.customModels().then(setModels, () => setModels(null)) }, [providers.customBaseUrl, status?.set, status?.masked, providers.customKeySource, providers.customKeyCommand])
   const run = async () => {
     setTesting(true); setResult(null)
     try { setResult(await api.testCustom()) } catch { setResult({ ok: false, error: 'Test failed' }) } finally { setTesting(false) }
+  }
+  const serverTest = {
+    button: <button data-testid="ole-custom-test" className="workspace-button" disabled={testing || !providers.customBaseUrl} onClick={() => void run()}>{testing ? 'Testing…' : providers.customKeySource === 'command' ? 'Test server' : 'Test'}</button>,
+    badge: result && <TestBadge testId="ole-custom-result" ok={!!result.ok} text={result.ok ? `Connected${models?.ok ? `: ${models.chat.length} ${models.chat.length === 1 ? 'model' : 'models'}` : ''}` : (result.error || 'Test failed')} />,
   }
   const options = models?.ok ? ['', ...models.chat] : ['']
   const value = options.includes(providers.customModel) ? providers.customModel : providers.customModel
@@ -328,17 +408,22 @@ export function CustomServerRows({ api, providers, status, saveKey, disabled, pa
         {url.trim() && !/^https:\/\/[^\s]+$/.test(url.trim()) && <p role="alert" className="settings-description" style={{ color: '#ff6b6b' }}>Use an https address.</p>}
       </div>
     </div>
-    <div className="settings-row">
-      <div className="settings-row-copy">
-        <label htmlFor="ole-key-custom" className="settings-label">Custom server key</label>
-        <p data-testid="ole-key-custom-status" className="settings-description">{status?.set ? `Saved: ${status.masked}` : 'Not set (fine if your server needs none)'}</p>
-        {result && <TestBadge testId="ole-custom-result" ok={!!result.ok} text={result.ok ? `Connected${models?.ok ? `: ${models.chat.length} ${models.chat.length === 1 ? 'model' : 'models'}` : ''}` : (result.error || 'Test failed')} />}
-      </div>
-      <div className="flex shrink-0 flex-col items-end gap-2">
-        <KeyFields name="custom" label="Custom server key" status={status} save={saveKey} />
-        <button data-testid="ole-custom-test" className="workspace-button" disabled={testing || !providers.customBaseUrl} onClick={() => void run()}>{testing ? 'Testing…' : 'Test'}</button>
-      </div>
-    </div>
+    <ChoiceRow id="ole-custom-key-source" label="Custom server key" choices={KEY_SOURCES} value={providers.customKeySource} disabled={disabled}
+      description="Paste a key, or have Ole run a command that prints a fresh one (for a server that only takes short-lived keys)."
+      onChange={(v) => patch({ customKeySource: v })} />
+    {providers.customKeySource === 'command'
+      ? <KeyCommandRows api={api} providers={providers} disabled={disabled} patch={patch} serverTest={serverTest} />
+      : <div className="settings-row">
+        <div className="settings-row-copy">
+          <label htmlFor="ole-key-custom" className="settings-label">Key</label>
+          <p data-testid="ole-key-custom-status" className="settings-description">{status?.set ? `Saved: ${status.masked}` : 'Not set (fine if your server needs none)'}</p>
+          {serverTest.badge}
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-2">
+          <KeyFields name="custom" label="Custom server key" status={status} save={saveKey} />
+          {serverTest.button}
+        </div>
+      </div>}
     <div className="settings-row">
       <div className="settings-row-copy">
         <label htmlFor="ole-custom-model" className="settings-label">Custom server model</label>

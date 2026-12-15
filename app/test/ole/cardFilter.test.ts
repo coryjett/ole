@@ -204,7 +204,7 @@ describe('the drops are counted: the timing line and usage stats', () => {
     expect(savedTiming({ dropped: { titles: 'x' } })).toBeUndefined()
   })
   it('call_ended carries title_cards_dropped and logistics_cards_dropped, and passes the schema', () => {
-    const providers = { assistant: 'openai', transcription: 'openai', openaiChatModel: 'm', openaiPrepareModel: 'm', openaiTranscribeModel: 't', customModel: '', prepareOn: 'assistant' } as unknown as OleProviders
+    const providers = { assistant: 'openai', transcription: 'openai', openaiChatModel: 'm', openaiPrepareModel: 'm', openaiTranscribeModel: 't', customModel: '', customKeySource: 'key', customKeyCommand: '', customKeyRefreshSec: 60, prepareOn: 'assistant' } as unknown as OleProviders
     const e = callEnded({ durationMs: 60_000, bullets: [], timing: { dropped: { titles: 3, logistics: 2 } }, servers: 1, tools: 2, providers, firstCardMs: null, goDeeper: 0, asks: 0, briefing: 'ready' })
     expect(e.properties).toMatchObject({ title_cards_dropped: 3, logistics_cards_dropped: 2 })
     expect(() => validateUsage(e as never)).not.toThrow()

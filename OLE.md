@@ -16,6 +16,19 @@ With Transcription on OpenAI, a live call streams each track over the Realtime A
 
 The chunked path defaults to `gpt-transcribe` (#89). OpenAI shuts down `whisper-1` and the `gpt-4o-*-transcribe` models on 2027-02-26 (one `gpt-4o-mini-transcribe` snapshot on 2026-12-01); a saved setting that names one reads as `gpt-transcribe`, is saved that way on the next settings write, and Settings > Ole says so once under Transcription model. The table is `core/transcribeModels.ts`. Safety net: OpenAI's docs don't confirm that `gpt-transcribe` accepts `response_format=json` on `/audio/transcriptions`, so when a `gpt-transcribe` chunk is refused with 400 or 404 and the error body says the model or a parameter isn't supported (`error.code` `model_not_found` or `unsupported_*`, or `error.param` `model` or `response_format`; #111), the chunked transcriber (`yogurt/openaiTranscribe.ts`) sends that chunk once more with `gpt-4o-mini-transcribe` (served until 2027-02-26) and uses it for the rest of that recording, logging one line with the status only. The refused body is read and dropped, and the key is read again for the retry. Any other 400 or 404 is reported as before, and a 401, 429 or 5xx never triggers it.
 
+## Key from a command
+
+For an OpenAI-compatible server that only takes short-lived credentials, Settings > Ole > Assistant > Custom server > Custom server key can be "Get the key from a command" instead of a pasted key. The command is a program and its arguments, for example `~/.local/bin/key-helper token --audience models`. It must print only the key on stdout.
+
+- **Run safely.** The line is split into argv without a shell (`core/keyCommand.ts`, `parseCommand`): single and double quotes group words, a leading unquoted `~` is the home folder, and `;`, `|`, `&&`, `$` and backticks are plain arguments. It runs with `execFile`, a 15 s timeout, a 64 KB output cap and the person's own environment without the app's variables.
+- **In memory only.** The key is never written to disk, settings, logs, usage stats or error text. The log gets one line: whether it worked, the key's length, when it runs next, and stderr's first line with the key and anything key-shaped taken out.
+- **Renewed before it expires.** A JWT is fetched again 60 s before its `exp`; any other key every N seconds ("Run it again every", 60 by default, 5 to 3600). One run at a time: concurrent requests share it. A 401 or 403 gets a fresh key and one retry.
+- **One getter.** Prepare, live cards, Ask, the notes after a call, the model list and both Test buttons read the Custom server's key through `core/providerKeys.ts`. Transcription keeps OpenAI's own key and is not affected.
+- **When it fails.** A command that fails, times out or prints nothing makes the Custom server unavailable: Settings and Home say "Couldn't get a key from your command" with the reason, and live cards pause as for any failed model call. A server that keeps answering 403 shows "The server refused the key (403). If it needs a VPN, check that you're connected."
+- **Test command** runs it and shows only whether it gave a key, its length and, for a JWT, when it expires.
+
+The OpenAI provider keeps its fixed key. A gateway in front of OpenAI models goes in as a Custom server: it takes any https base URL and lists every model the gateway serves. Live transcription stays on OpenAI's Realtime WebSocket with the saved OpenAI key, since the Realtime URL is not under the base URL a gateway serves.
+
 ## Fork rules
 
 - Tracking fork: Yogurt is the `upstream` remote. Never rewrite its history.

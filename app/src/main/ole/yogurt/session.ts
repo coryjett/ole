@@ -6,6 +6,7 @@ import type { OleHost } from '../core/host'
 import type { Meeting } from '../core/meetingSource'
 import type { RecordedCall } from '../core/turnRecorder'
 import type { ExportSegment } from '../core/replayExport'
+import { providerKeysFor } from './providerKeys'
 import { createOleSession, type OleSession } from '../core/session'
 import { errorForLog } from '../core/logSafe'
 import { dirname, join } from 'node:path'
@@ -77,6 +78,8 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
   const host: OleHost = {
     settings: fileSettings(d.file),
     secrets: fileSecrets(d.file),
+    // the Custom server's key, saved or from a command, shared with Settings and the notes model
+    keys: providerKeysFor(d.file),
     send: d.send,
     notify: d.notify,
     notes: { read: d.notes, append: d.appendNotes },

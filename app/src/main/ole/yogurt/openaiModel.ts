@@ -3,10 +3,11 @@
 // next one without a restart. The client itself is host-agnostic (core/openai.ts); this is the Yogurt seam.
 import type { Llm } from '../../notes/enhance'
 import type { NotesModel } from '../../notes/model'
-import { needKey, OPENAI_CONTEXT, openaiText, type OpenAIMessage } from '../core/openai'
+import { needKey, OPENAI_CONTEXT, openaiText, type KeyAuth, type OpenAIMessage } from '../core/openai'
 
 /** Yogurt's notes model surface, answered by OpenAI. Embeddings stay local. */
-export function createOpenAIModel(o: { key: () => string | null; model: () => string; fetch?: typeof fetch; baseUrl?: string | (() => string) }): NotesModel {
+/** auth: the key from a getter for this job (the Custom server's, saved or from a command, core/providerKeys.ts); key is then only checked */
+export function createOpenAIModel(o: { key: () => string | null; model: () => string; fetch?: typeof fetch; baseUrl?: string | (() => string); auth?: () => KeyAuth | undefined }): NotesModel {
   const baseUrl = () => typeof o.baseUrl === 'function' ? o.baseUrl() : o.baseUrl
   return {
     async llm(signal?: AbortSignal): Promise<Llm> {
@@ -21,7 +22,7 @@ export function createOpenAIModel(o: { key: () => string | null; model: () => st
             ...(opts?.before ?? []).map((content, i): OpenAIMessage => ({ role: i % 2 ? 'assistant' : 'user', content })),
             { role: 'user', content: prompt },
           ]
-          return openaiText({ key, model: o.model(), baseUrl: baseUrl(), fetch: o.fetch, signal, messages, maxTokens: opts?.maxTokens, temperature: opts?.temperature, onToken })
+          return openaiText({ key, auth: o.auth?.(), model: o.model(), baseUrl: baseUrl(), fetch: o.fetch, signal, messages, maxTokens: opts?.maxTokens, temperature: opts?.temperature, onToken })
         },
       }
     },

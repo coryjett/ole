@@ -9,12 +9,22 @@ import { liveTimeoutOf } from './liveLookup'
 import { defaultSecretNames, isSecretName, secretNamesFrom, secretStatus, SERVER_ID } from './secrets'
 import { listOpenAIModels, testOpenAI } from './openaiTest'
 import type { OleProviders, SecretName } from './types'
+import { createProviderKeys, type ProviderKeys } from './providerKeys'
 
-export function providerHandlers(d: { settings: SettingsStore; secrets: SecretStore; onChange?: (p: OleProviders) => void }) {
+export function providerHandlers(d: { settings: SettingsStore; secrets: SecretStore; onChange?: (p: OleProviders) => void; keys?: ProviderKeys }) {
   const providers = () => providersOf(d.settings.get())
+  // the Custom server's key, saved or from a command (providerKeys.ts): the one getter every Custom server request uses
+  const keys = d.keys ?? createProviderKeys({ settings: d.settings, secrets: d.secrets })
   return {
     get: () => providers(),
-    set: (patch: unknown) => { const next = setProviders(d.settings, patch); if (patch && typeof patch === 'object' && !Array.isArray(patch)) d.onChange?.(next); return next },
+    set: (patch: unknown) => {
+      const before = providers()
+      const next = setProviders(d.settings, patch)
+      // a key from another command, or no command now: the one in memory goes
+      if (before.customKeySource !== next.customKeySource || before.customKeyCommand !== next.customKeyCommand) keys.forget()
+      if (patch && typeof patch === 'object' && !Array.isArray(patch)) d.onChange?.(next)
+      return next
+    },
     openaiTest: () => {
       const p = providers()
       return testOpenAI({ key: d.secrets.read('openai'), chatModel: p.openaiChatModel, transcribeModel: p.openaiTranscribeModel })
@@ -26,13 +36,17 @@ export function providerHandlers(d: { settings: SettingsStore; secrets: SecretSt
     customModels: () => {
       const p = providers()
       if (!p.customBaseUrl) return { ok: false, error: 'Add the server address first', chat: [], transcribe: [] }
-      return listOpenAIModels({ key: d.secrets.read('custom'), baseUrl: p.customBaseUrl })
+      return listOpenAIModels({ key: null, auth: keys.custom, baseUrl: p.customBaseUrl })
     },
     customTest: () => {
       const p = providers()
       if (!p.customBaseUrl) return { ok: false, error: 'Add the server address first' }
-      return testOpenAI({ key: d.secrets.read('custom'), baseUrl: p.customBaseUrl, chatModel: p.customModel, transcribeModel: '' })
+      return testOpenAI({ key: null, auth: keys.custom, baseUrl: p.customBaseUrl, chatModel: p.customModel, transcribeModel: '' })
     },
+    // the key command's own Test: runs it and says whether it gave a key and how long it is, never the key
+    customKeyTest: () => keys.test(),
+    /** the command's last run and what Home would say, for Settings' status line */
+    customKeyStatus: () => ({ ...keys.status(), problem: keys.problem() }),
   }
 }
 

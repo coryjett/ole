@@ -6,9 +6,10 @@ import { TRANSCRIBE_SUCCESSOR, migrateTranscribeModel } from './transcribeModels
 import { retentionDaysOf } from './accountStore'
 import { inRange, RETENTION_DAYS, RETENTION_DAYS_RANGE } from './limits'
 import { cleanTerms } from './terms'
+import { cleanCommand, KEY_REFRESH_DEFAULT_SEC, KEY_REFRESH_RANGE } from './keyCommand'
 
 /** as read from a file that may have been edited by hand: any string */
-type OleProviderSettings = Omit<OleSettings, 'oleTranscription' | 'oleAssistant' | 'olePrepareOn'> & {
+type OleProviderSettings = Omit<OleSettings, 'oleTranscription' | 'oleAssistant' | 'olePrepareOn' | 'oleCustomKeySource'> & {
   oleTranscription?: string
   oleAssistant?: string
   oleTranscribeModel?: string
@@ -16,6 +17,9 @@ type OleProviderSettings = Omit<OleSettings, 'oleTranscription' | 'oleAssistant'
   olePrepareModel?: string
   oleCustomBaseUrl?: string
   oleCustomModel?: string
+  oleCustomKeySource?: string
+  oleCustomKeyCommand?: string
+  oleCustomKeyRefreshSec?: number
   oleWarmupInstructions?: string
   olePrepareOn?: string
 }
@@ -30,6 +34,9 @@ export const PROVIDER_DEFAULTS: OleProviders = {
   openaiPrepareModel: 'gpt-5.6-terra',
   customBaseUrl: '',
   customModel: '',
+  customKeySource: 'key',
+  customKeyCommand: '',
+  customKeyRefreshSec: KEY_REFRESH_DEFAULT_SEC,
   prepareOn: 'assistant',
   warmupInstructions: '',
   hideWhileSharing: false,
@@ -56,6 +63,10 @@ export function isValidBaseUrl(v: string): boolean {
   if (v.length > 300 || /\s/.test(v)) return false
   try { const u = new URL(v); return u.protocol === 'https:' && !u.username && !u.password } catch { return false }
 }
+
+/** a whole number of seconds from 5 to 3600, else null */
+const refreshSecOf = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isInteger(v) && v >= KEY_REFRESH_RANGE.min && v <= KEY_REFRESH_RANGE.max ? v : null
 
 function isValidModelName(v: string): boolean {
   if (v.length === 0 || v.length > 100) return false
@@ -102,6 +113,10 @@ export function providersOf(s: OleSettings): OleProviders {
   // '' means whatever the server serves (sent as 'default'); a single-model server ignores the name anyway
   const customModel = isValidModelName(cm) ? cm : PROVIDER_DEFAULTS.customModel
 
+  const customKeySource = settings.oleCustomKeySource === 'command' ? 'command' as const : 'key' as const
+  const customKeyCommand = cleanCommand(settings.oleCustomKeyCommand) ?? ''
+  const customKeyRefreshSec = refreshSecOf(settings.oleCustomKeyRefreshSec) ?? PROVIDER_DEFAULTS.customKeyRefreshSec
+
   const prepareOn = settings.olePrepareOn === 'local' ? 'local' as const : 'assistant' as const
 
   const openaiStreaming = s.oleTranscribeStreaming !== false
@@ -117,7 +132,7 @@ export function providersOf(s: OleSettings): OleProviders {
   const productTerms = cleanTerms(s.oleProductTerms, 'product')
   const competitorTerms = cleanTerms(s.oleCompetitorTerms, 'competitor')
 
-  return { transcription, assistant, openaiTranscribeModel, transcribeModelSwitched, openaiStreaming, openaiChatModel, openaiPrepareModel, warmupInstructions, customBaseUrl, customModel, prepareOn, hideWhileSharing, autoPrepare, trayMeetingName, autoPrepareLead, prefetchRetentionDays, productTerms, competitorTerms }
+  return { transcription, assistant, openaiTranscribeModel, transcribeModelSwitched, openaiStreaming, openaiChatModel, openaiPrepareModel, warmupInstructions, customBaseUrl, customModel, customKeySource, customKeyCommand, customKeyRefreshSec, prepareOn, hideWhileSharing, autoPrepare, trayMeetingName, autoPrepareLead, prefetchRetentionDays, productTerms, competitorTerms }
 }
 
 export function setProviders(store: SettingsStore, patch: unknown): OleProviders {
@@ -162,6 +177,14 @@ export function setProviders(store: SettingsStore, patch: unknown): OleProviders
     if (url === '' || isValidBaseUrl(url)) settingsPatch.oleCustomBaseUrl = url
   }
   if ('customModel' in p && typeof p.customModel === 'string' && (p.customModel.trim() === '' || isValidModelName(p.customModel.trim()))) settingsPatch.oleCustomModel = p.customModel.trim()
+  // the key command: a source switch, the command line (it must split into argv; '' clears it), the refresh interval
+  if ('customKeySource' in p && (p.customKeySource === 'key' || p.customKeySource === 'command')) settingsPatch.oleCustomKeySource = p.customKeySource === 'key' ? undefined : 'command'
+  if ('customKeyCommand' in p && typeof p.customKeyCommand === 'string') {
+    const cmd = p.customKeyCommand.trim()
+    if (cmd === '') settingsPatch.oleCustomKeyCommand = undefined
+    else { const clean = cleanCommand(cmd); if (clean) settingsPatch.oleCustomKeyCommand = clean }
+  }
+  if ('customKeyRefreshSec' in p && refreshSecOf(p.customKeyRefreshSec) !== null) settingsPatch.oleCustomKeyRefreshSec = p.customKeyRefreshSec === KEY_REFRESH_DEFAULT_SEC ? undefined : p.customKeyRefreshSec
   if ('prepareOn' in p && (p.prepareOn === 'local' || p.prepareOn === 'assistant')) settingsPatch.olePrepareOn = p.prepareOn
   if ('openaiPrepareModel' in p) {
     const model = typeof p.openaiPrepareModel === 'string' ? p.openaiPrepareModel.trim() : ''

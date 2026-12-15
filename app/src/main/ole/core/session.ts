@@ -43,6 +43,7 @@ import { competitorTermsOf, createProactive, urgentKey, type Proactive } from '.
 import { narrowForPrepare, type WarmupPrompt } from './tools'
 import type { CallToolFn, TranscriptLine } from './bullets'
 import type { LocalEntry } from './types'
+import { createProviderKeys } from './providerKeys'
 
 /** tools older than this are gathered again before the meeting source uses them (#98) */
 const TOOLS_FRESH_MS = 10 * 60_000
@@ -313,6 +314,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
    */
   const accountOf = (): string | null => hasMatchedRecord(prepared) ? (prepared?.records?.[0]?.trim() || null) : null
 
+  /** the Custom server's key, saved or from a command: read per request through this one getter (providerKeys.ts) */
+  const keys = host.keys ?? createProviderKeys({ settings: host.settings, secrets: host.secrets })
+  keys.onChange(() => send())
   /** the Mac's own model for Prepare (#5), handed over once Yogurt's notes queue exists */
   let local: LocalRun | null = null
   /** why live context is off, or null when it can run: it needs the Assistant on OpenAI with a key, or a Custom server (#11, #17) */
@@ -321,6 +325,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     if (p.assistant === 'local') return 'Prepare and live context use OpenAI or your own server, with your MCP servers. Set Assistant to OpenAI or Custom server in Settings > Ole.'
     if (p.assistant === 'openai' && !openaiKey()) return 'Add an OpenAI key in Settings > Ole to prepare for calls.'
     if (p.assistant === 'custom' && !p.customBaseUrl) return 'Add the Custom server address in Settings > Ole to prepare for calls.'
+    if (p.assistant === 'custom' && p.customKeySource === 'command' && !p.customKeyCommand) return 'Add the key command for the Custom server in Settings > Ole to prepare for calls.'
     return null
   }
   /** why Prepare is off: on the local model only before a call and once it is ready (#5), otherwise as live context */
@@ -334,7 +339,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     // open questions and commitments of the call on now (#82)
     const memory = summarizer?.memory() ?? EMPTY_MEMORY
     return {
-    meetingId, preparing, error, bullets, answers, blocked: blocked(), unavailable,
+    meetingId, preparing, error, bullets, answers, blocked: blocked(), unavailable, keyProblem: keys.problem(),
     openQuestions: memory.openQuestions, commitments: memory.commitments, directions, corrections,
     // the Live tab's call in a nutshell (#198), from the same running summary
     decisions: memory.decisions ?? [], answeredQuestions: memory.answeredQuestions ?? [], keyStatements: memory.keyStatements ?? [],
@@ -378,7 +383,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   /** where chat goes: OpenAI, or the person's OpenAI-compatible server (#17); read per request so Settings apply at once */
   const endpoint = (role: 'live' | 'prepare') => {
     const p = providersOf(host.settings.get())
-    if (p.assistant === 'custom') return { key: host.secrets.read('custom') ?? '', baseUrl: p.customBaseUrl, model: p.customModel || 'default' }
+    if (p.assistant === 'custom') return { key: '', auth: keys.custom, baseUrl: p.customBaseUrl, model: p.customModel || 'default' }
     return { key: openaiKey(), model: role === 'prepare' ? p.openaiPrepareModel : p.openaiChatModel }
   }
   const chat: ChatFn = (req) => openaiChat({ ...endpoint('live'), ...req })

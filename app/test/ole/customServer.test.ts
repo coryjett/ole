@@ -52,6 +52,18 @@ describe('Custom server (#17)', () => {
     setProviders(file, { customBaseUrl: 'https://models.example.com/v1' })
     expect((await handlers.get('ole:state')!({}) as { blocked: string | null }).blocked).toBeNull()
   })
+  it('a key from a command: blocked until the command is set; a failing command is on Home as keyProblem (core/providerKeys.ts)', async () => {
+    setProviders(file, { assistant: 'custom', customBaseUrl: 'https://models.example.com/v1', customKeySource: 'command' })
+    hookOle({ file, send: () => {} })
+    const state = async () => await handlers.get('ole:state')!({}) as { blocked: string | null; keyProblem?: string | null }
+    expect((await state()).blocked).toContain('key command')
+    setProviders(file, { customKeyCommand: '/no/such/ole-key-helper token' })
+    expect(await state()).toMatchObject({ blocked: null, keyProblem: null })
+    const { providerKeysFor } = await import('../../src/main/ole/yogurt/providerKeys')
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    await expect(providerKeysFor(file).custom.get()).rejects.toThrow("Couldn't get a key from your command: the program was not found")
+    expect((await state()).keyProblem).toBe("Couldn't get a key from your command: the program was not found")
+  })
   it('Settings shows the address, key, Test and a model picker with Server default', () => {
     const providers = { ...providersOf({}), assistant: 'custom' as const, customBaseUrl: 'https://models.example.com/v1' }
     const html = renderToStaticMarkup(createElement(CustomServerRows, { api: { customModels: async () => ({ ok: true, chat: [], transcribe: [] }), testCustom: async () => ({ ok: true }) }, providers, saveKey: async () => true, disabled: false, patch: () => {} }))

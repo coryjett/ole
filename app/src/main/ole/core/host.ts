@@ -22,6 +22,12 @@ export type OleSettings = {
   olePrepareModel?: string
   oleCustomBaseUrl?: string
   oleCustomModel?: string
+  /** the Custom server's key from a command (keyCommand.ts); unset is the saved key */
+  oleCustomKeySource?: 'key' | 'command'
+  /** the command: a program path and arguments, never a key; unset until set */
+  oleCustomKeyCommand?: string
+  /** seconds between runs for a key that is not a JWT; 60 unless set */
+  oleCustomKeyRefreshSec?: number
   olePrepareOn?: 'assistant' | 'local'
   oleTranscriptionChosen?: boolean
   oleAssistantChosen?: boolean
@@ -94,6 +100,8 @@ export type MeetingFiles = {
 export type OleHost = {
   settings: SettingsStore
   secrets: SecretStore
+  /** the Custom server's key, saved or from a command (providerKeys.ts); made from settings and secrets when left out */
+  keys?: import('./providerKeys').ProviderKeys
   /** live state out to the host's UI, on every change */
   send(state: OleLiveState): void
   /** a system notification (a server stopped working, a briefing is ready) */
