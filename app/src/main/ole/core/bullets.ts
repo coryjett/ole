@@ -88,12 +88,15 @@ export const BULLETS_SYSTEM = [
   'You help the user during a live call by surfacing short context bullets they can glance at.',
   'Reply with JSON only: {"bullets":[{"text":"...","source":"...","heard":"...","quote":"...","act":true,"type":"asked"}]}.',
   '"act": true only when the bullet is actionable for the user right now: it changes what they should say next because it answers a question just asked, flags a risk or blocker, contradicts something just said, or is an open issue on the topic being discussed. Leave it out for useful background.',
-  '"type", with "act" only: "asked" when the other side just asked something and this is the answer or where to find it; "say" for a fact, proof point or doc worth saying at this moment; "watch" for a competitor mention, an objection, a risk or a promise just made; "next" for a gap in what we know about them that the user should ask about next.',
+  '"type", with "act" only: "asked" only when the other side asked a question in the new part of this call\'s transcript and this is the answer or where to find it (a question from a past call is never "asked"); "say" for a fact, proof point or doc worth saying at this moment; "watch" for a competitor mention, an objection, a risk or a promise just made; "next" for a gap in what we know about them that the user should ask about next.',
   '"url": the source\'s web address exactly as it appears in the prepared context or a tool result (an issue, docs page, tracker or record); leave it out when there is none. Never make one up.',
   '"heard": the few words from the conversation this bullet answers, copied exactly (under 12 words). "quote": a short excerpt copied exactly from the prepared context or tool result the fact came from (under 25 words).',
   'Give 0 to 2 NEW bullets. Fewer is better: only what the people on the call do not already know.',
   'Each bullet is a headline the user can read mid-sentence: 10 words at most, the fact first, no advice verbs (assess, consider, relate, connect, note that). Good: "Same 429s at a fintech, fixed in 2.3". Bad: "Consider relating the rate limiting discussion to the earlier fintech case". Detail belongs in heard and quote.',
   'Never restate, summarise or comment on what is being said in the call; the user just heard it. "Transcript" is never a source.',
+  'A bullet states a fact from a record: what was asked, decided or promised, a number, a date, a status. A record\'s title or name alone (a past call\'s title and date, a document\'s name) is never a bullet; when a past call or record matters, say what in it matters now.',
+  'Scheduling and availability from other calls (a hard stop, someone being out, a reschedule, time zones, meeting times) are never bullets.',
+  'Write the fact as a whole short line; never copy an excerpt that a search cut mid-sentence, and never start or end a bullet with "...".',
   'Every bullet must cite the record its fact came from, the way the prepared context or the tool result names it, for example "ticket #4821", "call notes, 12 Nov", "issue #412" or "product docs". Copy the source the prepared context gives for that fact. A section heading of the prepared context (such as "Who" or "Open items"), "prepared context" and a bare tool name are never sources. With no real source, give no bullet. Never invent facts.',
   'Never repeat or rephrase an earlier bullet.',
   'Other organizations and people the tools mention stay anonymous unless they are part of this meeting: describe them by kind and size, for example "a large financial services company".',
@@ -320,9 +323,10 @@ export function parseBulletItem(item: unknown): ParsedBullet | null {
   const source = typeof o.source === 'string' ? o.source.trim() : ''
   if (!text || !source) return null
   // backstop for a wordy model: a bullet is a headline (#40)
-  const short = clip(text.replace(/\s+/g, ' '), BULLET_MAX)
+  // a search's cut excerpt copied as it was ("...named (e.g., Acme...") reads whole (0.1.6)
+  const short = clip(wholeLine(text), BULLET_MAX)
   const heard = typeof o.heard === 'string' ? clip(o.heard.trim().replace(/^["“]|["”]$/g, ''), 100) : ''
-  const quote = typeof o.quote === 'string' ? clip(o.quote.trim().replace(/^["“]|["”]$/g, ''), 160) : ''
+  const quote = typeof o.quote === 'string' ? clip(wholeLine(o.quote.trim().replace(/^["“]|["”]$/g, '')), 160) : ''
   const url = typeof o.url === 'string' && /^https:\/\/[^\s"<>]{3,500}$/.test(o.url.trim()) ? o.url.trim() : ''
   // a card's type only on an actionable bullet, and only one Ole knows (#198)
   const rawType = typeof o.type === 'string' ? o.type.trim().toLowerCase() : ''
@@ -440,7 +444,8 @@ export function restatesCall(text: string, spoken: string): boolean {
 
 // moved to ./callKey (#198) so the local store can use it without importing the engine
 import { callKey } from './callKey'
-import { trimDangling } from './wholeText'
+import { trimDangling, wholeLine } from './wholeText'
+import { isLogistics, titleOnly, titlesIn } from './cardFilter'
 export { callKey }
 
 /**
@@ -586,6 +591,29 @@ export function fastTrigger(text: string, known: Set<string>, already: Set<strin
 /** the user's own track: only the other side's lines bring a turn forward (#79) */
 const isOwnLine = (speaker: string) => speaker.trim().toLowerCase() === 'me'
 
+/**
+ * Whether a They just asked card answers a question heard now (0.1.6): the other side asked one in this turn's new
+ * lines, and the card's verified "heard", when it has one, is from such a question. A card from a past call's lookup
+ * that answers nothing asked now is not They just asked
+ */
+export function askedNow(heard: string | undefined, lines: readonly TranscriptLine[]): boolean {
+  const asked = lines.filter(l => !isOwnLine(l.speaker) && isQuestion(l.text))
+  if (!asked.length) return false
+  return !heard || asked.some(l => overlap(heard, l.text) >= EXCERPT_MATCH)
+}
+
+/** why a card was dropped before it showed (0.1.6): only a record's title, or only scheduling from another call */
+export type CardDrop = 'title' | 'logistics'
+
+/**
+ * A card that states no fact (0.1.6, cardFilter.ts), or null to keep it: its text is only a record's title or name from
+ * the lookups' results (or a bare "Title (date)" while one listed records), or only scheduling and availability
+ */
+export function cardDrop(text: string, results: readonly string[]): CardDrop | null {
+  if (isLogistics(text)) return 'logistics'
+  return titleOnly(text, titlesIn(results)) ? 'title' : null
+}
+
 /** the pinned bullets as a notes section, so the summary and the notes keep them (#54); '' when none */
 export function pinnedNotes(bullets: OleBullet[]): string {
   const pinned = bullets.filter(b => b.pinned).sort((a, b) => a.at - b.at)
@@ -656,6 +684,11 @@ export function createBulletsEngine(opts: {
    * else the line that brought the turn forward, else the newest line the turn took. Never one about the user's own line
    */
   onMoments?: (moments: Array<{ kind: LookupKind; subject: string; line: TranscriptLine }>) => void
+  /**
+   * a card dropped before it showed (0.1.6): only a record's title, or only scheduling from another call. The text is
+   * for the replay's own report; the app counts the kind only and never logs the text
+   */
+  onDrop?: (kind: CardDrop, text: string) => void
 }): BulletsEngine {
   const now = opts.now ?? Date.now
   const timers = opts.timers ?? { set: (fn: () => void, ms: number): unknown => setTimeout(fn, ms), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) }
@@ -788,7 +821,7 @@ export function createBulletsEngine(opts: {
         { role: 'user', content: `Card: ${b.text}\nIts source: ${b.source}\n\nThe lookup's result:\n${late.slice(0, 8000)}` },
       ], response_format: { type: 'json_object' } })
       const parsed = JSON.parse((reply.content ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) as { detail?: unknown }
-      const detail = typeof parsed?.detail === 'string' ? clip(parsed.detail.replace(/\s+/g, ' ').trim(), DETAIL_MAX) : ''
+      const detail = typeof parsed?.detail === 'string' ? clip(wholeLine(parsed.detail), DETAIL_MAX) : ''
       // a detail is only kept when its words come from the result, never the model's own (#39)
       return detail && overlap(detail, late) >= DETAIL_MATCH ? detail : null
     } catch { return null }
@@ -869,8 +902,13 @@ export function createBulletsEngine(opts: {
         if (seen.has(key) || nearDuplicate(b.text, shownTexts)) { repeated++; return }
         seen.add(key)
         shownTexts.push(b.text)
+        // a record's title alone, or scheduling from another call, is no card (0.1.6): this turn's lookups, the call's
+        // kept ones and the records fetched with the briefing say what the titles are
+        const looked = messages.filter(m => m.role === 'tool').map(m => m.content ?? '')
+        const drop = cardDrop(b.text, [...looked, ...results.values(), localRecordsText(opts.context()?.local)])
+        if (drop) { try { opts.onDrop?.(drop, b.text) } catch { /* counting never breaks a turn */ } return }
         // the excerpts are checked against what Ole actually has; one that doesn't match is left out, never shown (#39)
-        const sources = `${contextMaterial(opts.context())}\n${messages.filter(m => m.role === 'tool').map(m => m.content ?? '').join('\n')}`
+        const sources = `${contextMaterial(opts.context())}\n${looked.join('\n')}`
         const spoken = recentWindow(lines, windowMs).map(l => l.text).join(' ')
         const heard = b.heard && overlap(b.heard, spoken) >= EXCERPT_MATCH ? b.heard : undefined
         const quote = b.quote && overlap(b.quote, sources) >= EXCERPT_MATCH ? b.quote : undefined
@@ -878,7 +916,6 @@ export function createBulletsEngine(opts: {
         // that is a bare web address becomes a short label taken from the link actually used (#102, #107)
         const linked = linkAndLabel(b.url, b.source, receivedUrls(sources))
         // the source names no organization but the meeting's own (#109)
-        const looked = messages.filter(m => m.role === 'tool').map(m => m.content ?? '')
         const shown = anonymizeSourceLink(linked.source ?? b.source, linked.url, anonymityFor(opts.context(), [contextMaterial(opts.context()), ...looked]))
         const url = shown.url
         const source = shown.source
@@ -886,7 +923,9 @@ export function createBulletsEngine(opts: {
         // a lookup this turn waited on timed out (#198): the card says so until its detail arrives
         // a Right now card only when it adds to what was just said (#198): one that restates the call stays background
         const card = !!b.act && !restatesCall(b.text, spoken)
-        fresh.push(correctBullet({ id: `b${++seq}`, text: b.text, source, at: now(), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(card ? { act: true as const } : {}), ...(card && b.type ? { type: b.type } : {}), ...(lates.length ? { slow: true as const } : {}) }, opts.corrections?.() ?? []))
+        // They just asked only for a question heard in this turn's lines (0.1.6); else the card is worth saying
+        const type = b.type === 'asked' && !askedNow(heard, part) ? 'say' : b.type
+        fresh.push(correctBullet({ id: `b${++seq}`, text: b.text, source, at: now(), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(card ? { act: true as const } : {}), ...(card && type ? { type } : {}), ...(lates.length ? { slow: true as const } : {}) }, opts.corrections?.() ?? []))
       }
       /** this turn's bullets on top, in the model's order; a pin or rating made meanwhile is kept */
       const show = () => {

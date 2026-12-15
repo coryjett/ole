@@ -279,14 +279,14 @@ describe('usage stats: the allowlist', () => {
       app_started: ['os_version', 'arch', 'preview_builds'],
       call_ended: ['duration_bucket', 'card_count', 'card_p50_ms', 'card_p95_ms', 'right_now_count', 'model_p50_ms', 'model_p95_ms', 'lookup_p50_ms', 'lookup_p95_ms',
         'first_card_ms', 'helpful_count', 'not_helpful_count', 'pin_count', 'go_deeper_count', 'ask_count', 'lookup_timeouts', 'mcp_servers', 'mcp_tools', 'briefing_status',
-        'assistant_mode', 'chat_model', 'prepare_model', 'transcription_mode', 'transcribe_model'],
+        'title_cards_dropped', 'logistics_cards_dropped', 'assistant_mode', 'chat_model', 'prepare_model', 'transcription_mode', 'transcribe_model'],
       onboarding_step: ['step', 'outcome'],
       error: ['source', 'error_class', 'message'],
     })
     expect(USAGE_SCHEMA.call_ended.first_card_ms).toBe('int?')
     expect(USAGE_SCHEMA.call_ended.briefing_status).toEqual(['ready', 'none', 'auto_picked', 'chosen', 'held_internal'])
     expect(BRIEFING_STATUSES).toEqual(['ready', 'none', 'auto_picked', 'chosen', 'held_internal'])
-    for (const k of ['model_p50_ms', 'model_p95_ms', 'lookup_p50_ms', 'lookup_p95_ms', 'pin_count', 'go_deeper_count', 'ask_count'] as const) expect(USAGE_SCHEMA.call_ended[k]).toBe('int')
+    for (const k of ['model_p50_ms', 'model_p95_ms', 'lookup_p50_ms', 'lookup_p95_ms', 'pin_count', 'go_deeper_count', 'ask_count', 'title_cards_dropped', 'logistics_cards_dropped'] as const) expect(USAGE_SCHEMA.call_ended[k]).toBe('int')
   })
 
   it('an unknown field, a missing field, a wrong type or an unknown event fails', () => {
@@ -324,7 +324,7 @@ describe('usage stats: the allowlist', () => {
       duration_bucket: '15_30m', card_count: 5, card_p50_ms: 2100, card_p95_ms: 4800, right_now_count: 3,
       model_p50_ms: 2200, model_p95_ms: 3900, lookup_p50_ms: 800, lookup_p95_ms: 2100, first_card_ms: 41_251,
       helpful_count: 2, not_helpful_count: 1, pin_count: 2, go_deeper_count: 2, ask_count: 3, briefing_status: 'auto_picked',
-      lookup_timeouts: 3, mcp_servers: 2, mcp_tools: 11, assistant_mode: 'openai', chat_model: 'gpt-5-mini', prepare_model: 'gpt-5', transcription_mode: 'openai', transcribe_model: 'gpt-4o-transcribe',
+      lookup_timeouts: 3, mcp_servers: 2, mcp_tools: 11, title_cards_dropped: 0, logistics_cards_dropped: 0, assistant_mode: 'openai', chat_model: 'gpt-5-mini', prepare_model: 'gpt-5', transcription_mode: 'openai', transcribe_model: 'gpt-4o-transcribe',
     })
     const json = JSON.stringify(e)
     for (const leak of ['secret card text', 'Acme', 'search_accounts', 'crm']) expect(json).not.toContain(leak)

@@ -15,7 +15,7 @@
 import type { LocalStore, OleBullet, OleCardType, PreparedContext } from './types'
 import { LOOKUP_KINDS, type Found, type FoundHit, type LookupKind } from './finder'
 import type { LatencyRecorder } from './latency'
-import { anonymityFor, BULLET_MAX, candidateTerms, contentWords, isQuestion, nameTerms, nearDuplicate, type ChatFn, type TranscriptLine } from './bullets'
+import { anonymityFor, BULLET_MAX, candidateTerms, cardDrop, contentWords, isQuestion, nameTerms, nearDuplicate, type CardDrop, type ChatFn, type TranscriptLine } from './bullets'
 import { KNOWN_PRODUCTS, productTerm } from './enrich'
 import { anonymizeSource, type AnonymityRules } from './anonymize'
 import { cleanLabel, keepLink, receivedUrls } from './links'
@@ -246,6 +246,8 @@ export function segmentsOf(result: string): string[] {
   const out: string[] = []
   const t = result.trim()
   const texts: string[] = []
+  /** texts already read whole (a record's short fields joined): not cut again */
+  const read = new Set<string>()
   let json: unknown
   if (/^[[{]/.test(t)) try { json = JSON.parse(t) } catch { json = undefined }
   if (json !== undefined) {
@@ -256,7 +258,8 @@ export function segmentsOf(result: string): string[] {
       if (v && typeof v === 'object') {
         const short = Object.entries(v as Record<string, unknown>).flatMap(([k, x]) =>
           (typeof x === 'string' && x.length < 120 && !/^https?:/i.test(x) && !/^(?:id|uuid|.*_id|url|href|link)$/i.test(k)) || (typeof x === 'number' && !/id$/i.test(k)) ? [String(x)] : [])
-        if (short.length >= 2) texts.push(short.join(': '))
+        // each field read whole first (0.1.6): a "title: ...excerpt..." pair kept the excerpt's cut marks inside it
+        if (short.length >= 2) { const joined = short.map(x => excerptOf(x)).filter(Boolean).join(': '); texts.push(joined); read.add(joined) }
         for (const x of Object.values(v as Record<string, unknown>)) walk(x, depth + 1)
       }
     }
@@ -265,7 +268,7 @@ export function segmentsOf(result: string): string[] {
     // JSON cut short (another server's own limit, or an older cut): its complete string values, never the raw text
     for (const m of t.matchAll(/"((?:[^"\\]|\\.)*)"/g)) { let s: string; try { s = JSON.parse(`"${m[1]}"`) as string } catch { continue } if (s.length >= 12) texts.push(s) }
   } else texts.push(t)
-  for (const x of texts.map(excerptOf)) {
+  for (const x of texts.map(x => read.has(x) ? x : excerptOf(x))) {
     for (const piece of x.split(/\n+|(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“])/u)) {
       // a piece that starts mid-sentence or ends on a dangling word (a server's own cut) reads whole (rc.4)
       const s = wholePiece(piece.replace(/^\s*(?:[>*#•-]+|\d+[.)])\s+/u, '').replace(/[`*_]{1,3}/g, '').replace(/\s+/g, ' ').trim())
@@ -299,7 +302,7 @@ export function cardFor(m: Moment, hits: readonly FoundHit[], o: { context?: Pre
 }
 
 /** cardFor, with the lines the card was made from (for its rewrite) */
-export function pickCard(m: Moment, hits: readonly FoundHit[], o: { context?: PreparedContext | null; shown?: readonly string[] } = {}): Picked | null {
+export function pickCard(m: Moment, hits: readonly FoundHit[], o: { context?: PreparedContext | null; shown?: readonly string[]; onDrop?: (kind: CardDrop, text: string) => void } = {}): Picked | null {
   const said = contentWords(m.line.text)
   const want = m.kind === 'question' && !m.unit ? contentWords(m.query) : null
   const found: Array<{ text: string; hit: FoundHit; score: number; url?: string }> = []
@@ -336,6 +339,12 @@ export function pickCard(m: Moment, hits: readonly FoundHit[], o: { context?: Pr
   }
   // the best first; the first of equals stays first
   found.sort((x, y) => y.score - x.score)
+  // a line that is only a record's title, or only scheduling from another call, is no card (0.1.6): the next best is
+  // taken instead, and the drop counted when the best one was such a line
+  const results = hits.map(h => h.result).filter(Boolean)
+  const drops = found.map(f => cardDrop(f.text, results))
+  if (found.length && drops[0]) try { o.onDrop?.(drops[0], found[0].text) } catch { /* counting never breaks a card */ }
+  for (let i = found.length - 1; i >= 0; i--) if (drops[i]) found.splice(i, 1)
   const best = found[0]
   const context = o.context ?? null
   if (!best) {
@@ -350,6 +359,8 @@ export function pickCard(m: Moment, hits: readonly FoundHit[], o: { context?: Pr
   let type: OleCardType = m.type
   let text = best.text
   if (m.kind === 'ticket' && FIXED.test(text)) type = 'say'
+  // They just asked only for a question heard on this call (0.1.6): a hint or a kept result about a line that asks nothing is worth saying
+  if (type === 'asked' && !isQuestion(m.line.text)) type = 'say'
   if (m.unit) text = `On file: ${text}`
   else if ((m.kind === 'competitor' || m.kind === 'ticket' || m.kind === 'person') && !wordRe(m.term).test(text.slice(0, m.term.length + 2))) text = `${m.term}: ${text}`
   text = fitLine(text, BULLET_MAX)
@@ -371,6 +382,8 @@ export const REWRITE_SYSTEM = [
   'Reply with JSON only: {"card":"..."}.',
   `The card: at most 15 words and under ${BULLET_MAX} characters, the fact first, no advice verbs (consider, note that, assess).`,
   'Use only facts the result lines state. The line said on the call only tells you what the card is about; never take facts from it. Keep numbers, versions and names exactly as written.',
+  'The card states a fact (what was asked, decided or promised, a number, a date, a status). A record\'s title or name alone is never a card; when a past call matters, say what in it matters now.',
+  'Scheduling and availability from other calls (a hard stop, someone being out, a reschedule, time zones, meeting times) are never a card: reply {"card":""}.',
   'When the result lines do not say anything about it, reply {"card":""}.',
 ].join('\n')
 
@@ -542,6 +555,8 @@ export function createProactive(o: {
   now?: () => number
   maxPerMinute?: number
   log?: (line: string) => void
+  /** a card dropped before it showed (0.1.6, as the bullets engine's onDrop): the kind is counted, the text never logged */
+  onDrop?: (kind: CardDrop, text: string) => void
 }): Proactive {
   const now = o.now ?? Date.now
   const max = Math.min(o.maxPerMinute ?? PROACTIVE_PER_MINUTE, PROACTIVE_PER_MINUTE * 3)
@@ -595,7 +610,8 @@ export function createProactive(o: {
       const started = now()
       const text = await rewriteCard(o.chat!, { m, picked, names: o.names?.() ?? [], shown: o.shown().map(b => b.text), timeoutMs: o.rewriteTimeoutMs, ...(o.timers ? { timers: o.timers } : {}) })
       if (stopped) return
-      if (text) { card = { ...card, text, quote: clip(verbatim, 160) }; count('rewrite', now() - started) }
+      // a rewrite that came out as a bare title or scheduling (0.1.6) keeps the line as found
+      if (text && !cardDrop(text, [verbatim])) { card = { ...card, text, quote: clip(verbatim, 160) }; count('rewrite', now() - started) }
       else count('verbatim', now() - started)
     }
     show(m, card)
@@ -633,13 +649,14 @@ export function createProactive(o: {
     if (found.dropped) { count('dropped'); return }
     if (found.hits.length) { kept.push(found); if (kept.length > 60) kept.shift() }
     if (ahead) return
-    let picked = pickCard(m, found.hits, { context: o.context(), shown: o.shown().map(b => b.text) })
+    const onDrop = (kind: CardDrop, text: string) => o.onDrop?.(kind, text)
+    let picked = pickCard(m, found.hits, { context: o.context(), shown: o.shown().map(b => b.text), onDrop })
     // a slow source: its late answer can still make the card while the moment is fresh
     if (!picked && found.hits.some(h => h.slow) && o.late) {
       const lates = found.hits.filter(h => h.slow).flatMap(h => { const p = o.late?.(h.name, h.argsJson); return p ? [p.then(result => ({ ...h, result, slow: undefined }))] : [] })
       const got = (await Promise.allSettled(lates)).flatMap(r => r.status === 'fulfilled' && r.value.result ? [r.value as FoundHit] : [])
       if (stopped) return
-      if (got.length) { kept.push({ ...found, hits: got }); if (fresh(m.line, LATE_CARD_MS)) picked = pickCard(m, got, { context: o.context(), shown: o.shown().map(b => b.text) }) }
+      if (got.length) { kept.push({ ...found, hits: got }); if (fresh(m.line, LATE_CARD_MS)) picked = pickCard(m, got, { context: o.context(), shown: o.shown().map(b => b.text), onDrop }) }
     }
     if (picked) await deliver(m, picked)
     else count('quiet')

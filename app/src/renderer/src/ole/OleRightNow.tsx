@@ -3,11 +3,14 @@
 // only restates the call is never one, bullets.ts). At rest a card is its line and source; hover or focus shows Pin, Go
 // deeper and More (Helpful, Not helpful, Add note), and a pinned card keeps a small pin. Newest first;
 // each says how far into the call it came up; older cards scroll away, and anything pinned or noted is kept in the note.
+// A card that arrives during the call gets a fading highlight and a dot until it is seen; while the column is scrolled
+// down, the header says how many new ones wait above, and clicking it goes back to the top (0.1.6, OleNewItems.tsx).
 import type { OleBullet, OleCardType } from '../../../main/ole/core/types'
 import { cardKind, rightNow } from '../../../main/ole/core/spotlight'
 import { ActionHost, BulletControls, NEW_MS, PinnedMark, SourceName } from './OleBullets'
 import { newAskRequestId, oleAskTakesOver, oleChatAbout } from './oleAskDock'
 import { callTime, deeperQuestion } from './oleTabs'
+import { NewAbove, NewItemsScope, NewMark } from './OleNewItems'
 
 /** what each card type says on the card (#198) */
 export const CARD_LABEL: Record<OleCardType, string> = { asked: 'They just asked', say: 'Worth saying', watch: 'Watch', next: 'Ask next' }
@@ -33,8 +36,9 @@ function Card({ b, meetingId, now, callStartedAt }: { b: OleBullet; meetingId: s
   const at = cardCallTime(b, callStartedAt)
   const kind = cardKind(b)
   const fresh = now - b.at < NEW_MS
-  return <ActionHost data-testid="ole-card" data-kind={kind} data-new={fresh || undefined} className="ole-now-card" dir="auto" title={traceOf(b)}
+  return <ActionHost data-testid="ole-card" data-kind={kind} data-new={fresh || undefined} className="ole-now-card ole-new-host" dir="auto" title={traceOf(b)}
     style={{ fontSize: 14, lineHeight: '20px', borderLeftColor: KIND_COLOR[kind], ...(b.rating === 'down' ? { opacity: 0.55 } : {}) }}>
+    <NewMark id={b.id} className="ole-new-dot-corner" />
     <span data-testid="ole-card-kind" className="mr-1.5 text-[10px] font-semibold uppercase tracking-wide" style={{ color: KIND_COLOR[kind] }}>{CARD_LABEL[kind]}</span>
     <span>{b.text}</span>{b.pinned && <PinnedMark />}
     <BulletControls b={b} onPin={(id, on) => void window.yogurt.ole.pinBullet(id, on)} onRate={(id, r) => void window.yogurt.ole.rateBullet(id, r)}
@@ -51,9 +55,13 @@ function Card({ b, meetingId, now, callStartedAt }: { b: OleBullet; meetingId: s
 /** the Right now cards for this note's call (#198); "Nothing that needs you yet." while there are none */
 export function OleRightNow({ bullets, meetingId, now = Date.now(), callStartedAt }: { bullets: OleBullet[]; meetingId: string; now?: number; callStartedAt?: number | null }) {
   const cards = rightNow(bullets)
-  return <section data-testid="ole-now" aria-label="Right now">
+  const ids = cards.map(b => b.id)
+  // what arrived since the panel first rendered for this call, by card id (0.1.6); new cards come in at the top, so
+  // while the column is scrolled down the header says how many wait above
+  return <section data-testid="ole-now" aria-label="Right now"><NewItemsScope ids={ids}>
+    <NewAbove ids={ids} testId="ole-now-new" />
     <p className="mb-1.5 text-[11px] font-semibold uppercase leading-[16px] tracking-wide" style={{ color: 'var(--accent)' }}>Right now</p>
     {cards.length ? <ul role="list" data-testid="ole-cards" className="flex flex-col gap-2">{cards.map(b => <Card key={b.id} b={b} meetingId={meetingId} now={now} callStartedAt={callStartedAt} />)}</ul>
       : <p className="text-[13px]" style={{ color: 'var(--muted)' }}>Nothing that needs you yet.</p>}
-  </section>
+  </NewItemsScope></section>
 }

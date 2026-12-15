@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test'
-import { CARD_TEXT, fakeServerSettings, launchOle, record, startFakeServer, SUMMARY_TEXT } from './oleFakes'
+import { expect, test, type Page } from '@playwright/test'
+import { CARD_TEXT, fakeServerSettings, launchOle, NUTSHELL, record, startFakeServer, SUMMARY_TEXT } from './oleFakes'
 
 // Ole (#180, #198): during a call the chat panel's Right now shows the cards the model returns for the fake call's
 // lines (src/main/asr/fake.ts); after the call the notes come from the same fake model.
@@ -22,5 +22,80 @@ test('@everywhere a recording call shows Right now cards from the model, and its
     await page.getByTestId('note-stop').click()
     await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
     await expect(page.getByTestId('note-enhanced-editor')).toContainText(SUMMARY_TEXT.split(';')[0])
+  } finally { await app.close(); await server.close() }
+})
+
+/** records, from now on, each element that shows a new-item mark: the dot (by its item's test id) and the fresh highlight */
+const watchMarks = (page: Page) => page.evaluate(() => {
+  const w = window as unknown as { __marks: string[] }
+  w.__marks = []
+  const note = (el: Element) => {
+    const item = el.closest('[data-testid]:not([data-testid=ole-new-dot])')?.getAttribute('data-testid') ?? '?'
+    if (el.getAttribute('data-testid') === 'ole-new-dot') w.__marks.push(`dot:${item}`)
+    if (el.getAttribute('data-new-item') === 'fresh') w.__marks.push(`fresh:${el.getAttribute('data-testid')}`)
+  }
+  new MutationObserver(list => {
+    for (const m of list) {
+      if (m.type === 'attributes') note(m.target as Element)
+      for (const n of m.addedNodes) if (n instanceof Element) { note(n); n.querySelectorAll('[data-testid=ole-new-dot],[data-new-item]').forEach(note) }
+    }
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-new-item'] })
+})
+const marks = (page: Page) => page.evaluate(() => (window as unknown as { __marks: string[] }).__marks)
+
+// Ole 0.1.6: a card or a Live tab item that arrives during the call gets a fading highlight and a dot; the dot clears
+// once it has been on screen about a second; scrolled down, Right now says how many new cards wait above.
+test('@everywhere new cards and new Live tab items are marked, and the marks clear once seen', async () => {
+  test.setTimeout(150_000)
+  const server = await startFakeServer({ manyCards: true, nutshell: true })
+  server.cardTurns = 1
+  // the running record and the topics update every 2 s, so the 15 s fake call fills the Live tab
+  const { app, page } = await launchOle({ settings: fakeServerSettings(server), server, env: { OLE_FAKE_RECORD_EVERY_MS: '2000' } })
+  try {
+    const win = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.id)
+    await app.evaluate(({ BrowserWindow }, i) => { BrowserWindow.fromId(i)?.setSize(900, 760) }, win)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(900)
+    const toggle = page.locator('#home-agenda-toggle')
+    if (await toggle.count() && (await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click()
+    await record(page)
+    await expect(page.getByTestId('ole-nutshell')).toBeVisible({ timeout: 20_000 })
+    await watchMarks(page)
+    // a narrow note: the cards sit in the dock under the Live tab, which scrolls after three of them
+    const column = page.getByTestId('ole-ask-dock')
+    await expect(column).toBeVisible({ timeout: 20_000 })
+
+    // the first cards arrive after the panel rendered: each is new, marked, then seen on screen (the next turn waits)
+    await expect.poll(() => column.getByTestId('ole-card').count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(3)
+    await expect.poll(async () => (await marks(page)).filter(m => m === 'dot:ole-card').length).toBeGreaterThanOrEqual(1)
+    expect(await marks(page)).toContain('fresh:ole-card')
+    // the cards on screen are seen within about a second of showing; none of them keeps its dot
+    const top = column.getByTestId('ole-card').first()
+    await expect(top.getByTestId('ole-new-dot')).toHaveCount(0, { timeout: 10_000 })
+    await expect(page.getByTestId('ole-now-new')).toHaveCount(0)
+
+    // a new topic and record items on the Live tab: marked the same way, the tile's header counts them until seen
+    const topic = page.getByTestId('ole-nutshell-topic').filter({ hasText: NUTSHELL.topic })
+    await expect(topic).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByTestId('ole-nutshell-statement').filter({ hasText: NUTSHELL.statement })).toBeVisible({ timeout: 30_000 })
+    await expect.poll(async () => (await marks(page)).filter(m => m === 'dot:ole-nutshell-topic').length).toBeGreaterThanOrEqual(1)
+    expect(await marks(page)).toEqual(expect.arrayContaining(['fresh:ole-nutshell-topic', 'fresh:ole-nutshell-statement', 'dot:ole-nutshell-statement']))
+    await topic.scrollIntoViewIfNeeded()
+    await expect(topic.getByTestId('ole-new-dot')).toHaveCount(0, { timeout: 10_000 })
+    await expect(page.getByTestId('ole-nutshell-topics-new')).toHaveCount(0)
+
+    // Right now (the dock) scrolled down: new cards land above, the header says so, and clicking it goes back to the top
+    const list = page.getByTestId('ole-ask-above')
+    await expect.poll(() => list.evaluate(el => el.scrollHeight > el.clientHeight + 1)).toBe(true)
+    await list.evaluate(el => el.scrollTo(0, el.scrollHeight))
+    const before = await column.getByTestId('ole-card').count()
+    server.releaseCards()
+    await expect.poll(() => column.getByTestId('ole-card').count(), { timeout: 60_000 }).toBeGreaterThan(before)
+    const chip = page.getByTestId('ole-now-new')
+    await expect(chip).toBeVisible()
+    await expect(chip).toHaveText(/^\d+ new$/)
+    await chip.click()
+    await expect.poll(() => list.evaluate(el => el.scrollTop), { timeout: 5_000 }).toBeLessThan(5)
+    await expect(chip).toHaveCount(0, { timeout: 10_000 })
+    await expect(column.getByTestId('ole-card').first().getByTestId('ole-new-dot')).toHaveCount(0, { timeout: 10_000 })
   } finally { await app.close(); await server.close() }
 })

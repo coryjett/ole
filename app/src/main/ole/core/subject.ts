@@ -9,6 +9,8 @@ import { nameTerms, type TranscriptLine } from './bullets'
 import { mayGetNames, productTerm } from './enrich'
 import { isLiveTool } from './tools'
 import { mentions } from './anonymize'
+// a field that holds a record's name; shared with the title check on cards (cardFilter.ts)
+import { NAME_KEY } from './cardFilter'
 
 /** names looked up per call */
 export const SUBJECT_LOOKUPS_MAX = 4
@@ -79,8 +81,6 @@ export function searchArgs(tool: OleTool, name: string): Record<string, string> 
 
 /** a result that says it found nothing, whatever else it holds */
 const NEGATIVE = /^(?:error:|not allowed:|lookup failed)|\bno (?:match(?:es|ing)?|results?|records?|accounts?|compan(?:y|ies)|organi[sz]ations?)\b|\bnot found\b|\b0 (?:results?|matches|records?|accounts?)\b|\bnothing found\b/i
-/** a field that holds a record's name */
-const NAME_KEY = /^(?:name|title|display_?name|full_?name|(?:account|company|organi[sz]ation|customer|client|org)(?:_?name)?)$/i
 const MATCH_KEY = /^match(?:ed)?_?(?:by|on)?$/i
 
 /** whether a parsed value holds, at most a few levels down, a record whose name field names this name */

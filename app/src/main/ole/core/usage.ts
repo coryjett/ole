@@ -35,6 +35,7 @@ export const USAGE_SCHEMA = {
     model_p50_ms: 'int', model_p95_ms: 'int', lookup_p50_ms: 'int', lookup_p95_ms: 'int', first_card_ms: 'int?',
     helpful_count: 'int', not_helpful_count: 'int', pin_count: 'int', go_deeper_count: 'int', ask_count: 'int',
     lookup_timeouts: 'int', mcp_servers: 'int', mcp_tools: 'int', briefing_status: BRIEFING_STATUSES,
+    title_cards_dropped: 'int', logistics_cards_dropped: 'int',
     assistant_mode: ['local', 'openai', 'custom'], chat_model: 'text', prepare_model: 'text', transcription_mode: ['local', 'openai'], transcribe_model: 'text',
   },
   onboarding_step: { step: ONBOARDING_STEPS, outcome: ['done', 'skipped'] },
@@ -102,7 +103,8 @@ function models(p: OleProviders) {
  * p95 (from the line being said to the card on screen), lookups that timed out, and the bullets turns that make the
  * cards split in two: model, a turn's time less its lookups, and lookup, the time a turn spent on lookups (turns that
  * made any). Plus counts of the call's cards, ratings, pins, Go deeper and chat questions, the MCP servers and tools in
- * use, the call time to the first Right now card (null with none), and how the briefing stood at the end.
+ * use, the call time to the first Right now card (null with none), how the briefing stood at the end, and the cards
+ * dropped before they showed for stating no fact (a record's title alone, scheduling from another call; 0.1.6).
  */
 export function callEnded(o: {
   durationMs: number; bullets: readonly OleBullet[]; timing: OleCallTiming | undefined; servers: number; tools: number; providers: OleProviders
@@ -119,6 +121,7 @@ export function callEnded(o: {
       pin_count: o.bullets.filter(b => b.pinned).length, go_deeper_count: count(o.goDeeper), ask_count: count(o.asks),
       lookup_timeouts: (o.timing?.mcp ?? []).reduce((n, m) => n + count(m.timeouts), 0), mcp_servers: count(o.servers), mcp_tools: count(o.tools),
       briefing_status: (BRIEFING_STATUSES as readonly string[]).includes(o.briefing) ? o.briefing : 'none',
+      title_cards_dropped: count(o.timing?.dropped?.titles), logistics_cards_dropped: count(o.timing?.dropped?.logistics),
       ...models(o.providers),
     },
   }

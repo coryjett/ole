@@ -286,6 +286,8 @@ export type ReplayOptions = {
   proactive?: { rewriteMs?: number; closedWorld?: 'all' | 'none'; store?: boolean }
   /** where each card's time went (scripts/ole-replay.mjs --breakdown): every turn and every Right now card, numbers only */
   trace?: (e: ReplayTrace) => void
+  /** a card dropped before it showed (0.1.6), with its text: for a person judging the filters on their own calls, never printed by the report */
+  onDrop?: (kind: 'title' | 'logistics', text: string) => void
 }
 
 /** the line a card is about, as the trace sees it: when it was said and reached Ole, early or final, whose, how long */
@@ -499,6 +501,7 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
       urgentKey: (line: TranscriptLine) => urgentKey(line, { names: callNames() }),
       onMoments: (moments: Parameters<NonNullable<Parameters<typeof createBulletsEngine>[0]['onMoments']>>[0]) => proactive?.hint(moments),
     } : {}),
+    onDrop: (kind, text) => { latency.dropped(kind); opts.onDrop?.(kind, text) },
     ...settings,
   })
 
@@ -580,6 +583,7 @@ export async function replayCall(fixture: ReplayFixture, opts: ReplayOptions = {
     now: clock.now,
     ...(settings.proactivePerMinute ? { maxPerMinute: settings.proactivePerMinute } : {}),
     log: () => {},
+    onDrop: (kind, text) => { latency.dropped(kind); opts.onDrop?.(kind, text) },
   }) : null
 
   // as session.ts segment() and reading() do (#198): an early line is pushed as early, and a final stands in for the

@@ -1222,6 +1222,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         onIncrement: lines => increments.publish(lines),
         // the moments the bullets reply named that the string rules missed (#198 part 4): same queue, caps and staleness
         onMoments: moments => { if (meetingId === m.id) proactive?.hint(moments) },
+        // a card that stated no fact (0.1.6): counted by kind, its text never logged
+        onDrop: kind => { if (meetingId === m.id) latency?.dropped(kind) },
       }) : null
       // the running summary updates in the background from the live model (#75)
       // open questions and commitments show in the panel as they change (#82)
@@ -1278,6 +1280,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
         chat,
         recorder: () => latency,
         now: () => host.clock.now(),
+        onDrop: kind => { if (meetingId === m.id) latency?.dropped(kind) },
       }) : null
       // while the briefing has no matched record, names the other side says are checked against the user's records
       // and offered as choices; a minute after the first one resolves, Ole prepares for it itself (#126)
