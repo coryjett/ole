@@ -207,6 +207,15 @@ describe('requests carry the key and retry once', () => {
     await openaiChat({ key: null, auth: keys.custom, baseUrl: BASE, model: 'm', messages: msgs, fetch: async () => ok() })
     expect(keys.problem()).toBeNull()
   })
+  it('a request with tools sends reasoning_effort none, on the retry too (gateways in front of these models require it with tools)', async () => {
+    let n = 0
+    const keys = createProviderKeys({ settings: commandSettings(), secrets: noSecrets, command: createKeyCommand({ run: async () => ({ stdout: `tok-${++n}`, stderr: '' }), log: () => {} }) })
+    const bodies: Array<Record<string, unknown>> = []
+    const f = vi.fn<typeof fetch>(async (_u, init) => { bodies.push(JSON.parse(String(init?.body))); return bodies.length === 1 ? new Response('{}', { status: 401 }) : ok() })
+    const tools = [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: {} } } }]
+    await openaiChat({ key: null, auth: keys.custom, baseUrl: BASE, model: 'm', messages: msgs, tools, fetch: f })
+    expect(bodies.map(b => b.reasoning_effort)).toEqual(['none', 'none'])
+  })
   it('a saved key is never retried (asking again gives the same key)', async () => {
     const keys = createProviderKeys({ settings: memorySettings({ oleAssistant: 'custom', oleCustomBaseUrl: BASE }), secrets: { ...noSecrets, read: (n) => n === 'custom' ? 'saved-key' : null } })
     const f = vi.fn<typeof fetch>(async () => new Response('{}', { status: 401 }))

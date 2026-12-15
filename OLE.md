@@ -27,7 +27,7 @@ For an OpenAI-compatible server that only takes short-lived credentials, Setting
 - **When it fails.** A command that fails, times out or prints nothing makes the Custom server unavailable: Settings and Home say "Couldn't get a key from your command" with the reason, and live cards pause as for any failed model call. A server that keeps answering 403 shows "The server refused the key (403). If it needs a VPN, check that you're connected."
 - **Test command** runs it and shows only whether it gave a key, its length and, for a JWT, when it expires.
 
-The OpenAI provider keeps its fixed key. A gateway in front of OpenAI models goes in as a Custom server: it takes any https base URL and lists every model the gateway serves. Live transcription stays on OpenAI's Realtime WebSocket with the saved OpenAI key, since the Realtime URL is not under the base URL a gateway serves.
+The OpenAI provider keeps its fixed key. A gateway in front of OpenAI models goes in as a Custom server: it takes any https base URL and lists every model the gateway serves. Transcription never uses the command's key: live transcription stays on OpenAI's Realtime WebSocket and the chunked `/audio/transcriptions` path with the saved OpenAI key. A gateway may allow chat but not audio (it can answer 403 on both audio paths), so keep Transcription on Local or on OpenAI with its own key. Function tools on these models need `reasoning_effort` set to `none`, which Ole already sends with every request that carries tools.
 
 ## Fork rules
 
