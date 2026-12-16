@@ -211,6 +211,8 @@ export function createKeyCommand(o: {
       if (failed?.command === command && now() < failed.until && inflight?.command !== command) throw failed.error
       return fetchKey(command, refreshSec)
     },
+    /** the key in memory while it is still fresh, without running anything; null otherwise */
+    cached(command: string): string | null { return cache?.command === command && now() < cache.refreshAt ? cache.token : null },
     /** a new key now (the server refused the last one), shared with any run under way */
     refresh,
     /** Settings' Test: runs the command now and says only whether it gave a key, and how long it is */

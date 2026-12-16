@@ -9,7 +9,8 @@ export { pcm16Base64, Upsampler }
 /**
  * Ole: streaming transcription over OpenAI's Realtime API (#85), behind Yogurt's Transcribe seam.
  *
- * One WebSocket per track per recording (`wss://api.openai.com/v1/realtime?intent=transcription`, a transcription-only
+ * One WebSocket per track per recording (`wss://api.openai.com/v1/realtime?intent=transcription`, or the same path on a
+ * Custom server's host when Transcription runs there, core/sections.ts realtimeUrlOf; a transcription-only
  * session with `gpt-live-transcribe`, which takes no server VAD). Ole is the VAD: the same chunker the pipeline runs
  * sees the same audio, so a turn here starts and ends where the pipeline's chunk does. Speech is appended as it is heard
  * (24 kHz PCM16), the turn is committed when its chunk closes, and the pipeline's request for that chunk waits for the
@@ -72,6 +73,11 @@ export type FallbackReason = 'auth' | 'model' | 'connect' | 'dropped' | 'errors'
 type Opts = {
   /** read for each connection, so a key added mid-call counts from the next turn */
   key: () => string | null
+  /**
+   * a connection closed or couldn't be made: a key from a command is fetched again in the background, so the next
+   * connection carries a fresh one (0.1.6 sections, core/providerKeys.ts renew)
+   */
+  renew?: () => void
   /** the chunked transcriber: any chunk the stream can't give */
   fallback: Transcribe
   model?: string
@@ -243,6 +249,7 @@ export function createOpenAIStreaming(o: Opts): Streaming {
       if (tracks[track].conn === c) tracks[track].conn = null
       if (closed || fell) return
       if (!wasReady) return setupFailed(track)
+      o.renew?.()
       drops++
       if (drops >= MAX_DROPS) return fallBack('dropped')
       tracks[track].nextTryAt = now() + BACKOFF_MS[Math.min(drops - 1, BACKOFF_MS.length - 1)]
@@ -252,6 +259,7 @@ export function createOpenAIStreaming(o: Opts): Streaming {
 
   const setupFailed = (track: Track) => {
     setupFails++
+    o.renew?.()
     if (setupFails >= MAX_SETUP_FAILS) return fallBack('connect')
     tracks[track].nextTryAt = now() + BACKOFF_MS[Math.min(setupFails - 1, BACKOFF_MS.length - 1)]
   }

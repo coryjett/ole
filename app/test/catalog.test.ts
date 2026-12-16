@@ -29,7 +29,7 @@ describe('network access', () => {
     // proxyFetch carries the downloader's requests through the system proxy when one is set; it adds no destination.
     const allowed = new Set(['main/downloader.ts', 'main/proxyFetch.ts', 'main/asr/server.ts', 'main/asr/transcribe.ts', 'main/calendarLink/get.ts', 'main/granola.ts', 'main/granolaMcp.ts', 'main/granolaOAuth.ts',
       // Ole: OpenAI (the person's own key, when they pick it) and the MCP server over MCP
-      'main/ole/core/openai.ts', 'main/ole/core/openaiTest.ts', 'main/ole/yogurt/openaiTranscribe.ts', 'main/ole/core/mcp.ts',
+      'main/ole/core/openai.ts', 'main/ole/core/openaiTest.ts', 'main/ole/core/sectionTest.ts', 'main/ole/yogurt/openaiTranscribe.ts', 'main/ole/core/mcp.ts',
       // Ole (#200): Google Calendar, once the person connects it (sign-in, its loopback on 127.0.0.1, and the events)
       'main/ole/core/googleOAuth.ts', 'main/ole/yogurt/googleCalendarIpc.ts'])
     const calls = files(src).filter((f) => /\.(ts|tsx)$/.test(f))

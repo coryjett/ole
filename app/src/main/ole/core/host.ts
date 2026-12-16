@@ -31,7 +31,10 @@ export type OleSettings = {
   olePrepareOn?: 'assistant' | 'local'
   oleTranscriptionChosen?: boolean
   oleAssistantChosen?: boolean
-  oleAutoSwitched?: Array<'transcription' | 'assistant'>
+  /** what the OpenAI key moved to OpenAI: 'notes' and 'transcription' (sections), or 'assistant' as saved before them */
+  oleAutoSwitched?: Array<'transcription' | 'assistant' | 'notes'>
+  /** where each section runs, its connection and model (sections.ts); absent until the first save after 0.1.6, read from the fields above until then */
+  oleSections?: Partial<Record<import('./sections').SectionId, Partial<import('./sections').SectionConfig>>>
   oleWarmupInstructions?: string
   oleMcpServers?: McpServerConfig[]
   oleHideWhileSharing?: boolean

@@ -122,7 +122,9 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   oleTranscriptionChosen?: boolean
   oleAssistantChosen?: boolean
   /** Ole: providers the OpenAI key switched to OpenAI, so Undo and removing the key put back only those */
-  oleAutoSwitched?: Array<'transcription' | 'assistant'>
+  oleAutoSwitched?: Array<'transcription' | 'assistant' | 'notes'>
+  /** Ole: where each section (Prepare, Live, Notes, Transcription) runs, its connection and model (ole/core/sections.ts); the fields above are read for one release when it is absent */
+  oleSections?: Partial<Record<import('./ole/core/sections').SectionId, Partial<import('./ole/core/sections').SectionConfig>>>
   /** Ole: the person's own instructions for the pre-call warm-up (ole/core/providers.ts); at most 8000 characters */
   oleWarmupInstructions?: string
   /** Ole: the MCP servers the person added (ole/core/servers.ts); each key is the secret `mcp:<id>` */

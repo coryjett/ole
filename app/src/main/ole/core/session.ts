@@ -1,11 +1,12 @@
 // Ole: the live call companion. Before the call, the model gathers a briefing from the MCP servers' read-only tools
 // (prepare.ts); during it, context bullets from the transcript, the briefing and throttled tool lookups (bullets.ts).
 import { DIRECTIONS_MAX, NOTE_MAX, steerLine } from './steer'
-import type { McpServerConfig, OleAnswer, OleBullet, OleCallMemory, OleChatAction, OleChatResult, OleCorrection, OleExportResult, OleLiveState, OleTool, PreparedContext } from './types'
+import type { McpServerConfig, OleAnswer, OleBullet, OleCallMemory, OleChatAction, OleChatResult, OleCorrection, OleExportResult, OleLiveState, OleTool, PreparedContext, SecretName } from './types'
 import { correctBullet, correctionLine, correctMemory, withCorrection } from './corrections'
 import { CHAT_MAX, routeMessage, type Routed } from './chat'
 import type { OleHost } from './host'
 import { providersOf } from './providers'
+import { isRemote, modelFor, resolveSection, secretCandidates, type SectionId } from './sections'
 import { retireSharedKnowledge, serversOf } from './servers'
 import { openaiChat } from './openai'
 import { createMcpClient } from './mcp'
@@ -314,26 +315,40 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
    */
   const accountOf = (): string | null => hasMatchedRecord(prepared) ? (prepared?.records?.[0]?.trim() || null) : null
 
-  /** the Custom server's key, saved or from a command: read per request through this one getter (providerKeys.ts) */
+  /** each section's key, saved or from a command: read per request through this one getter (providerKeys.ts) */
   const keys = host.keys ?? createProviderKeys({ settings: host.settings, secrets: host.secrets })
   keys.onChange(() => send())
   /** the Mac's own model for Prepare (#5), handed over once Yogurt's notes queue exists */
   let local: LocalRun | null = null
-  /** why live context is off, or null when it can run: it needs the Assistant on OpenAI with a key, or a Custom server (#11, #17) */
-  const liveBlocked = (): string | null => {
-    const p = providersOf(host.settings.get())
-    if (p.assistant === 'local') return 'Prepare and live context use OpenAI or your own server, with your MCP servers. Set Assistant to OpenAI or Custom server in Settings > Ole.'
-    if (p.assistant === 'openai' && !openaiKey()) return 'Add an OpenAI key in Settings > Ole to prepare for calls.'
-    if (p.assistant === 'custom' && !p.customBaseUrl) return 'Add the Custom server address in Settings > Ole to prepare for calls.'
-    if (p.assistant === 'custom' && p.customKeySource === 'command' && !p.customKeyCommand) return 'Add the key command for the Custom server in Settings > Ole to prepare for calls.'
+  /** a section's connection as it applies now (sections.ts): read per request so Settings apply at once */
+  const section = (id: SectionId) => { const p = providersOf(host.settings.get()); return { r: resolveSection(p.sections, id), p } }
+  /** why a section on OpenAI or a Custom server can't run (off, or no address, key or command), or null when it can (#11, #17) */
+  const remoteBlocked = (id: 'prepare' | 'live'): string | null => {
+    const { r, p } = section(id)
+    const what = id === 'prepare' ? 'prepare for calls' : 'show live context'
+    if (r.runsOn === 'off') return id === 'prepare'
+      ? 'Prepare is off. Choose where it runs in Settings > Ole > Prepare.'
+      : 'Live context is off: Right now cards and chat during calls need OpenAI or your own server. Choose where it runs in Settings > Ole > Live.'
+    if (r.runsOn === 'local') return null
+    if (r.runsOn === 'custom' && !r.baseUrl) return `Add the Custom server address in Settings > Ole to ${what}.`
+    if (r.keySource === 'command' && !r.keyCommand) return `Add the key command for ${r.runsOn === 'custom' ? 'the Custom server' : 'OpenAI'} in Settings > Ole to ${what}.`
+    if (r.runsOn === 'openai' && r.keySource === 'key' && !secretCandidates(p.sections, r, p.legacyCustomUrl).some(n => host.secrets.read(n as SecretName))) return `Add an OpenAI key in Settings > Ole to ${what}.`
     return null
   }
-  /** why Prepare is off: on the local model only before a call and once it is ready (#5), otherwise as live context */
-  const blocked = (): string | null => {
-    if (providersOf(host.settings.get()).prepareOn !== 'local') return liveBlocked()
+  /** why live context (cards, chat and Ask during a call) is off, or null when it can run */
+  const liveBlocked = (): string | null => remoteBlocked('live')
+  /** why Prepare can't run: on this computer only before a call and once the model is ready (#5), else its connection */
+  const prepareBlocked = (): string | null => {
+    if (section('prepare').r.runsOn !== 'local') return remoteBlocked('prepare')
     if (!local) return 'The local model is still starting.'
     if (meetingId) return 'Prepare on this Mac runs before a call, not during one.'
     return null
+  }
+  /** what the panel says: Prepare's state before a call; during one, a local Prepare's, else live context's */
+  const blocked = (): string | null => {
+    if (!meetingId) return prepareBlocked()
+    if (section('prepare').r.runsOn === 'local') return prepareBlocked()
+    return liveBlocked()
   }
   const state = (): OleLiveState => {
     // open questions and commitments of the call on now (#82)
@@ -379,16 +394,23 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   }
   const send = () => host.send(state())
 
-  const openaiKey = () => host.secrets.read('openai')
-  /** where chat goes: OpenAI, or the person's OpenAI-compatible server (#17); read per request so Settings apply at once */
-  const endpoint = (role: 'live' | 'prepare') => {
-    const p = providersOf(host.settings.get())
-    if (p.assistant === 'custom') return { key: '', auth: keys.custom, baseUrl: p.customBaseUrl, model: p.customModel || 'default' }
-    return { key: openaiKey(), model: role === 'prepare' ? p.openaiPrepareModel : p.openaiChatModel }
+  /**
+   * where a section's requests go (sections.ts): OpenAI or the person's OpenAI-compatible server (#17), with the
+   * section's own model and its key through the one getter (providerKeys.ts). Read per request so Settings apply at once
+   */
+  const endpointFor = (id: SectionId) => {
+    const { r } = section(id)
+    return { key: '', auth: keys.auth(id), ...(r.runsOn === 'custom' ? { baseUrl: r.baseUrl } : {}), model: modelFor(r) }
   }
-  const chat: ChatFn = (req) => openaiChat({ ...endpoint('live'), ...req })
-  // the briefing picks tools and writes, so on OpenAI it gets its own (larger) model
-  const prepareChat: ChatFn = (req) => openaiChat({ ...endpoint('prepare'), ...req })
+  /** Live: Right now cards, proactive cards, the enricher, Ask and the chat during a call */
+  const chat: ChatFn = (req) => openaiChat({ ...endpointFor('live'), ...req })
+  // the briefing picks tools and writes, so it has its own section and model
+  const prepareChat: ChatFn = (req) => openaiChat({ ...endpointFor('prepare'), ...req })
+  /**
+   * Notes: the running summary and the topics during a call. They run while the call records, when this computer's
+   * model is busy with it, so with Notes on this computer they use Live's connection as they always did
+   */
+  const notesChat: ChatFn = (req) => openaiChat({ ...endpointFor(isRemote(section('notes').r.runsOn) ? 'notes' : 'live'), ...req })
   const clientOf = (s: McpServerConfig) => createMcpClient({ key: host.secrets.read(`mcp:${s.id}`) ?? undefined, url: s.url, ...(host.fetch ? { fetch: host.fetch } : {}) })
 
   /** the enabled servers' read-only tools, gathered again on each prepare and meeting start */
@@ -404,8 +426,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     toolsLoadedAt = host.clock.now()
   }
 
-  /** with Assistant on Local and Prepare not on this Mac, Ole never contacts the servers (#11) */
-  const serversAllowed = () => !(liveBlocked() && providersOf(host.settings.get()).prepareOn !== 'local') && serversOf(host.settings.get()).some(s => s.enabled)
+  /** with Prepare and Live both off (or unable to run), Ole never contacts the servers (#11) */
+  const serversAllowed = () => !(liveBlocked() && section('prepare').r.runsOn !== 'local' && remoteBlocked('prepare')) && serversOf(host.settings.get()).some(s => s.enabled)
   /**
    * Where meetings come from (#98): the meetings list (the host calendar only) and "what is this meeting" (the servers,
    * for context). Every choice is made in meetingSource.ts; the session only hands it the host calendar and the tools
@@ -483,8 +505,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   }
 
   async function prepare(o: { focus?: string | null; meetingTitle?: string | null; forMeeting?: string; startsAt?: number | null; domains?: string[]; invite?: Meeting['invite']; auto?: Meeting; byUser?: boolean }): Promise<OleLiveState> {
-    // enforced here, not only in the panel: Assistant = Local (without local Prepare) never reaches OpenAI or an MCP server
-    if (blocked()) { error = null; send(); return state() }
+    // enforced here, not only in the panel: Prepare off never reaches a model or an MCP server
+    if (prepareBlocked()) { error = null; send(); return state() }
     if (!serversOf(host.settings.get()).some(s => s.enabled)) { error = 'Add an MCP server in Settings'; send(); return state() }
     const seq = ++prepareSeq
     preparing = true; error = null; send()
@@ -501,7 +523,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       const serverPrompts = await collectWarmupPrompts(enabledServers(), { meetingTitle, focus })
       prompts = serverPrompts
       // on this Mac (#5) the notes queue runs it, so it never overlaps a summary
-      const onMac = providersOf(host.settings.get()).prepareOn === 'local' && local
+      const onMac = section('prepare').r.runsOn === 'local' && local
       const raw = await prepareContext({ chat: onMac ? createLocalChat(onMac) : prepareChat, tools, call, meetingTitle, focus, startsAt: o.startsAt ?? null, instructions, serverPrompts,
         source: meetings, domains: o.domains ?? null, invite: hintsOf(o.invite, o.domains) })
       // text posing as a mid-call section never reaches the briefing as one (#86): only the enricher adds those
@@ -535,7 +557,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   /** servers already reported as failing: one notification when one stops working, none again until it recovers (#33) */
   const reported = new Set<string>()
   async function checkServers(): Promise<void> {
-    // with Assistant on Local and Prepare not on this Mac, Ole never contacts the servers (#11)
+    // with Prepare and Live off, Ole never contacts the servers (#11)
     if (!serversAllowed() || preparing) return
     try { await loadTools() } catch (e) { host.log.warn('checking the MCP servers failed', e); return }
     const failing = new Set(unavailable.map(u => u.name))
@@ -1118,7 +1140,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       speakers = new Set()
       renamed = new Map()
       undos = new Map()
-      const local = providersOf(host.settings.get()).prepareOn === 'local'
+      const local = section('prepare').r.runsOn === 'local'
       const named = host.genericTitle(m.title) ? null : m.title
       // the subject picked up from the conversation starts over with each call (#126)
       pickToken++
@@ -1232,12 +1254,12 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       }) : null
       // the running summary updates in the background from the live model (#75)
       // open questions and commitments show in the panel as they change (#82)
-      summarizer = engine ? createCallSummarizer({ chat, everyMs: o.summaryEveryMs, onChange: () => { if (meetingId === m.id) send() }, corrections: () => corrections,
+      summarizer = engine ? createCallSummarizer({ chat: notesChat, everyMs: o.summaryEveryMs, onChange: () => { if (meetingId === m.id) send() }, corrections: () => corrections,
         // how long the summary took to catch up (#198): from the oldest line it covered
         onUpdated: covered => { if (covered[0] && meetingId === m.id) latency?.summary(host.clock.now() - saidAt(covered[0])) } }) : null
       // the call's main topics (#184): the same assistant as the bullets, at most every few minutes of call time and only
       // with new bullets; a failure keeps the list as it was and is never shown as an error
-      topics = engine ? createTopicTracker({ chat, bullets: () => bullets, summary: () => summarizer?.summary() ?? '', now: () => host.clock.now(),
+      topics = engine ? createTopicTracker({ chat: notesChat, bullets: () => bullets, summary: () => summarizer?.summary() ?? '', now: () => host.clock.now(),
         everyMs: o.topicsEveryMs, onChange: () => { if (meetingId === m.id) send() },
         onRefreshed: covered => { if (covered[0] && meetingId === m.id) latency?.topics(host.clock.now() - saidAt(covered[0])) } }) : null
       // a name the other side says that the briefing doesn't cover is looked up in the background (#86); its section
@@ -1312,7 +1334,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       if (m.id === meetingId) holdBack()
       if (m.id !== meetingId || !preparedFromDefault || host.genericTitle(m.title)) return
       preparedFromDefault = false
-      if (providersOf(host.settings.get()).prepareOn !== 'local') void prepare({ meetingTitle: m.title, forMeeting: m.id, startsAt: callStartsAt })
+      if (section('prepare').r.runsOn !== 'local') void prepare({ meetingTitle: m.title, forMeeting: m.id, startsAt: callStartsAt })
     },
     segment(seg) {
       if (seg.meetingId !== meetingId || !engine || !seg.text.trim()) return

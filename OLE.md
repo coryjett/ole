@@ -6,7 +6,7 @@ Design: `docs/superpowers/specs/2026-11-19-ole-design.md`. Plan: `docs/superpowe
 
 ## Install (alpha)
 
-Download the `.dmg` from the pre-releases at https://github.com/coryjett/ole/releases, drag Ole to Applications, open it. Then Settings > Ole: add your OpenAI key and the MCP server URL and key, set Transcription and Assistant to OpenAI if you have no local models.
+Download the `.dmg` from the pre-releases at https://github.com/coryjett/ole/releases, drag Ole to Applications, open it. Then Settings > Ole: add your OpenAI key under Prepare (Live, Notes and Transcription use it "Same as Prepare") and the MCP server URL and key.
 
 New versions download in the background and macOS shows "Ole x is ready"; Settings > Updates has the restart button.
 
@@ -18,16 +18,34 @@ The chunked path defaults to `gpt-transcribe` (#89). OpenAI shuts down `whisper-
 
 ## Key from a command
 
-For an OpenAI-compatible server that only takes short-lived credentials, Settings > Ole > Assistant > Custom server > Custom server key can be "Get the key from a command" instead of a pasted key. The command is a program and its arguments, for example `~/.local/bin/key-helper token --audience models`. It must print only the key on stdout.
+For an OpenAI-compatible server that only takes short-lived credentials, a section's Key (Settings > Ole > Prepare, Live, Notes or Transcription, on OpenAI or a Custom server) can be "Get the key from a command" instead of a pasted key. The command is a program and its arguments, for example `~/.local/bin/key-helper token --audience models`. It must print only the key on stdout.
 
 - **Run safely.** The line is split into argv without a shell (`core/keyCommand.ts`, `parseCommand`): single and double quotes group words, a leading unquoted `~` is the home folder, and `;`, `|`, `&&`, `$` and backticks are plain arguments. It runs with `execFile`, a 15 s timeout, a 64 KB output cap and the person's own environment without the app's variables.
 - **In memory only.** The key is never written to disk, settings, logs, usage stats or error text. The log gets one line: whether it worked, the key's length, when it runs next, and stderr's first line with the key and anything key-shaped taken out.
 - **Renewed before it expires.** A JWT is fetched again 60 s before its `exp`; any other key every N seconds ("Run it again every", 60 by default, 5 to 3600). One run at a time: concurrent requests share it. A 401 or 403 gets a fresh key and one retry.
-- **One getter.** Prepare, live cards, Ask, the notes after a call, the model list and both Test buttons read the Custom server's key through `core/providerKeys.ts`. Transcription keeps OpenAI's own key and is not affected.
+- **One getter.** Every request of a section (Prepare, live cards, Ask and chat, the notes, the running summary, topics, transcription, the model list and Test) reads its key through `core/providerKeys.ts`. One runner per distinct command: sections with the same command share its key and its runs.
 - **When it fails.** A command that fails, times out or prints nothing makes the Custom server unavailable: Settings and Home say "Couldn't get a key from your command" with the reason, and live cards pause as for any failed model call. A server that keeps answering 403 shows "The server refused the key (403). If it needs a VPN, check that you're connected."
 - **Test command** runs it and shows only whether it gave a key, its length and, for a JWT, when it expires.
 
-The OpenAI provider keeps its fixed key. A gateway in front of OpenAI models goes in as a Custom server: it takes any https base URL and lists every model the gateway serves. Transcription never uses the command's key: live transcription stays on OpenAI's Realtime WebSocket and the chunked `/audio/transcriptions` path with the saved OpenAI key. A gateway may allow chat but not audio (it can answer 403 on both audio paths), so keep Transcription on Local or on OpenAI with its own key. Function tools on these models need `reasoning_effort` set to `none`, which Ole already sends with every request that carries tools.
+A gateway in front of OpenAI models goes in as a Custom server: it takes any https base URL and lists every model the gateway serves. Function tools on these models need `reasoning_effort` set to `none`, which Ole already sends with every request that carries tools.
+
+## Sections (0.1.6)
+
+Settings > Ole has four sections, each with where it runs, its connection and its model (`core/sections.ts`, `core/providers.ts`):
+
+- **Prepare:** the briefing before a call. OpenAI, Custom server, This Mac or Off.
+- **Live:** Right now cards, live context, chat and Ask during a call; Ask outside calls (library chat) follows it. OpenAI, Custom server or Off (live cards never run locally; with Live off, library chat runs on this computer).
+- **Notes:** the notes after the call, the running summary and the topics. OpenAI, Custom server or This Mac (the running summary and topics run during the call, so with Notes on This Mac they use Live's connection).
+- **Transcription:** live streaming and the saved (chunked) transcription, with two models (live and saved). OpenAI, Custom server or This Mac.
+
+- **Connection:** "Same as <section>" or its own. Its own is OpenAI with a key or a command, or a Custom server's address with a key or a command. "Same as" shares where it runs, the address and the key or command, never the model; it resolves one level only, to a section with a connection of its own on OpenAI or a Custom server (no chains, no cycles). When a shared section moves to This Mac or Off, the sections that shared it keep its connection as their own.
+- **Keys:** sealed in the keychain, one per own connection: Prepare keeps `openai` and `custom`, the others `openai:<section>` and `custom:<section>`. Without its own, an OpenAI connection uses the key saved for Prepare, and a Custom server uses a key saved for the same address only.
+- **One resolver:** every call site gets its connection, model and key through its section (`resolveSection`, `providerKeys.auth(section)`): Prepare; live bullets, proactive cards, the enricher, Ask and chat (Live); the running summary and topics (Notes); the notes model (Notes) and library chat (Live) in `main/index.ts`; the stream and chunked transcription (Transcription).
+- **Transcription on a Custom server:** chunks go to `{base}/audio/transcriptions`; the stream opens `wss://` at the same host and path, `{base}/realtime?intent=transcription`, with the section's bearer, and a key from a command is fetched again when a connection fails. A gateway that refuses audio (403) makes the stream fall back as before, the chunked path tries each chunk, and Home and Settings say "Transcription: The server refused the key (403)..." instead of losing it silently.
+- **Test:** Prepare, Live and Notes check the connection, the key and the model; Transcription sends a short generated tone to the saved model and opens the Realtime socket briefly with the live model. Errors name a 401, a 403 (with the VPN hint) or a missing model.
+- **New installs:** Prepare on OpenAI with its own key, Live "Same as Prepare"; Notes and Transcription stay on this computer until a working OpenAI key is saved (first run or Settings), which moves them to "Same as Prepare" unless the person chose otherwise (Undo puts them back).
+- **Migration:** settings from before sections are read into sections until the first save writes `oleSections`; the old fields stay in the file and readable for one release. Prepare, Live and Notes come from the Assistant (provider, address, key source, command; OpenAI's Prepare and chat models, or the Custom server's model for all three), Live and Notes "Same as Prepare"; "Prepare runs on This Mac" is Prepare on This Mac (Live then has the Assistant's connection as its own, Notes "Same as Live"); Assistant on Local as chosen is Prepare and Live off and Notes on This Mac; Transcription comes from the Transcription choice and its model, with OpenAI's key.
+- **Usage stats:** `call_ended` maps `assistant_mode` and `chat_model` from Live, `prepare_model` from Prepare, `transcription_mode` (now also `custom`) and `transcribe_model` from Transcription, and adds `notes_mode` and `notes_model`. Model names only as short tokens, never an address or a command.
 
 ## Fork rules
 

@@ -128,7 +128,7 @@ describe('OpenAI streaming in a live meeting (#85)', () => {
   it('the fallback uses the chunked default, gpt-transcribe, even when the saved model is retiring (#89)', async () => {
     for (const saved of [{}, { oleTranscribeModel: 'gpt-4o-mini-transcribe' }]) {
       // as index.ts wires it: the model is read from the providers on every chunk
-      const r = rig({ streaming: true, refuse: true, model: () => providersOf(saved).openaiTranscribeModel })
+      const r = rig({ streaming: true, refuse: true, model: () => providersOf(saved).sections.transcription.model })
       const m = meeting()
       r.begin(m)
       r.procs[0].say('them', 500)

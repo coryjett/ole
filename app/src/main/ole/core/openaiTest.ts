@@ -64,22 +64,25 @@ export async function testOpenAI(o: ModelsRequest & { chatModel: string; transcr
   }
 }
 
-export type OpenAIModels = { ok: boolean; error?: string; chat: string[]; transcribe: string[] }
+/** realtime: the streaming transcription models (gpt-live-transcribe and the like), for Transcription's live model */
+export type OpenAIModels = { ok: boolean; error?: string; chat: string[]; transcribe: string[]; realtime?: string[] }
 
 /** a model id that answers chat with tools (not audio, images, embeddings, moderation or realtime) */
 export const isChatModel = (id: string) => /^(gpt-|o\d|chatgpt-)/.test(id) && !/(transcribe|tts|audio|realtime|image|embedding|search|moderation|dall-e|whisper|instruct|codex)/.test(id)
 // Realtime-only models (gpt-live-transcribe, gpt-realtime-whisper) are left out: /audio/transcriptions refuses them
 export const isTranscribeModel = (id: string) => /(transcribe|^whisper)/.test(id) && !/(live|realtime)/.test(id)
+/** a model that streams transcription over the Realtime socket (gpt-live-transcribe, gpt-realtime-whisper) */
+export const isRealtimeTranscribeModel = (id: string) => /(transcribe|whisper)/.test(id) && /(live|realtime)/.test(id)
 
 /** the models this key can use, for Settings' model dropdowns; newest-looking names first */
 export async function listOpenAIModels(o: ModelsRequest): Promise<OpenAIModels> {
   if (!o.key && !o.auth && !o.baseUrl) return { ok: false, error: 'Save an OpenAI key to see your models', chat: [], transcribe: [] }
   const got = await getModels(o)
-  if (!('res' in got)) return { ok: false, error: got.unreachable ? "Couldn't reach OpenAI" : got.error, chat: [], transcribe: [] }
+  if (!('res' in got)) return { ok: false, error: got.unreachable ? (o.baseUrl && o.baseUrl.replace(/\/+$/, '') !== OPENAI_BASE_URL ? "Couldn't reach the server" : "Couldn't reach OpenAI") : got.error, chat: [], transcribe: [] }
   const res = got.res
   if (res.status === 401) return { ok: false, error: 'OpenAI rejected the key', chat: [], transcribe: [] }
   if (res.status === 403 && o.baseUrl) return { ok: false, error: KEY_REFUSED_403, chat: [], transcribe: [] }
-  if (!res.ok) return { ok: false, error: `OpenAI answered ${res.status}`, chat: [], transcribe: [] }
+  if (!res.ok) return { ok: false, error: `${o.baseUrl && o.baseUrl.replace(/\/+$/, '') !== OPENAI_BASE_URL ? 'The server' : 'OpenAI'} answered ${res.status}`, chat: [], transcribe: [] }
   let ids: string[] = []
   try {
     const data = (await res.json())?.data
@@ -88,5 +91,10 @@ export async function listOpenAIModels(o: ModelsRequest): Promise<OpenAIModels> 
   const sorted = [...new Set(ids)].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
   // a custom server's model names are its own: every listed model is offered for chat (#17)
   const custom = !!o.baseUrl && o.baseUrl.replace(/\/+$/, '') !== OPENAI_BASE_URL
-  return { ok: true, chat: (custom ? sorted : sorted.filter(isChatModel)).slice(0, 200), transcribe: custom ? [] : sorted.filter(isTranscribeModel).slice(0, 50) }
+  // a custom server's names are its own: every model is offered for chat and for transcription (sections, 0.1.6)
+  return {
+    ok: true, chat: (custom ? sorted : sorted.filter(isChatModel)).slice(0, 200),
+    transcribe: (custom ? sorted : sorted.filter(isTranscribeModel)).slice(0, custom ? 200 : 50),
+    realtime: (custom ? sorted : sorted.filter(isRealtimeTranscribeModel)).slice(0, custom ? 200 : 50),
+  }
 }

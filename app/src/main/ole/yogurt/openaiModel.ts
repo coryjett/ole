@@ -11,23 +11,25 @@ export function createOpenAIModel(o: { key: () => string | null; model: () => st
   const baseUrl = () => typeof o.baseUrl === 'function' ? o.baseUrl() : o.baseUrl
   return {
     async llm(signal?: AbortSignal): Promise<Llm> {
-      needKey(o.key(), baseUrl())
+      // with a key getter (a section's, core/providerKeys.ts) the key is read and checked per request instead
+      if (!o.auth?.()) needKey(o.key(), baseUrl())
       return {
         contextSize: OPENAI_CONTEXT,
         count: async (texts) => texts.map((t) => Math.ceil(t.length / 4)),
         chat: async (prompt, onToken, opts) => {
-          const key = needKey(o.key(), baseUrl())
+          const auth = o.auth?.()
+          const key = auth ? '' : needKey(o.key(), baseUrl())
           // before: an earlier prompt and its answer, in that order (summary is a local-model hint, not needed here)
           const messages: OpenAIMessage[] = [
             ...(opts?.before ?? []).map((content, i): OpenAIMessage => ({ role: i % 2 ? 'assistant' : 'user', content })),
             { role: 'user', content: prompt },
           ]
-          return openaiText({ key, auth: o.auth?.(), model: o.model(), baseUrl: baseUrl(), fetch: o.fetch, signal, messages, maxTokens: opts?.maxTokens, temperature: opts?.temperature, onToken })
+          return openaiText({ key, auth, model: o.model(), baseUrl: baseUrl(), fetch: o.fetch, signal, messages, maxTokens: opts?.maxTokens, temperature: opts?.temperature, onToken })
         },
       }
     },
     unload: async () => {},
-    loaded: () => (o.key()?.trim() ? o.model() : undefined),
+    loaded: () => (o.auth?.() || o.key()?.trim() ? o.model() : undefined),
     needsLoad: () => false,
   }
 }

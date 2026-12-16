@@ -2,9 +2,15 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { LocalDataRows, OleSettings, limitOf, TranscribeSwitchNotice, type OleSettingsApi, type SecretStatus } from '../../src/renderer/src/ole/OleSettings'
-import type { McpServerConfig } from '../../src/main/ole/core/types'
+import type { McpServerConfig, OleProviders } from '../../src/main/ole/core/types'
+import { providersOf } from '../../src/main/ole/core/providers'
+import type { SectionId } from '../../src/main/ole/core/sections'
 
-const providers = { transcription: 'local', assistant: 'openai', openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null, openaiStreaming: true, openaiChatModel: 'gpt-5.6-luna', openaiPrepareModel: 'gpt-5.6-terra', customBaseUrl: '', customModel: '', customKeySource: 'key', customKeyCommand: '', customKeyRefreshSec: 60, prepareOn: 'assistant', warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, trayMeetingName: true, autoPrepareLead: 10, prefetchRetentionDays: 90, productTerms: [] as string[], competitorTerms: [] as string[] } as const
+/** an install as most have it: Prepare on OpenAI with its own key, Live, Notes and Transcription "Same as Prepare" */
+const base = providersOf({})
+const providers: OleProviders = { ...base, sections: { ...base.sections,
+  notes: { ...base.sections.notes, runsOn: 'openai', sameAs: 'prepare' },
+  transcription: { ...base.sections.transcription, runsOn: 'openai', sameAs: 'prepare' } } }
 const servers: McpServerConfig[] = [
   { id: 'crm', name: 'CRM', url: 'https://crm.example/mcp', enabled: true },
   { id: 'docs', name: 'Docs', url: 'https://docs.example/mcp', enabled: false },
@@ -13,25 +19,64 @@ const status: SecretStatus = { openai: { set: true, masked: 'sk-…3456' }, 'mcp
 const api = (): OleSettingsApi => ({
   getProviders: vi.fn(async () => providers), setProviders: vi.fn(async () => providers),
   setSecret: vi.fn(async () => status), secretStatus: vi.fn(async () => status),
-  getServers: vi.fn(async () => servers), setServers: vi.fn(async () => servers), testServer: vi.fn(async () => ({ ok: true, tools: 4 })), testOpenAI: vi.fn(async () => ({ ok: true })), adoptOpenAI: vi.fn(async () => ({ switched: [], providers })), revertOpenAI: vi.fn(async () => ({ reverted: [], providers })), customModels: vi.fn(async () => ({ ok: true, chat: [], transcribe: [] })), testCustom: vi.fn(async () => ({ ok: true })), openaiModels: vi.fn(async () => ({ ok: true, chat: ['gpt-5.6-luna', 'gpt-5.6-terra'], transcribe: ['gpt-transcribe'] })),
+  getServers: vi.fn(async () => servers), setServers: vi.fn(async () => servers), testServer: vi.fn(async () => ({ ok: true, tools: 4 })), testOpenAI: vi.fn(async () => ({ ok: true })), adoptOpenAI: vi.fn(async () => ({ switched: [], providers })), revertOpenAI: vi.fn(async () => ({ reverted: [], providers })),
+  sectionModels: vi.fn(async () => ({ ok: true, chat: ['gpt-5.6-luna', 'gpt-5.6-terra'], transcribe: ['gpt-transcribe'], realtime: ['gpt-live-transcribe'] })), testSection: vi.fn(async () => ({ ok: true, text: 'Connected' })), openaiModels: vi.fn(async () => ({ ok: true, chat: ['gpt-5.6-luna', 'gpt-5.6-terra'], transcribe: ['gpt-transcribe'] })),
 })
-const render = (p: Partial<{ initialServers: McpServerConfig[]; initialProviders: typeof providers }> = {}) =>
+const render = (p: Partial<{ initialServers: McpServerConfig[]; initialProviders: OleProviders }> = {}) =>
   renderToStaticMarkup(createElement(OleSettings, { api: api(), initialProviders: providers, initialStatus: status, initialServers: servers, ...p }))
+const optionsOf = (html: string, id: string) => {
+  const select = html.match(new RegExp(`id="${id}"[^>]*>(.*?)</select>`))?.[1] ?? ''
+  return [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
+}
+const withSection = (id: SectionId, c: Partial<OleProviders['sections']['prepare']>): OleProviders => ({ ...providers, sections: { ...providers.sections, [id]: { ...providers.sections[id], ...c } } })
 
-it('the settings section lists Anthropic and Vertex as coming later and offers only Local and OpenAI', () => {
+it('four sections, headed and in order: Prepare, Live, Notes, Transcription, each with a one-line description', () => {
   const html = render()
-  expect(html).toContain('Anthropic and Vertex: coming later')
-  // the provider selects only; the model dropdowns (#8) have their own options
-  const optionsOf = (id: string) => {
-    const select = html.match(new RegExp(`id="${id}"[^>]*>(.*?)</select>`))?.[1] ?? ''
-    return [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
-  }
-  expect(optionsOf('ole-transcription')).toEqual(['Local', 'OpenAI'])
-  expect(optionsOf('ole-assistant')).toEqual(['Local', 'OpenAI', 'Custom server'])
-  expect(html).toMatch(/id="ole-assistant"[^>]*>.*<option value="openai" selected="">OpenAI/)
-  expect(html).toContain('value="gpt-5.6-luna"')
-  expect(html).toContain('settings-section-heading')
+  const at = ['prepare', 'live', 'notes', 'transcription'].map(id => html.indexOf(`data-testid="ole-section-${id}"`))
+  expect(at.every(i => i > 0)).toBe(true)
+  expect([...at].sort((a, b) => a - b)).toEqual(at)
+  for (const t of ['Prepare', 'Live', 'Notes', 'Transcription']) expect(html).toMatch(new RegExp(`<h3 class="settings-section-heading"[^>]*>${t}</h3>`))
+  expect(html).toContain('The briefing before a call.')
+  expect(html).toContain('Right now cards, live context, and chat and Ask during a call. Ask outside calls uses it too.')
+  expect(html).toContain('The summary and notes after a call, the running summary and the topics.')
+  expect(html).toContain('Live streaming during a call, and the saved transcription.')
+  // the old single choices are gone
+  for (const gone of ['id="ole-assistant"', 'id="ole-transcription"', 'id="ole-prepare-on"', 'Anthropic and Vertex']) expect(html).not.toContain(gone)
   expect(html).not.toContain('MCP server URL')
+})
+
+it('Runs on offers only what each section can do: Live never on this computer, Notes and Transcription never off', () => {
+  const html = render()
+  expect(optionsOf(html, 'ole-prepare-runs-on')).toEqual(['OpenAI', 'Custom server', 'This Mac', 'Off'])
+  expect(optionsOf(html, 'ole-live-runs-on')).toEqual(['OpenAI', 'Custom server', 'Off'])
+  expect(optionsOf(html, 'ole-notes-runs-on')).toEqual(['OpenAI', 'Custom server', 'This Mac'])
+  expect(optionsOf(html, 'ole-transcription-runs-on')).toEqual(['OpenAI', 'Custom server', 'This Mac'])
+})
+
+it('"Same as" shows the shared connection read-only, and a model of its own', () => {
+  const custom = withSection('prepare', { runsOn: 'custom', baseUrl: 'https://agw.example.com/v1', keySource: 'command', keyCommand: '~/bin/helper token', model: 'gpt-5.6-luna' })
+  const html = render({ initialProviders: custom })
+  expect(html).toMatch(/data-testid="ole-live-shared"[^>]*>Custom server · agw…\/v1 · command</)
+  expect(optionsOf(html, 'ole-live-connection')).toEqual(['Same as Prepare', 'Its own'])
+  expect(html).toMatch(/id="ole-live-connection"[^>]*>.*<option value="prepare" selected="">Same as Prepare/)
+  // no fields of its own while it shares, but its own model picker
+  expect(html).not.toContain('id="ole-live-url"')
+  expect(html).not.toContain('data-testid="ole-live-key-command"')
+  expect(html).toContain('id="ole-live-model"')
+  // the shared command is never shown, only that it is one
+  expect(html).not.toMatch(/data-testid="ole-live-shared"[^>]*>[^<]*helper/)
+  // Prepare has its own: the address and the command
+  expect(html).toContain('value="https://agw.example.com/v1"')
+  expect(html).toContain('data-testid="ole-prepare-key-command"')
+})
+
+it('"Same as" is not offered to a section on this computer as a target, and never a chain', () => {
+  const local = withSection('prepare', { runsOn: 'local' })
+  const html = render({ initialProviders: local })
+  expect(html).not.toContain('Same as Prepare')
+  // Live had Prepare's connection: it keeps running where it ran, with its own fields
+  expect(html).toContain('data-testid="ole-key-openai-live"')
+  expect(html).toContain('data-testid="ole-prepare-local"')
 })
 
 it('key fields show the masked value, never the key', () => {
@@ -69,7 +114,7 @@ it('shows an empty-state line with no servers and hides Add at ten', () => {
 })
 
 it('renders the warm-up instructions textarea with its count', () => {
-  const html = render({ initialProviders: { ...providers, warmupInstructions: 'Lead with risks.' } as never })
+  const html = render({ initialProviders: { ...providers, warmupInstructions: 'Lead with risks.' } })
   expect(html).toContain('Warm-up instructions')
   expect(html).toContain('Sent to the model each time Ole prepares for a call.')
   expect(html).toMatch(/<textarea[^>]*data-testid="ole-warmup"[^>]*rows="8"[^>]*>Lead with risks\.<\/textarea>/)
@@ -79,31 +124,30 @@ it('renders the warm-up instructions textarea with its count', () => {
 
 it('renders disabled controls while loading', () => {
   const html = renderToStaticMarkup(createElement(OleSettings, { api: api() }))
-  expect(html).toMatch(/id="ole-transcription"[^>]*disabled/)
+  expect(html).toContain('Loading…')
   expect(html).toMatch(/<textarea[^>]*disabled/)
   expect(html).toMatch(/data-testid="ole-server-add-save"[^>]*disabled/)
-  expect(html).toContain('Not set')
 })
 
-it('Live streaming sits under Transcription when it is OpenAI, on by default, and is gone for Local (#85)', () => {
-  const on = render({ initialProviders: { ...providers, transcription: 'openai' } as never })
+it('Live streaming sits in Transcription when it runs on OpenAI or a server, on by default, and is gone on this computer (#85)', () => {
+  const on = render()
   expect(on).toMatch(/data-testid="ole-transcribe-streaming"[^>]*aria-checked="true"/)
-  expect(on).toContain('if streaming isn&#x27;t available, Ole sends audio in chunks')
-  // right after the Transcription row, before the Assistant one
-  expect(on.indexOf('ole-transcribe-streaming')).toBeGreaterThan(on.indexOf('id="ole-transcription"'))
-  expect(on.indexOf('ole-transcribe-streaming')).toBeLessThan(on.indexOf('id="ole-assistant"'))
-  const off = render({ initialProviders: { ...providers, transcription: 'openai', openaiStreaming: false } as never })
+  expect(on).toContain('If streaming isn&#x27;t available, Ole sends audio in chunks with the saved model.')
+  expect(on.indexOf('ole-transcribe-streaming')).toBeGreaterThan(on.indexOf('data-testid="ole-section-transcription"'))
+  // two models: live and saved
+  expect(on).toContain('id="ole-transcription-live-model"')
+  expect(on).toContain('id="ole-transcription-model"')
+  const off = render({ initialProviders: { ...providers, openaiStreaming: false } })
   expect(off).toMatch(/data-testid="ole-transcribe-streaming"[^>]*aria-checked="false"/)
-  expect(render()).not.toContain('ole-transcribe-streaming')
+  expect(off).not.toContain('id="ole-transcription-live-model"')
+  expect(render({ initialProviders: withSection('transcription', { runsOn: 'local', sameAs: null }) })).not.toContain('ole-transcribe-streaming')
 })
 
-it('a retiring transcription model Ole replaced: a dismissible notice under the Transcription model (#89)', () => {
-  const html = render({ initialProviders: { ...providers, transcribeModelSwitched: { from: 'gpt-4o-mini-transcribe', to: 'gpt-transcribe', retires: '2027-02-26' } } as never })
+it('a retiring transcription model Ole replaced: a dismissible notice under the saved model (#89)', () => {
+  const html = render({ initialProviders: { ...providers, transcribeModelSwitched: { from: 'gpt-4o-mini-transcribe', to: 'gpt-transcribe', retires: '2027-02-26' } } })
   expect(html).toMatch(/data-testid="ole-transcribe-switched"[^>]*role="status"[^>]*>Switched from gpt-4o-mini-transcribe to gpt-transcribe: gpt-4o-mini-transcribe is retired by OpenAI on February 26, 2027\./)
   expect(html).toContain('data-testid="ole-transcribe-switched-dismiss"')
-  // inside the Transcription model row, before the Prepare model
-  expect(html.indexOf('ole-transcribe-switched')).toBeGreaterThan(html.indexOf('ole-transcribe-model-advice'))
-  expect(html.indexOf('ole-transcribe-switched')).toBeLessThan(html.indexOf('id="ole-prepare-model"'))
+  expect(html.indexOf('ole-transcribe-switched')).toBeGreaterThan(html.indexOf('ole-transcription-model-advice'))
   expect(render()).not.toContain('ole-transcribe-switched')
 })
 
@@ -149,5 +193,5 @@ it('Calls: the menu bar meeting name switch, on by default, its help text naming
   expect(html).toMatch(/data-testid="ole-tray-meeting-name"[^>]*aria-checked="true"/)
   expect(html).toContain('Show the meeting name in the menu bar')
   expect(html).toContain('Screen sharing shows the menu bar too')
-  expect(render({ initialProviders: { ...providers, trayMeetingName: false } as unknown as typeof providers })).toMatch(/data-testid="ole-tray-meeting-name"[^>]*aria-checked="false"/)
+  expect(render({ initialProviders: { ...providers, trayMeetingName: false } })).toMatch(/data-testid="ole-tray-meeting-name"[^>]*aria-checked="false"/)
 })

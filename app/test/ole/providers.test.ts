@@ -7,34 +7,46 @@ const handlers = vi.hoisted(() => new Map<string, (...args: any[]) => any>())
 vi.mock('electron', () => ({ ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) } }))
 import { hookOleProviders, onOleRetentionChanged, providersOf, setProviders } from '../../src/main/ole/yogurt/providers'
 import { loadSettings, updateSettings, type Settings } from '../../src/main/settings'
+import { NEW_SECTIONS } from '../../src/main/ole/core/sections'
 
 let dir = ''
 let file = ''
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ole-providers-')); file = join(dir, 'settings.json'); hookOleProviders({ file }) })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); handlers.clear() })
 
-const DEFAULTS = { transcription: 'local', assistant: 'local', openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null, openaiStreaming: true, openaiChatModel: 'gpt-5.6-luna', openaiPrepareModel: 'gpt-5.6-terra', customBaseUrl: '', customModel: '', customKeySource: 'key', customKeyCommand: '', customKeyRefreshSec: 60, prepareOn: 'assistant', warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, trayMeetingName: true, autoPrepareLead: 10, prefetchRetentionDays: 90, productTerms: [] as string[], competitorTerms: [] as string[] }
+const DEFAULTS = { sections: NEW_SECTIONS, legacyCustomUrl: '', transcribeModelSwitched: null, openaiStreaming: true, warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, trayMeetingName: true, autoPrepareLead: 10, prefetchRetentionDays: 90, productTerms: [] as string[], competitorTerms: [] as string[] }
+/** the saved transcription model, as Settings shows it */
+const tm = (p: { sections: { transcription: { model: string } } }) => p.sections.transcription.model
 
-it('defaults to local for both and the documented OpenAI models', () => {
+it('a new install: Prepare on OpenAI with the documented models, Live the same as Prepare, Notes and Transcription on this computer', () => {
   expect(providersOf({})).toEqual(DEFAULTS)
   expect(handlers.get('ole:providers:get')!()).toEqual(DEFAULTS)
 })
 
 it('saves valid choices under the ole settings keys', () => {
   updateSettings(file, { theme: 'dark' })
-  const got = handlers.get('ole:providers:set')!(null, { transcription: 'openai', assistant: 'openai', openaiChatModel: ' gpt-5.6-sol ' })
-  expect(got).toEqual({ ...DEFAULTS, transcription: 'openai', assistant: 'openai', openaiChatModel: 'gpt-5.6-sol' })
+  const got = handlers.get('ole:providers:set')!(null, { sections: { live: { model: ' gpt-5.6-sol ' }, transcription: { runsOn: 'openai' } } })
+  expect(got.sections.live).toMatchObject({ sameAs: 'prepare', model: 'gpt-5.6-sol' })
+  expect(got.sections.transcription).toMatchObject({ sameAs: null, runsOn: 'openai' })
   const s = loadSettings(file) as Settings & Record<string, unknown>
-  expect(s).toMatchObject({ theme: 'dark', oleTranscription: 'openai', oleAssistant: 'openai', oleChatModel: 'gpt-5.6-sol' })
+  expect(s).toMatchObject({ theme: 'dark', oleSections: { live: { model: 'gpt-5.6-sol' }, transcription: { runsOn: 'openai' } } })
+  // a patch from before sections still works for one release: the old fields, and sections read from them again
+  const legacy = handlers.get('ole:providers:set')!(null, { transcription: 'openai', assistant: 'openai', openaiChatModel: ' gpt-5.6-sol ' })
+  expect(legacy.sections.live).toMatchObject({ sameAs: 'prepare', model: 'gpt-5.6-sol' })
+  expect(loadSettings(file)).toMatchObject({ oleTranscription: 'openai', oleAssistant: 'openai', oleChatModel: 'gpt-5.6-sol' })
+  expect(loadSettings(file)).not.toHaveProperty('oleSections')
 })
 
 it('rejects unknown provider values', () => {
   expect(setProviders(file, { assistant: 'anthropic', transcription: 'vertex' })).toEqual(DEFAULTS)
-  setProviders(file, { assistant: 'openai' })
-  expect(setProviders(file, { assistant: 'anthropic' }).assistant).toBe('openai')
-  expect(setProviders(file, { openaiChatModel: '', openaiTranscribeModel: 'bad model; rm' })).toMatchObject({ openaiChatModel: 'gpt-5.6-luna', openaiPrepareModel: 'gpt-5.6-terra', customBaseUrl: '', customModel: '', customKeySource: 'key', customKeyCommand: '', customKeyRefreshSec: 60, prepareOn: 'assistant', openaiTranscribeModel: 'gpt-transcribe' })
-  expect(setProviders(file, 'openai')).toEqual({ ...DEFAULTS, assistant: 'openai' })
-  expect(setProviders(file, null)).toEqual({ ...DEFAULTS, assistant: 'openai' })
+  expect(setProviders(file, { sections: { live: { runsOn: 'local' }, notes: { runsOn: 'off' }, prepare: { runsOn: 'anthropic' }, bogus: { runsOn: 'openai' } } })).toMatchObject({ sections: NEW_SECTIONS })
+  setProviders(file, { sections: { notes: { runsOn: 'custom' } } })
+  expect(setProviders(file, { sections: { notes: { runsOn: 'anthropic' } } }).sections.notes.runsOn).toBe('custom')
+  const bad = setProviders(file, { sections: { live: { model: 'bad model; rm', baseUrl: 'http://plain.example/v1', keyCommand: "helper 'unclosed", keyRefreshSec: 1 }, transcription: { model: 'x y' } } })
+  expect(bad.sections.live).toMatchObject({ model: 'gpt-5.6-luna', baseUrl: '', keyCommand: '', keyRefreshSec: 60 })
+  expect(tm(bad)).toBe('gpt-transcribe')
+  expect(setProviders(file, 'openai').sections.notes.runsOn).toBe('custom')
+  expect(setProviders(file, null).sections.notes.runsOn).toBe('custom')
 })
 
 it('a hand-edited file with bad values falls back to the defaults', () => {
@@ -68,7 +80,7 @@ it('streaming is on unless turned off, saved as oleTranscribeStreaming, and igno
 it('a saved retiring transcription model reads as gpt-transcribe, with a notice, without writing (#89)', () => {
   updateSettings(file, { oleTranscribeModel: 'gpt-4o-mini-transcribe' })
   const p = handlers.get('ole:providers:get')!()
-  expect(p.openaiTranscribeModel).toBe('gpt-transcribe')
+  expect(tm(p)).toBe('gpt-transcribe')
   expect(p.transcribeModelSwitched).toEqual({ from: 'gpt-4o-mini-transcribe', to: 'gpt-transcribe', retires: '2027-02-26' })
   expect(loadSettings(file).oleTranscribeModel).toBe('gpt-4o-mini-transcribe')
 })
@@ -76,27 +88,36 @@ it('a saved retiring transcription model reads as gpt-transcribe, with a notice,
 it('the next write saves the successor and keeps the notice until it is dismissed (#89)', () => {
   updateSettings(file, { oleTranscribeModel: 'whisper-1' })
   const p = setProviders(file, { openaiStreaming: false })
-  expect(p).toMatchObject({ openaiTranscribeModel: 'gpt-transcribe', openaiStreaming: false, transcribeModelSwitched: { from: 'whisper-1', to: 'gpt-transcribe', retires: '2027-02-26' } })
+  expect(tm(p)).toBe('gpt-transcribe')
+  expect(p).toMatchObject({ openaiStreaming: false, transcribeModelSwitched: { from: 'whisper-1', to: 'gpt-transcribe', retires: '2027-02-26' } })
   expect(loadSettings(file)).toMatchObject({ oleTranscribeModel: 'gpt-transcribe', oleTranscribeModelSwitched: { from: 'whisper-1', to: 'gpt-transcribe', retires: '2027-02-26' } })
   // the stored model is no longer retiring, so the notice now comes from what was recorded
   expect(providersOf(loadSettings(file)).transcribeModelSwitched).toEqual({ from: 'whisper-1', to: 'gpt-transcribe', retires: '2027-02-26' })
   const after = setProviders(file, { transcribeModelSwitched: null })
   expect(after.transcribeModelSwitched).toBeNull()
-  expect(after.openaiTranscribeModel).toBe('gpt-transcribe')
+  expect(tm(after)).toBe('gpt-transcribe')
   expect(loadSettings(file).oleTranscribeModelSwitched).toBeUndefined()
 })
 
 it('a dismiss sent while the model is still retiring saves the successor without the notice (#89)', () => {
   updateSettings(file, { oleTranscribeModel: 'gpt-4o-transcribe' })
-  expect(setProviders(file, { transcribeModelSwitched: null })).toMatchObject({ openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null })
+  const p = setProviders(file, { transcribeModelSwitched: null })
+  expect(tm(p)).toBe('gpt-transcribe')
+  expect(p.transcribeModelSwitched).toBeNull()
   expect(loadSettings(file).oleTranscribeModel).toBe('gpt-transcribe')
 })
 
 it('choosing a model: a current one clears the notice, a retiring one still lands on the successor (#89)', () => {
   updateSettings(file, { oleTranscribeModel: 'gpt-4o-mini-transcribe' })
   setProviders(file, { openaiStreaming: true })
-  expect(setProviders(file, { openaiTranscribeModel: 'gpt-transcribe-2027-01-01' })).toMatchObject({ openaiTranscribeModel: 'gpt-transcribe-2027-01-01', transcribeModelSwitched: null })
-  expect(setProviders(file, { openaiTranscribeModel: 'gpt-4o-transcribe' })).toMatchObject({ openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: { from: 'gpt-4o-transcribe', to: 'gpt-transcribe', retires: '2027-02-26' } })
+  const current = setProviders(file, { sections: { transcription: { model: 'gpt-transcribe-2027-01-01' } } })
+  expect(tm(current)).toBe('gpt-transcribe-2027-01-01')
+  expect(current.transcribeModelSwitched).toBeNull()
+  const retiring = setProviders(file, { sections: { transcription: { model: 'gpt-4o-transcribe' } } })
+  expect(tm(retiring)).toBe('gpt-transcribe')
+  expect(retiring.transcribeModelSwitched).toEqual({ from: 'gpt-4o-transcribe', to: 'gpt-transcribe', retires: '2027-02-26' })
+  // the same through a patch from before sections
+  expect(tm(setProviders(file, { openaiTranscribeModel: 'gpt-4o-transcribe' }))).toBe('gpt-transcribe')
 })
 
 it('a malformed stored notice is ignored (#89)', () => {

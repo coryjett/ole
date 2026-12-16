@@ -51,8 +51,9 @@ export function hookOleProviders(d: { file: string; onChange?: (p: OleProviders)
   ipcMain.handle('ole:openai:adopt', () => h.openaiAdopt())
   ipcMain.handle('ole:openai:revert', (_e, undo: unknown) => h.openaiRevert(undo))
   ipcMain.handle('ole:openai:models', () => h.openaiModels())
-  ipcMain.handle('ole:custom:models', () => h.customModels())
-  ipcMain.handle('ole:custom:test', () => h.customTest())
-  ipcMain.handle('ole:custom:key-test', () => h.customKeyTest())
-  ipcMain.handle('ole:custom:key-status', () => h.customKeyStatus())
+  // each section's models, Test, and key command Test and status (0.1.6 sections); the section is checked in the handlers
+  ipcMain.handle('ole:section:models', (_e, section: unknown) => h.sectionModels(section))
+  ipcMain.handle('ole:section:test', (_e, section: unknown) => h.sectionTest(section))
+  ipcMain.handle('ole:section:key-test', (_e, section: unknown) => h.sectionKeyTest(section))
+  ipcMain.handle('ole:section:key-status', (_e, section: unknown) => h.sectionKeyStatus(section))
 }

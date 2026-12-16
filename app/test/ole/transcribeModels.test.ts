@@ -6,7 +6,7 @@ import { PROVIDER_DEFAULTS } from '../../src/main/ole/core/providers'
 describe('retiring transcription models (#89)', () => {
   it('the default is the supported successor, which is not retiring', () => {
     expect(TRANSCRIBE_SUCCESSOR).toBe('gpt-transcribe')
-    expect(PROVIDER_DEFAULTS.openaiTranscribeModel).toBe('gpt-transcribe')
+    expect(PROVIDER_DEFAULTS.sections.transcription.model).toBe('gpt-transcribe')
     expect(transcribeModelRetires('gpt-transcribe')).toBeNull()
     expect(transcribeModelRetires('gpt-live-transcribe')).toBeNull()
   })

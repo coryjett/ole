@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openFromCorner } from './cornerNavigation'
-import { CARD_TEXT, fakeServerSettings, launchOle, record, startFakeServer } from './oleFakes'
+import { CARD_TEXT, fakeServerSettings, launchOle, record, startFakeServer, SUMMARY_TEXT, type FakeServer } from './oleFakes'
 
 // Ole: the Custom server's key from a command (core/keyCommand.ts). A small script stands in for a helper that prints a
 // fresh key on each run; the fake model server must see that key as the bearer on the calls that make the cards.
@@ -38,27 +38,88 @@ test('@everywhere Settings: Get the key from a command, its Test shows only the 
   const { app, page, userData } = await launchOle({ server, settings: fakeServerSettings(server) })
   try {
     await openFromCorner(page, 'settings-open', 'ole')
-    const source = page.getByTestId('ole-custom-key-source')
+    const source = page.getByTestId('ole-prepare-key-source')
     await source.scrollIntoViewIfNeeded()
     await source.selectOption('command')
-    const input = page.getByTestId('ole-custom-key-command')
+    const input = page.getByTestId('ole-prepare-key-command')
     await input.fill(commandFor(counter))
     await input.press('Enter')
-    await expect.poll(() => (JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')) as { oleCustomKeyCommand?: string }).oleCustomKeyCommand).toBe(commandFor(counter))
-    await page.getByTestId('ole-custom-key-test').click()
-    const result = page.getByTestId('ole-custom-key-result')
+    const saved = () => (JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')) as { oleSections?: { prepare?: { keyCommand?: string } } }).oleSections?.prepare?.keyCommand
+    await expect.poll(saved).toBe(commandFor(counter))
+    await page.getByTestId('ole-prepare-key-test').click()
+    const result = page.getByTestId('ole-prepare-key-result')
     await expect(result).toHaveText(/Got a key \(9 characters\)/)
     await expect(result).not.toContainText('e2e-key')
-    await expect(page.getByTestId('ole-custom-key-status')).toContainText('Working')
-    await page.getByTestId('ole-custom-test').click()
-    await expect(page.getByTestId('ole-custom-result')).toContainText('Connected')
+    await expect(page.getByTestId('ole-prepare-key-status')).toContainText('Working')
+    await page.getByTestId('ole-prepare-test').click()
+    await expect(page.getByTestId('ole-prepare-result')).toContainText('Connected')
     expect(server.requests.filter((r) => r.path === '/v1/models').at(-1)?.auth).toMatch(/^Bearer e2e-key-\d+$/)
-    if (process.env.OLE_KEYCMD_SHOT) await page.getByTestId('ole-custom-key-source').locator('xpath=ancestor::*[@data-testid="ole-settings"]').screenshot({ path: process.env.OLE_KEYCMD_SHOT })
+    // Live and Notes are "Same as Prepare": they show the shared connection, never the command itself
+    await expect(page.getByTestId('ole-live-shared')).toHaveText(/^Custom server · .+ · command$/)
+    await expect(page.getByTestId('ole-notes-shared')).not.toContainText('keyHelper')
+    if (process.env.OLE_KEYCMD_SHOT) await page.getByTestId('ole-section-prepare').screenshot({ path: process.env.OLE_KEYCMD_SHOT })
     // a command that fails says so, and never crashes Settings
     await input.fill('/no/such/ole-key-helper credential')
     await input.press('Enter')
-    await page.getByTestId('ole-custom-key-test').click()
+    await page.getByTestId('ole-prepare-key-test').click()
     await expect(result).toHaveText(/Couldn't get a key from your command: the program was not found/)
-    await expect(page.getByTestId('ole-custom-key-status')).toContainText("Couldn't get a key from your command")
+    await expect(page.getByTestId('ole-prepare-key-status')).toContainText("Couldn't get a key from your command")
+  } finally { await app.close(); await server.close() }
+})
+
+/** a section as Settings saves it (core/sections.ts) */
+const section = (o: Record<string, unknown>) => ({ sameAs: null, runsOn: 'openai', baseUrl: '', keySource: 'key', keyCommand: '', keyRefreshSec: 60, model: '', liveModel: '', ...o })
+type Req = FakeServer['requests'][number]
+const sys = (r: Req) => { const m = (r.body as { messages?: Array<{ content?: unknown }> })?.messages?.[0]?.content; return typeof m === 'string' ? m : '' }
+const kindOf = (r: Req) => {
+  const b = r.body as { stream?: boolean; response_format?: { type?: string } }
+  if (sys(r).includes('surfacing short context bullets')) return 'cards'
+  if (sys(r).startsWith('You keep a running record of a live call') || sys(r).startsWith('You keep the list of the main topics')) return 'running'
+  if (b?.response_format?.type === 'json_object') return 'other-json'
+  if (b?.stream) return 'notes'
+  return 'prepare'
+}
+
+test('@everywhere sections: Prepare on a Custom server with a command, Live and Notes "Same as Prepare" with their own models, Transcription on OpenAI', async () => {
+  const server = await startFakeServer({ nutshell: true })
+  const counter = join(mkdtempSync(join(tmpdir(), 'ole-keycmd-')), 'n')
+  const openaiKey = 'sk-e2e-transcription-only'
+  const { app, page } = await launchOle({ server, settings: {
+    oleMcpServers: fakeServerSettings(server).oleMcpServers, oleAutoPrepare: false,
+    oleSecrets: { openai: 't:' + Buffer.from(openaiKey).toString('base64') },
+    oleSections: {
+      prepare: section({ runsOn: 'custom', baseUrl: `${server.base}/v1`, keySource: 'command', keyCommand: commandFor(counter), model: 'fake-prepare' }),
+      live: section({ sameAs: 'prepare', model: 'fake-live' }),
+      notes: section({ sameAs: 'prepare', model: 'fake-notes' }),
+      transcription: section({ runsOn: 'openai', model: 'gpt-transcribe', liveModel: 'gpt-live-transcribe' }),
+    },
+  } })
+  try {
+    await record(page)
+    const card = page.getByTestId('ole-card').filter({ hasText: CARD_TEXT }).first()
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await page.getByTestId('note-stop').click()
+    await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
+    await expect(page.getByTestId('note-enhanced-editor')).toContainText(SUMMARY_TEXT.split(';')[0])
+    const chats = server.requests.filter((r) => r.path === '/v1/chat/completions')
+    const modelsBy = (kind: string) => [...new Set(chats.filter((r) => kindOf(r) === kind).map((r) => (r.body as { model?: string }).model))]
+    // each request type asked its own section's model
+    expect(modelsBy('prepare')).toEqual(['fake-prepare'])
+    expect(modelsBy('cards')).toEqual(['fake-live'])
+    expect(modelsBy('notes')).toEqual(['fake-notes'])
+    // the running summary and topics, when they ran in this short call, are Notes' too
+    for (const m of modelsBy('running')) expect(m).toBe('fake-notes')
+    // and every one carried the key the command printed: the shared connection's, never the OpenAI key
+    for (const r of chats) expect(r.auth).toMatch(/^Bearer e2e-key-\d+$/)
+    expect(JSON.stringify(server.requests.map((r) => r.auth))).not.toContain(openaiKey)
+    // Transcription is on OpenAI: nothing of it went to the Custom server
+    expect(server.requests.filter((r) => /audio|realtime/.test(r.path))).toEqual([])
+    // Settings shows the four sections as they apply
+    await openFromCorner(page, 'settings-open', 'ole')
+    for (const id of ['prepare', 'live', 'notes', 'transcription']) await expect(page.getByTestId(`ole-section-${id}`)).toBeVisible()
+    await expect(page.getByTestId('ole-live-shared')).toHaveText(/^Custom server · .+ · command$/)
+    await expect(page.getByTestId('ole-live-model')).toHaveValue('fake-live')
+    await expect(page.getByTestId('ole-transcription-runs-on')).toHaveValue('openai')
+    await expect(page.getByTestId('ole-key-openai-transcription-status')).toContainText('Using the key saved for Prepare')
   } finally { await app.close(); await server.close() }
 })

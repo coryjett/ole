@@ -4,6 +4,7 @@ import { isBareTitle, isDatedTitle, isLogistics, listStyle, recordTitles, titleO
 import { pickCard, REWRITE_SYSTEM, segmentsOf, type Moment } from '../../src/main/ole/core/proactive'
 import { wholeLine } from '../../src/main/ole/core/wholeText'
 import { createLatencyRecorder, savedTiming, timingLine } from '../../src/main/ole/core/latency'
+import { providersOf } from '../../src/main/ole/core/providers'
 import { callEnded, validateUsage } from '../../src/main/ole/core/usage'
 import type { OleBullet, OleProviders } from '../../src/main/ole/core/types'
 import type { FoundHit } from '../../src/main/ole/core/finder'
@@ -204,7 +205,7 @@ describe('the drops are counted: the timing line and usage stats', () => {
     expect(savedTiming({ dropped: { titles: 'x' } })).toBeUndefined()
   })
   it('call_ended carries title_cards_dropped and logistics_cards_dropped, and passes the schema', () => {
-    const providers = { assistant: 'openai', transcription: 'openai', openaiChatModel: 'm', openaiPrepareModel: 'm', openaiTranscribeModel: 't', customModel: '', customKeySource: 'key', customKeyCommand: '', customKeyRefreshSec: 60, prepareOn: 'assistant' } as unknown as OleProviders
+    const providers: OleProviders = providersOf({ oleAssistant: 'openai', oleTranscription: 'openai', oleChatModel: 'm', olePrepareModel: 'm', oleTranscribeModel: 't' })
     const e = callEnded({ durationMs: 60_000, bullets: [], timing: { dropped: { titles: 3, logistics: 2 } }, servers: 1, tools: 2, providers, firstCardMs: null, goDeeper: 0, asks: 0, briefing: 'ready' })
     expect(e.properties).toMatchObject({ title_cards_dropped: 3, logistics_cards_dropped: 2 })
     expect(() => validateUsage(e as never)).not.toThrow()

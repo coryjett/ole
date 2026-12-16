@@ -7,46 +7,56 @@ import { serversOf, setServers, type ServerTest } from './servers'
 import { speedsOf } from './serverSpeed'
 import { liveTimeoutOf } from './liveLookup'
 import { defaultSecretNames, isSecretName, secretNamesFrom, secretStatus, SERVER_ID } from './secrets'
-import { listOpenAIModels, testOpenAI } from './openaiTest'
+import { listOpenAIModels, testOpenAI, type OpenAIModels } from './openaiTest'
+import { testChatSection, testTranscription, type TestWsFactory } from './sectionTest'
+import { DEFAULT_MODELS, isRemote, isSectionId, resolveSection, SECTION_IDS, type SectionId } from './sections'
 import type { OleProviders, SecretName } from './types'
 import { createProviderKeys, type ProviderKeys } from './providerKeys'
 
-export function providerHandlers(d: { settings: SettingsStore; secrets: SecretStore; onChange?: (p: OleProviders) => void; keys?: ProviderKeys }) {
+export function providerHandlers(d: { settings: SettingsStore; secrets: SecretStore; onChange?: (p: OleProviders) => void; keys?: ProviderKeys; ws?: TestWsFactory; fetch?: typeof fetch }) {
   const providers = () => providersOf(d.settings.get())
-  // the Custom server's key, saved or from a command (providerKeys.ts): the one getter every Custom server request uses
+  // each section's key, saved or from a command (providerKeys.ts): the one getter every request of a section uses
   const keys = d.keys ?? createProviderKeys({ settings: d.settings, secrets: d.secrets })
+  const resolved = (id: SectionId) => resolveSection(providers().sections, id)
+  /** the commands in use, so a change can let go of the keys no section needs any more */
+  const commandsOf = (p: OleProviders) => SECTION_IDS.map(id => resolveSection(p.sections, id)).map(r => `${r.runsOn}|${r.keySource}|${r.keyCommand}`).join('\n')
+  const sectionOf = (v: unknown): SectionId => { if (!isSectionId(v)) throw new Error('Invalid section'); return v }
   return {
     get: () => providers(),
     set: (patch: unknown) => {
       const before = providers()
       const next = setProviders(d.settings, patch)
-      // a key from another command, or no command now: the one in memory goes
-      if (before.customKeySource !== next.customKeySource || before.customKeyCommand !== next.customKeyCommand) keys.forget()
+      // another command, or no command now: keys in memory no section uses go
+      if (commandsOf(before) !== commandsOf(next)) keys.forget()
       if (patch && typeof patch === 'object' && !Array.isArray(patch)) d.onChange?.(next)
       return next
     },
+    /** the first-run OpenAI step's Test: the key saved for OpenAI, with Prepare's and Transcription's model names */
     openaiTest: () => {
       const p = providers()
-      return testOpenAI({ key: d.secrets.read('openai'), chatModel: p.openaiChatModel, transcribeModel: p.openaiTranscribeModel })
+      return testOpenAI({ key: d.secrets.read('openai'), chatModel: p.sections.prepare.model || DEFAULT_MODELS.prepare, transcribeModel: p.sections.transcription.model || DEFAULT_MODELS.transcription, fetch: d.fetch })
     },
     openaiAdopt: () => adoptOpenAI(d.settings),
     openaiRevert: (undo: unknown) => revertOpenAI(d.settings, { undo: undo === true }),
-    openaiModels: () => listOpenAIModels({ key: d.secrets.read('openai') }),
-    // the Custom server (#17): its models, and a reachability and key check
-    customModels: () => {
-      const p = providers()
-      if (!p.customBaseUrl) return { ok: false, error: 'Add the server address first', chat: [], transcribe: [] }
-      return listOpenAIModels({ key: null, auth: keys.custom, baseUrl: p.customBaseUrl })
+    openaiModels: () => listOpenAIModels({ key: d.secrets.read('openai'), fetch: d.fetch }),
+    /** a section's models from the connection it resolves to: chat models, or transcription ones (saved and live) */
+    sectionModels: async (section: unknown): Promise<OpenAIModels> => {
+      const r = resolved(sectionOf(section))
+      if (!isRemote(r.runsOn)) return { ok: false, error: 'Runs on this computer', chat: [], transcribe: [] }
+      if (r.runsOn === 'custom' && !r.baseUrl) return { ok: false, error: 'Add the server address first', chat: [], transcribe: [] }
+      return listOpenAIModels({ key: null, auth: keys.auth(r.section), ...(r.runsOn === 'custom' ? { baseUrl: r.baseUrl } : {}), fetch: d.fetch })
     },
-    customTest: () => {
-      const p = providers()
-      if (!p.customBaseUrl) return { ok: false, error: 'Add the server address first' }
-      return testOpenAI({ key: null, auth: keys.custom, baseUrl: p.customBaseUrl, chatModel: p.customModel, transcribeModel: '' })
+    /** a section's Test: its connection, key and model; for Transcription the saved path and the live stream too */
+    sectionTest: (section: unknown) => {
+      const id = sectionOf(section)
+      const r = resolved(id)
+      if (id === 'transcription') return testTranscription({ r, auth: keys.auth(id), streaming: providers().openaiStreaming, ws: d.ws, fetch: d.fetch })
+      return testChatSection({ r, auth: keys.auth(id), fetch: d.fetch })
     },
-    // the key command's own Test: runs it and says whether it gave a key and how long it is, never the key
-    customKeyTest: () => keys.test(),
-    /** the command's last run and what Home would say, for Settings' status line */
-    customKeyStatus: () => ({ ...keys.status(), problem: keys.problem() }),
+    // a section's key command Test: runs it and says whether it gave a key and how long it is, never the key
+    sectionKeyTest: (section: unknown) => keys.test(sectionOf(section)),
+    /** the command's last run and what its connection has to say, for Settings' status line */
+    sectionKeyStatus: (section: unknown) => { const id = sectionOf(section); return { ...keys.status(id), problem: keys.problemOf(id) } },
   }
 }
 

@@ -10,6 +10,7 @@ import { OleCallTimingView } from '../../src/renderer/src/ole/OleCallTiming'
 import { OleSettings, type OleSettingsApi } from '../../src/renderer/src/ole/OleSettings'
 import { createLatencyRecorder } from '../../src/main/ole/core/latency'
 import type { McpServerConfig } from '../../src/main/ole/core/types'
+import { providersOf } from '../../src/main/ole/core/providers'
 
 const card = { id: 'b1', text: '429s seen before', source: 'ticket 4821', at: 0, act: true as const }
 const render = (b: object) => renderToStaticMarkup(createElement(OleRightNow, { bullets: [{ ...card, ...b }], meetingId: 'm1' }))
@@ -55,7 +56,7 @@ describe('near real-time on screen (#198)', () => {
   it('Settings offer no shared knowledge choice: nothing a server returns is shared across calls or accounts', () => {
     const servers: McpServerConfig[] = [{ id: 'docs', name: 'Docs', url: 'https://docs.example/mcp', enabled: true }, { id: 'src', name: 'Source', url: 'https://source.example/mcp', enabled: true }]
     const api = { getProviders: vi.fn(), setProviders: vi.fn(), setSecret: vi.fn(), secretStatus: vi.fn(), getServers: vi.fn(), setServers: vi.fn(), testServer: vi.fn(), testOpenAI: vi.fn() } as unknown as OleSettingsApi
-    const html = renderToStaticMarkup(createElement(OleSettings, { api, initialServers: servers, initialStatus: {}, initialProviders: { transcription: 'local', assistant: 'openai', openaiTranscribeModel: 'gpt-transcribe', transcribeModelSwitched: null, openaiStreaming: true, openaiChatModel: 'm', openaiPrepareModel: 'm', customBaseUrl: '', customModel: '', customKeySource: 'key', customKeyCommand: '', customKeyRefreshSec: 60, prepareOn: 'assistant', warmupInstructions: '', hideWhileSharing: false, autoPrepare: true, trayMeetingName: true, autoPrepareLead: 10, prefetchRetentionDays: 90, productTerms: [] as string[], competitorTerms: [] as string[] } }))
+    const html = renderToStaticMarkup(createElement(OleSettings, { api, initialServers: servers, initialStatus: {}, initialProviders: providersOf({}) }))
     expect(html).not.toContain('-knowledge"')
     expect(html).not.toContain('Shared knowledge')
   })
