@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OleSettings, SecretStore, SettingsStore } from '../../src/main/ole/core/host'
 import { migrateSections, providersOf, setProviders, setRepairLog } from '../../src/main/ole/core/providers'
 import {
-  connectionSummary, dependentsNote, dependentsOf, modelFor, NEW_SECTIONS, noShareReason, repairSharing, sectionList, realtimeUrlOf, resolveSection, secretCandidates, shareTargets, transcriptionsUrlOf,
-  type OleSections, type SectionConfig,
+  connectionLabel, connectionSummary, dependentsNote, dependentsOf, modelFor, NEW_SECTIONS, noShareReason, repairSharing, runsOnChoices, runsOnPatch, runsOnValue, sectionList, realtimeUrlOf, resolveSection, secretCandidates, shareTargets, transcriptionsUrlOf,
+  SECTION_IDS, type OleSections, type SectionConfig, type SectionId,
 } from '../../src/main/ole/core/sections'
 import { createProviderKeys } from '../../src/main/ole/core/providerKeys'
 import { createKeyCommand, type RunCommand } from '../../src/main/ole/core/keyCommand'
@@ -140,7 +140,8 @@ describe('"Same as" offers (0.1.6-rc.6)', () => {
     expect(shareTargets(mine(), 'prepare')).toEqual([])
     expect(shareTargets(sectionsWith({ prepare: own({}), live: own({ runsOn: 'custom', baseUrl: GW }), notes: own({}), transcription: own({}) }), 'prepare')).toEqual([])
     expect(noShareReason(mine(), 'prepare')).toBe('Live and Notes share this connection.')
-    expect(noShareReason(sectionsWith({ live: own({}) }), 'prepare')).toBe('Other sections can share this connection.')
+    // nobody shares it: nothing to say (0.1.6-rc.7: Prepare has no Connection row to fill)
+    expect(noShareReason(sectionsWith({ live: own({}) }), 'prepare')).toBe('')
   })
   it('Live, Notes and Transcription are offered only sections with a connection of their own, never one that points back', () => {
     const s = mine()
@@ -172,6 +173,67 @@ describe('"Same as" offers (0.1.6-rc.6)', () => {
     expect(dependentsNote(sectionsWith({ prepare: own({}), live: own({ sameAs: 'prepare' }), notes: own({}), transcription: own({}) }), 'prepare')).toBe('Live uses this connection too.')
     expect(dependentsNote(mine(), 'transcription')).toBe('')
     expect(sectionList(['live', 'notes', 'transcription'])).toBe('Live, Notes and Transcription')
+  })
+})
+
+describe('one Runs on menu (0.1.6-rc.7)', () => {
+  // the person's own: Prepare its own Custom server with a command, Live and Notes "Same as Prepare", Transcription its own OpenAI
+  const mine = () => sectionsWith({
+    prepare: own({ runsOn: 'custom', baseUrl: GW, keySource: 'command', keyCommand: CMD }),
+    live: own({ sameAs: 'prepare', model: 'm-live' }),
+    notes: own({ sameAs: 'prepare', model: 'm-notes' }),
+    transcription: own({ runsOn: 'openai', model: 'gpt-transcribe', liveModel: 'gpt-live-transcribe' }),
+  })
+  const labels = (s: ReturnType<typeof mine>, id: SectionId) => runsOnChoices(s, id).map(c => c.label)
+  it('Live: "Same as" Prepare and Transcription, each with its connection, Prepare first; then its own places, This Mac never', () => {
+    expect(labels(mine(), 'live')).toEqual(['Same as Prepare · Custom server (agw…/v1)', 'Same as Transcription · OpenAI', 'OpenAI', 'Custom server', 'Off'])
+    expect(labels(mine(), 'notes')).toEqual(['Same as Prepare · Custom server (agw…/v1)', 'Same as Transcription · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
+  })
+  it('Transcription: "Same as Prepare" only (Live and Notes share Prepare\'s), then its own; Prepare its own only', () => {
+    expect(labels(mine(), 'transcription')).toEqual(['Same as Prepare · Custom server (agw…/v1)', 'OpenAI', 'Custom server', 'This Mac'])
+    expect(labels(mine(), 'prepare')).toEqual(['OpenAI', 'Custom server', 'This Mac', 'Off'])
+    expect(runsOnChoices(mine(), 'transcription', 'This computer').map(c => c.label)).toContain('This computer')
+  })
+  it('a section with dependents lists no "Same as"', () => {
+    const s = sectionsWith({ prepare: own({}), live: own({ runsOn: 'custom', baseUrl: GW }), notes: own({ sameAs: 'live' }), transcription: own({}) })
+    expect(labels(s, 'live')).toEqual(['OpenAI', 'Custom server', 'Off'])
+    expect(runsOnChoices(s, 'live').every(c => c.sameAs === null)).toBe(true)
+    expect(labels(s, 'notes')).toEqual(['Same as Prepare · OpenAI', 'Same as Live · Custom server (agw…/v1)', 'Same as Transcription · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
+  })
+  it('the selected value: "Same as" the section it resolves to, else where it runs', () => {
+    const s = mine()
+    expect(runsOnValue(s, 'live')).toBe('same:prepare')
+    expect(runsOnValue(s, 'transcription')).toBe('openai')
+    expect(runsOnValue(s, 'prepare')).toBe('custom')
+    // every value is one of the choices
+    for (const id of SECTION_IDS) expect(runsOnChoices(s, id).map(c => c.value)).toContain(runsOnValue(s, id))
+  })
+  it('a choice maps to sameAs and runsOn, and Settings save it as offered', () => {
+    expect(runsOnPatch('same:prepare')).toEqual({ sameAs: 'prepare' })
+    expect(runsOnPatch('openai')).toEqual({ sameAs: null, runsOn: 'openai' })
+    expect(runsOnPatch('custom')).toEqual({ sameAs: null, runsOn: 'custom' })
+    expect(runsOnPatch('local')).toEqual({ sameAs: null, runsOn: 'local' })
+    expect(runsOnPatch('off')).toEqual({ sameAs: null, runsOn: 'off' })
+    expect(runsOnPatch('same:nobody')).toBeNull()
+    expect(runsOnPatch('cloud')).toBeNull()
+    for (const c of runsOnChoices(mine(), 'live')) expect(runsOnPatch(c.value)).toEqual(c.sameAs ? { sameAs: c.sameAs } : { sameAs: null, runsOn: c.runsOn })
+    // Transcription to "Same as Prepare": it shares; back to OpenAI: its own key and fields as they were
+    const store = memory({ oleSections: mine() })
+    const shared = setProviders(store, { sections: { transcription: runsOnPatch('same:prepare')! } }).sections
+    expect(shared.transcription).toMatchObject({ sameAs: 'prepare', runsOn: 'openai' })
+    expect(resolveSection(shared, 'transcription')).toMatchObject({ from: 'prepare', runsOn: 'custom', baseUrl: GW })
+    expect(setProviders(store, { sections: { transcription: runsOnPatch('openai')! } }).sections.transcription).toMatchObject({ sameAs: null, runsOn: 'openai' })
+    // Live picks its own Custom server: its own fields, not Prepare's
+    expect(setProviders(store, { sections: { live: runsOnPatch('custom')! } }).sections.live).toMatchObject({ sameAs: null, runsOn: 'custom', baseUrl: '' })
+    // saving still validates against shareTargets: Prepare never shares, and nothing shares a section others share
+    expect(setProviders(store, { sections: { prepare: runsOnPatch('same:transcription')! } }).sections.prepare.sameAs).toBeNull()
+  })
+  it('connection labels: OpenAI, or the Custom server with its short address', () => {
+    expect(connectionLabel(resolveSection(mine(), 'prepare'))).toBe('Custom server (agw…/v1)')
+    expect(connectionLabel(resolveSection(mine(), 'transcription'))).toBe('OpenAI')
+    expect(connectionLabel(resolveSection(sectionsWith({ prepare: own({ runsOn: 'custom', baseUrl: '' }) }), 'prepare'))).toBe('Custom server (no address yet)')
+    // an IP address is kept whole: its first part alone says nothing
+    expect(connectionLabel(resolveSection(sectionsWith({ prepare: own({ runsOn: 'custom', baseUrl: 'http://127.0.0.1:5123/v1' }) }), 'prepare'))).toBe('Custom server (127.0.0.1:5123/v1)')
   })
 })
 

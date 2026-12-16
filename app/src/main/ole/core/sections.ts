@@ -114,11 +114,13 @@ export function sectionList(ids: readonly SectionId[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
-/** why a section offers no "Same as", or '' when it may: Prepare is the base, and a section others share stays its own */
+/**
+ * who shares a section's connection, said under its Runs on menu ("Live and Notes share this connection."), or '' when
+ * none do. A section others share offers no "Same as" (0.1.6-rc.7: Prepare, the base, never does, and says nothing more)
+ */
 export function noShareReason(sections: OleSections, section: SectionId): string {
   const d = dependentsOf(sections, section)
-  if (d.length) return `${sectionList(d)} ${d.length === 1 ? 'shares' : 'share'} this connection.`
-  return section === BASE_SECTION ? 'Other sections can share this connection.' : ''
+  return d.length ? `${sectionList(d)} ${d.length === 1 ? 'shares' : 'share'} this connection.` : ''
 }
 
 /** what a section others share says while its connection is being changed, or '' when none share it */
@@ -218,6 +220,53 @@ export function secretCandidates(sections: OleSections, r: ResolvedSection, lega
   return [...new Set(out)]
 }
 
+/** a place to run in Settings' words: this computer as the platform calls it (#183) */
+export const runsOnLabel = (r: RunsOn, thisComputer = 'This Mac'): string =>
+  r === 'openai' ? 'OpenAI' : r === 'custom' ? 'Custom server' : r === 'local' ? thisComputer : 'Off'
+
+/** a shared connection as a "Same as" choice names it: "OpenAI", "Custom server (agw…/v1)" */
+export function connectionLabel(r: ResolvedSection, thisComputer = 'This Mac'): string {
+  if (r.runsOn === 'custom') return `Custom server (${shortUrl(r.baseUrl) || 'no address yet'})`
+  return runsOnLabel(r.runsOn, thisComputer)
+}
+
+/** one choice of a section's Runs on menu (0.1.6-rc.7): "Same as" a section, or a place to run with its own connection */
+export type RunsOnChoice = { value: string; label: string; sameAs: SectionId | null; runsOn: RunsOn | null }
+
+const SAME_AS = 'same:'
+
+/**
+ * A section's one Runs on menu (0.1.6-rc.7), in order: "Same as <X> · <X's connection>" for each section it may share
+ * (shareTargets, so Prepare first, and none for Prepare or a section others share), then its own places to run
+ * (RUNS_ON: This Mac and Off only where the section allows them). A section that shares one no longer offered (a
+ * hand-edited file) still shows it, so the menu always holds what applies.
+ */
+export function runsOnChoices(sections: OleSections, section: SectionId, thisComputer = 'This Mac'): RunsOnChoice[] {
+  const targets = shareTargets(sections, section)
+  const r = resolveSection(sections, section)
+  const from = r.from !== section && !targets.includes(r.from) ? [r.from] : []
+  const same = [...from, ...targets].map((t): RunsOnChoice => ({
+    value: `${SAME_AS}${t}`, label: `Same as ${SECTION_TITLES[t]} · ${connectionLabel(resolveSection(sections, t), thisComputer)}`, sameAs: t, runsOn: null,
+  }))
+  const own = RUNS_ON[section].map((o): RunsOnChoice => ({ value: o, label: runsOnLabel(o, thisComputer), sameAs: null, runsOn: o }))
+  return [...same, ...own]
+}
+
+/** the menu's value now: "Same as" the section it resolves to, or where it runs on its own */
+export function runsOnValue(sections: OleSections, section: SectionId): string {
+  const r = resolveSection(sections, section)
+  return r.from !== section ? `${SAME_AS}${r.from}` : r.runsOn
+}
+
+/**
+ * The patch a menu choice saves: "Same as X" is sameAs X (Settings' save still takes it only from shareTargets); a place
+ * to run is that place with a connection of its own (sameAs null), its own fields as they were. null for anything else
+ */
+export function runsOnPatch(value: string): { sameAs: SectionId } | { sameAs: null; runsOn: RunsOn } | null {
+  if (value.startsWith(SAME_AS)) { const t = value.slice(SAME_AS.length); return isSectionId(t) ? { sameAs: t } : null }
+  return (['openai', 'custom', 'local', 'off'] as const).includes(value as RunsOn) ? { sameAs: null, runsOn: value as RunsOn } : null
+}
+
 /** what a "Same as" section shows of the connection it shares, read-only: "Custom server · agw…/v1 · command" */
 export function connectionSummary(r: ResolvedSection, thisComputer = 'This Mac'): string {
   if (r.runsOn === 'off') return 'Off'
@@ -227,10 +276,11 @@ export function connectionSummary(r: ResolvedSection, thisComputer = 'This Mac')
   return `Custom server · ${shortUrl(r.baseUrl) || 'no address yet'} · ${key}`
 }
 
-/** an address short enough for a summary line: the host's first label and the path, "agw…/v1" */
+/** an address short enough for a summary line: the host's first label and the path, "agw…/v1"; an IP address whole */
 export function shortUrl(url: string): string {
   try {
     const u = new URL(url)
+    if (/^[\d.]+$/.test(u.hostname) || u.hostname.startsWith('[')) return `${u.host}${u.pathname.replace(/\/+$/, '')}`
     const host = u.host.split('.')
     const path = u.pathname.replace(/\/+$/, '')
     return `${host.length > 2 ? `${host[0]}…` : u.host}${path}`

@@ -11,28 +11,30 @@ test('@everywhere Settings shows the four sections, Google Calendar, MCP servers
   try {
     await openFromCorner(page, 'settings-open', 'ole')
     await expect(page.getByTestId('ole-settings')).toBeVisible()
-    // where each part runs (0.1.6): four sections, in order, each with Runs on and its description
+    // where each part runs (0.1.6): four sections, in order, each with its one Runs on menu (rc.7), the shared ones once opened
     const ids = ['prepare', 'live', 'notes', 'transcription']
     for (const id of ids) {
       await expect(page.getByTestId(`ole-section-${id}`)).toBeVisible()
+      const summary = page.getByTestId(`ole-${id}-summary`)
+      if (await summary.count() && await summary.getAttribute('aria-expanded') === 'false') await summary.click()
       await expect(page.getByTestId(`ole-${id}-runs-on`)).toBeVisible()
-      await expect(page.getByTestId(`ole-${id}-description`)).not.toBeEmpty()
+      await expect(page.getByTestId(`ole-${id}-connection`)).toHaveCount(0)
     }
+    await expect(page.getByTestId('ole-prepare-description')).not.toBeEmpty()
     const tops = await Promise.all(ids.map(async (id) => (await page.getByTestId(`ole-section-${id}`).boundingBox())!.y))
     expect([...tops].sort((a, b) => a - b)).toEqual(tops)
     // a new install: Prepare on OpenAI with its own key, Live the same as Prepare
     await expect(page.getByTestId('ole-prepare-runs-on')).toHaveValue('openai')
-    // Live shares Prepare's: one row until opened (0.1.6-rc.6), and only Prepare to share
+    await expect(page.getByTestId('ole-prepare-runs-on').locator('option')).toHaveText(['OpenAI', 'Custom server', 'This Mac', 'Off'])
+    // Live shares Prepare's: one row with its menu at the top once opened, "Same as Prepare · OpenAI" then its own places
     const live = page.getByTestId('ole-live-summary')
     await expect(page.getByTestId('ole-live-summary-text')).toContainText('Live · Same as Prepare')
-    if (await live.getAttribute('aria-expanded') === 'false') await live.click()
     await expect(live).toHaveAttribute('aria-expanded', 'true')
-    await expect(page.getByTestId('ole-live-connection')).toHaveValue('prepare')
-    await expect(page.getByTestId('ole-live-connection').locator('option')).toHaveText(['Same as Prepare', 'Its own'])
-    await expect(page.getByTestId('ole-live-runs-on').locator('option')).toHaveText(['OpenAI', 'Custom server', 'Off'])
-    // Prepare is the base: no "Same as", and typing in its connection says Live uses it too
-    await expect(page.getByTestId('ole-prepare-connection')).toHaveCount(0)
-    await expect(page.getByTestId('ole-prepare-connection-reason')).toHaveText('Live shares this connection.')
+    await expect(page.getByTestId('ole-live-runs-on')).toHaveValue('same:prepare')
+    await expect(page.getByTestId('ole-live-runs-on').locator('option')).toHaveText(['Same as Prepare · OpenAI', 'OpenAI', 'Custom server', 'Off'])
+    await expect(page.getByTestId('ole-live-description')).toHaveCount(0)
+    // Prepare is the base: no "Same as", who shares it under its menu, and typing in its connection says Live uses it too
+    await expect(page.getByTestId('ole-prepare-runs-on-reason')).toHaveText('Live shares this connection.')
     await page.getByTestId('ole-key-openai').fill('sk-not-saved')
     await expect(page.getByTestId('ole-prepare-dependents-note')).toHaveText('Live uses this connection too.')
     await page.getByTestId('ole-key-openai').fill('')

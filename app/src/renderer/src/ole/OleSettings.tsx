@@ -12,8 +12,8 @@ import type { GoogleCalendarStatus, McpServerConfig, OleProviders, SecretName } 
 import type { AdoptKind, ProvidersPatch } from '../../../main/ole/core/providers'
 import type { SectionTestResult, TranscriptionTestResult } from '../../../main/ole/core/sectionTest'
 import {
-  connectionSummary, dependentsNote, isRemote, modelFor, noShareReason, ownSecretName, resolveSection, RUNS_ON, secretCandidates, SECTION_IDS, SECTION_TITLES, shareTargets,
-  type ResolvedSection, type RunsOn, type SectionConfig, type SectionId,
+  dependentsNote, isRemote, modelFor, noShareReason, ownSecretName, resolveSection, runsOnChoices, runsOnPatch, runsOnValue, secretCandidates, SECTION_IDS, SECTION_TITLES,
+  type ResolvedSection, type SectionConfig, type SectionId,
 } from '../../../main/ole/core/sections'
 import { OleGoogleCalendar } from './OleGoogleCalendar'
 import { OleUsageStats } from './OleUsageStats'
@@ -390,10 +390,6 @@ export const SECTION_DESCRIPTIONS: Readonly<Record<SectionId, string>> = {
   transcription: 'Live streaming during a call, and the saved transcription.',
 }
 
-/** where a section can run, in its own words: this computer as the platform calls it (#183) */
-const runsOnChoices = (id: SectionId, platform: string): Array<[RunsOn, string]> =>
-  RUNS_ON[id].map(r => [r, r === 'openai' ? 'OpenAI' : r === 'custom' ? 'Custom server' : r === 'local' ? thisComputer(platform) : 'Off'])
-
 /** the key's status line: its own, or the key it falls back to (an OpenAI key saved for Prepare, a server's other key) */
 function keyNote(own: string, candidates: string[], status: SecretStatus | undefined, custom: boolean): string {
   const mine = status?.[own as SecretName]
@@ -409,9 +405,9 @@ function keyNote(own: string, candidates: string[], status: SecretStatus | undef
 type SectionTest = SectionTestResult | TranscriptionTestResult
 
 /**
- * One section of Settings › Ole (0.1.6): where it runs, its connection ("Same as" another section's, shown read-only,
- * or its own: OpenAI with a key or a command, or a Custom server's address with a key or a command), its model (two for
- * Transcription: live and saved), and a Test of what it resolves to.
+ * One section of Settings › Ole (0.1.6): one Runs on menu (0.1.6-rc.7: "Same as" another section's connection, or its
+ * own place to run: OpenAI or a Custom server's address, with a key or a command, This Mac or Off where allowed), its
+ * model (two for Transcription: live and saved), and a Test of what it resolves to.
  */
 export function SectionBlock({ id, api, providers, status, saveKey, patch, onProviders, disabled, platform = 'darwin', initiallyOpen = false }: {
   id: SectionId
@@ -425,8 +421,7 @@ export function SectionBlock({ id, api, providers, status, saveKey, patch, onPro
   const r: ResolvedSection = resolveSection(providers.sections, id)
   const shared = r.from !== id
   const remote = isRemote(r.runsOn)
-  const targets = shareTargets(providers.sections, id)
-  // Prepare, or a section others share: no "Same as", and the reason in one line
+  // a section others share (Prepare too) offers no "Same as": who shares it, one line under the menu
   const reason = noShareReason(providers.sections, id)
   // said while the connection others share is being changed, before it is saved
   const sharedNote = dependentsNote(providers.sections, id)
@@ -485,25 +480,17 @@ export function SectionBlock({ id, api, providers, status, saveKey, patch, onPro
     <div data-testid={`ole-section-${id}`} data-collapsed={!open} className="settings-group" role="group" {...(shared ? { 'aria-label': SECTION_TITLES[id], style: { marginTop: 12 } } : { 'aria-labelledby': `${prefix}-heading` })} onChangeCapture={edited}>
       {head}
       {open && <>
-      <div className="settings-row"><p data-testid={`${prefix}-description`} className="settings-description">{SECTION_DESCRIPTIONS[id]}</p></div>
-      <ChoiceRow id={`${prefix}-runs-on`} label="Runs on" value={r.runsOn} disabled={disabled} choices={runsOnChoices(id, platform)}
-        description={r.runsOn === 'local' ? (transcription ? `The speech model on ${thisComputer(platform).toLowerCase()}: private and free.` : `The notes model on ${thisComputer(platform).toLowerCase()}: private and free, slower${id === 'prepare' ? ', and only before a call' : ''}.`)
+      {/* a shared section shows only its menu, its model and Test: what it shares is in the menu's choice */}
+      {!shared && <div className="settings-row"><p data-testid={`${prefix}-description`} className="settings-description">{SECTION_DESCRIPTIONS[id]}</p></div>}
+      <ChoiceRow id={`${prefix}-runs-on`} label="Runs on" value={runsOnValue(providers.sections, id)} disabled={disabled}
+        choices={runsOnChoices(providers.sections, id, thisComputer(platform)).map(c => [c.value, c.label] as [string, string])}
+        description={shared ? `Shares where ${SECTION_TITLES[r.from]} runs, its address and its key or command. The model below is its own.`
+          : r.runsOn === 'local' ? (transcription ? `The speech model on ${thisComputer(platform).toLowerCase()}: private and free.` : `The notes model on ${thisComputer(platform).toLowerCase()}: private and free, slower${id === 'prepare' ? ', and only before a call' : ''}.`)
           : r.runsOn === 'off' ? (id === 'prepare' ? 'No briefing before calls, and your MCP servers are not used for it.' : 'No Right now cards or chat during calls. Ask outside calls runs on this computer.')
             : r.runsOn === 'custom' ? 'An OpenAI-compatible server you run.' : 'OpenAI, with your key.'}
-        onChange={(v) => set({ runsOn: v })} />
-      {remote && !shared && reason && <div className="settings-row">
-        <div className="settings-row-copy">
-          <p className="settings-label">Connection</p>
-          <p data-testid={`${prefix}-connection-reason`} className="settings-description">{reason}</p>
-        </div>
-        <span data-testid={`${prefix}-connection-own`} className="settings-description">Its own</span>
-      </div>}
+        extra={reason ? <p data-testid={`${prefix}-runs-on-reason`} className="settings-description" style={{ marginTop: 4 }}>{reason}</p> : undefined}
+        onChange={(v) => { const p = runsOnPatch(v); if (p) set(p) }} />
       {remote && editing && sharedNote && <div className="settings-row"><p data-testid={`${prefix}-dependents-note`} role="status" className="settings-description">{sharedNote}</p></div>}
-      {remote && !reason && (targets.length > 0 || shared) && <ChoiceRow id={`${prefix}-connection`} label="Connection" disabled={disabled}
-        value={shared ? r.from : ''} choices={[...(shared && !targets.includes(r.from) ? [[r.from, `Same as ${SECTION_TITLES[r.from]}`] as [string, string]] : []), ...targets.map(t => [t, `Same as ${SECTION_TITLES[t]}`] as [string, string]), ['', 'Its own']]}
-        description={shared ? 'Shares where it runs, the address and the key or command. The model below is its own.' : 'Its own place to run and its own key or command.'}
-        extra={shared ? <p data-testid={`${prefix}-shared`} className="settings-description" style={{ marginTop: 4, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }}>{connectionSummary(r, thisComputer(platform))}</p> : undefined}
-        onChange={(v) => set(v ? { sameAs: v as SectionId } : { sameAs: null, runsOn: r.runsOn })} />}
       {remote && !shared && <>
         {r.runsOn === 'custom' && <div className="settings-row">
           <div className="settings-row-copy" style={{ flex: 1, minWidth: 0 }}>
