@@ -273,8 +273,9 @@ export function segmentsOf(result: string): string[] {
   // a text's HTML entities decoded, and an email thread's reply headers and quoted lines taken out, before it is cut (rc.8)
   for (const x of texts.map(x => read.has(x) ? x : excerptOf(stripReplies(x)))) {
     for (const piece of x.split(/\n+|(?<=[.!?])\s+(?=[\p{Lu}\p{N}"“])/u)) {
-      // a header the line breaks did not set apart ("... Thanks. On Mon, ... wrote:") is no piece either
-      if (isReplyHeader(piece)) continue
+      // a header the line breaks did not set apart ("... Thanks. On Mon, ... wrote:") is no piece either (a quoted
+      // line left here is from a text with no thread in it, a docs blockquote: kept)
+      if (isReplyHeader(piece, { quoted: false })) continue
       // a piece that starts mid-sentence or ends on a dangling word (a server's own cut) reads whole (rc.4)
       const s = wholePiece(piece.replace(/^\s*(?:[>*#•-]+|\d+[.)])\s+/u, '').replace(/[`*_]{1,3}/g, '').replace(/\s+/g, ' ').trim())
       if (s.length >= 12 && s.length <= 400 && !out.includes(s)) out.push(s)

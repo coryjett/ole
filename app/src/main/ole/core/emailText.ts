@@ -74,14 +74,14 @@ export function isQuotedLine(s: string): boolean {
 }
 
 /**
- * Whether a line is an email's reply plumbing, not content: a quoted line, a reply header ("On <date> <name> wrote:"),
- * a separator ("-----Original Message-----"), or header fields ("From: ... Sent: ...", "To: a@b.com"). An ordinary
- * sentence with "wrote" or "on Monday" in it is not
+ * Whether a line is an email's reply plumbing, not content: a quoted line (unless quoted is false), a reply header
+ * ("On <date> <name> wrote:"), a separator ("-----Original Message-----"), or header fields ("From: ... Sent: ...",
+ * "To: a@b.com"). An ordinary sentence with "wrote" or "on Monday" in it is not
  */
-export function isReplyHeader(s: string): boolean {
+export function isReplyHeader(s: string, o: { quoted?: boolean } = {}): boolean {
   const t = decodeEntities(s).replace(/\s+/g, ' ').trim()
   if (!t) return false
-  if (isQuotedLine(t)) return true
+  if (o.quoted !== false && isQuotedLine(t)) return true
   if (ON_WROTE_LINE.test(t) && (/:\s*$/.test(t) || HEADER_EVIDENCE.test(t))) return true
   SEPARATOR.lastIndex = 0
   if (SEPARATOR.test(t)) return true
@@ -101,31 +101,34 @@ export function isReplyHeader(s: string): boolean {
 }
 
 /**
- * A text with an email thread's plumbing taken out (entities decoded first): quoted lines, reply headers and separators
- * (on their own line or inside one), and an Outlook header block (a From: line with a Sent: or Date: line soon after,
- * and the To:, Cc: and Subject: lines with it). What the messages say stays
+ * A text with an email thread's plumbing taken out (entities decoded first): reply headers and separators (on their
+ * own line or inside one), an Outlook header block (a From: line with a Sent: or Date: line soon after, and the To:,
+ * Cc: and Subject: lines with it), and, in a text that held any of those, its quoted ("> ") lines. A text with no
+ * thread in it keeps its "> " lines (a docs page's blockquote is content). What the messages say stays
  */
 export function stripReplies(s: string): string {
-  let t = decodeEntities(s)
-  if (!/wrote|schrieb|écrit|escribió|scritto|schreef|escreveu|message|from\s*:|sent\s*:|subject\s*:|^\s*>/im.test(t)) return t
+  const decoded = decodeEntities(s)
+  if (!/wrote|schrieb|écrit|escribió|scritto|schreef|escreveu|message|from\s*:|sent\s*:/i.test(decoded)) return decoded
   // inside a line: a header becomes a line break, so what was before and after it stay apart
-  t = t.replace(ON_WROTE_INLINE, m => HEADER_EVIDENCE.test(m) ? '\n' : m)
+  let t = decoded.replace(ON_WROTE_INLINE, m => HEADER_EVIDENCE.test(m) ? '\n' : m)
   t = t.replace(SEPARATOR, '\n')
   t = t.replace(FIELDS_INLINE, '\n')
+  let thread = t !== decoded
   const lines = t.split('\n')
-  const out: string[] = []
+  const kept: string[] = []
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     // an Outlook block: From: with Sent: or Date: within the next few lines; every header field line from here goes
     if (/^\s*\*{0,2}from\s*:/i.test(line) && lines.slice(i + 1, i + 5).some(l => /^\s*\*{0,2}(?:sent|date)\s*:/i.test(l))) {
       while (i < lines.length && (FIELD_LINE.test(lines[i]) || !lines[i].trim())) i++
       i--
+      thread = true
       continue
     }
-    if (isReplyHeader(line)) continue
-    out.push(line)
+    if (isReplyHeader(line, { quoted: false })) { thread = true; continue }
+    kept.push(line)
   }
-  return out.join('\n')
+  return (thread ? kept.filter(l => !isQuotedLine(l)) : kept).join('\n')
 }
 
 /**

@@ -82,7 +82,9 @@ describe('an email\'s reply plumbing is no card', () => {
     expect(flat).not.toMatch(/wrote|Sent:|sam@example\.com/)
     expect(flat).toContain('We can offer a 10% discount.')
     expect(flat).toContain('Pricing stays flat.')
-    // a text with no thread in it is returned as it was
+    // a text with no thread in it is returned as it was, its "> " lines too (a docs page's blockquote is content)
+    expect(stripReplies('> Rate limits apply per route.\nSee the gateway docs.')).toBe('> Rate limits apply per route.\nSee the gateway docs.')
+    expect(segmentsOf('> Rate limits apply per route, not per gateway.\nSee the gateway docs.')).toContain('Rate limits apply per route, not per gateway.')
     expect(stripReplies('Sam wrote the plan.\nOn Monday the pilot starts.')).toBe('Sam wrote the plan.\nOn Monday the pilot starts.')
   })
 })
