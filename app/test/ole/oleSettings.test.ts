@@ -38,7 +38,7 @@ it('four sections, headed and in order: Prepare, Live, Notes, Transcription, eac
   expect([...at].sort((a, b) => a - b)).toEqual(at)
   // a section with its own connection is headed; one that shares is a single row with its name (opened here)
   expect(html).toMatch(/<h3 class="settings-section-heading"[^>]*>Prepare<\/h3>/)
-  for (const t of ['Live', 'Notes', 'Transcription']) expect(html).toMatch(new RegExp(`data-testid="ole-${t.toLowerCase()}-summary"[^>]*>.*?${t} · Same as Prepare`))
+  for (const t of ['Live', 'Notes', 'Transcription']) expect(html).toMatch(new RegExp(`data-testid="ole-${t.toLowerCase()}-summary"[^>]*>.*?${t} · Same connection as Prepare`))
   // the one-line description shows on a section with its own connection; a shared one shows only its menu, model and Test
   expect(html).not.toContain('data-testid="ole-live-description"')
   const owns = renderToStaticMarkup(createElement(OleSettings, { api: api(), initialProviders: { ...providers, sections: Object.fromEntries(ALL.map(id => [id, { ...providers.sections[id], sameAs: null, runsOn: 'openai' }])) as OleProviders['sections'] }, initialStatus: status, initialServers: servers }))
@@ -54,9 +54,9 @@ it('four sections, headed and in order: Prepare, Live, Notes, Transcription, eac
 it('Runs on offers only what each section can do: Live never on this computer, Notes and Transcription never off', () => {
   const html = render()
   expect(optionsOf(html, 'ole-prepare-runs-on')).toEqual(['OpenAI', 'Custom server', 'This Mac', 'Off'])
-  expect(optionsOf(html, 'ole-live-runs-on')).toEqual(['Same as Prepare · OpenAI', 'OpenAI', 'Custom server', 'Off'])
-  expect(optionsOf(html, 'ole-notes-runs-on')).toEqual(['Same as Prepare · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
-  expect(optionsOf(html, 'ole-transcription-runs-on')).toEqual(['Same as Prepare · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
+  expect(optionsOf(html, 'ole-live-runs-on')).toEqual(['Same connection as Prepare · OpenAI', 'OpenAI', 'Custom server', 'Off'])
+  expect(optionsOf(html, 'ole-notes-runs-on')).toEqual(['Same connection as Prepare · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
+  expect(optionsOf(html, 'ole-transcription-runs-on')).toEqual(['Same connection as Prepare · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
   // there is no second Connection row (0.1.6-rc.7)
   for (const id of ALL) expect(html).not.toContain(`id="ole-${id}-connection"`)
 })
@@ -64,8 +64,8 @@ it('Runs on offers only what each section can do: Live never on this computer, N
 it('"Same as" is a Runs on choice naming the shared connection; the section keeps only its own model and Test', () => {
   const custom = withSection('prepare', { runsOn: 'custom', baseUrl: 'https://agw.example.com/v1', keySource: 'command', keyCommand: '~/bin/helper token', model: 'gpt-5.6-luna' })
   const html = render({ initialProviders: custom })
-  expect(optionsOf(html, 'ole-live-runs-on')).toEqual(['Same as Prepare · Custom server (agw…/v1)', 'OpenAI', 'Custom server', 'Off'])
-  expect(html).toMatch(/id="ole-live-runs-on"[^>]*>.*?<option value="same:prepare" selected="">Same as Prepare · Custom server/)
+  expect(optionsOf(html, 'ole-live-runs-on')).toEqual(['Same connection as Prepare · Custom server (agw…/v1)', 'OpenAI', 'Custom server', 'Off'])
+  expect(html).toMatch(/id="ole-live-runs-on"[^>]*>.*?<option value="same:prepare" selected="">Same connection as Prepare · Custom server/)
   // no fields of its own while it shares, no description, but its own model picker and Test
   expect(html).not.toContain('id="ole-live-url"')
   expect(html).not.toContain('data-testid="ole-live-key-command"')
@@ -101,9 +101,9 @@ describe('one Runs on menu (0.1.6-rc.7)', () => {
   })
   it('Live and Notes list "Same as" Prepare and Transcription with their connections, then their own; Transcription only Prepare', () => {
     const html = render({ initialProviders: mine })
-    expect(optionsOf(html, 'ole-live-runs-on')).toEqual(['Same as Prepare · Custom server (agw…/v1)', 'Same as Transcription · OpenAI', 'OpenAI', 'Custom server', 'Off'])
-    expect(optionsOf(html, 'ole-notes-runs-on')).toEqual(['Same as Prepare · Custom server (agw…/v1)', 'Same as Transcription · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
-    expect(optionsOf(html, 'ole-transcription-runs-on')).toEqual(['Same as Prepare · Custom server (agw…/v1)', 'OpenAI', 'Custom server', 'This Mac'])
+    expect(optionsOf(html, 'ole-live-runs-on')).toEqual(['Same connection as Prepare · Custom server (agw…/v1)', 'Same connection as Transcription · OpenAI', 'OpenAI', 'Custom server', 'Off'])
+    expect(optionsOf(html, 'ole-notes-runs-on')).toEqual(['Same connection as Prepare · Custom server (agw…/v1)', 'Same connection as Transcription · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
+    expect(optionsOf(html, 'ole-transcription-runs-on')).toEqual(['Same connection as Prepare · Custom server (agw…/v1)', 'OpenAI', 'Custom server', 'This Mac'])
     // Transcription has its own OpenAI: that choice is selected, with its key below
     expect(html).toMatch(/id="ole-transcription-runs-on"[^>]*>.*?<option value="openai" selected="">OpenAI/)
     expect(html).toContain('data-testid="ole-key-openai-transcription"')
@@ -113,7 +113,7 @@ describe('one Runs on menu (0.1.6-rc.7)', () => {
     const html = render({ initialProviders: p })
     expect(optionsOf(html, 'ole-live-runs-on')).toEqual(['OpenAI', 'Custom server', 'Off'])
     expect(html).toMatch(/data-testid="ole-live-runs-on-reason"[^>]*>Notes shares this connection\.</)
-    expect(optionsOf(html, 'ole-notes-runs-on')).toEqual(['Same as Prepare · Custom server (agw…/v1)', 'Same as Live · OpenAI', 'Same as Transcription · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
+    expect(optionsOf(html, 'ole-notes-runs-on')).toEqual(['Same connection as Prepare · Custom server (agw…/v1)', 'Same connection as Live · OpenAI', 'Same connection as Transcription · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
   })
   it('the note that others use the connection is not shown until it is being changed', () => {
     // it appears on a change (Runs on, the address, the key or the command): see oleSettings.spec, and dependentsNote in sections.test
@@ -125,8 +125,8 @@ describe('shared sections start collapsed (0.1.6-rc.6)', () => {
   const closed = () => render({ initialProviders: mine, initialOpen: [] })
   it('a section "Same as" another is one row: its name, what it shares and its models, a button with aria-expanded', () => {
     const html = closed()
-    expect(html).toMatch(/<button type="button" data-testid="ole-live-summary" aria-expanded="false"[^>]*class="settings-row settings-disclosure">.*?Live · Same as Prepare · gpt-5.6-luna/)
-    expect(html).toMatch(/data-testid="ole-notes-summary" aria-expanded="false".*?Notes · Same as Prepare · gpt-5.6-terra/)
+    expect(html).toMatch(/<button type="button" data-testid="ole-live-summary" aria-expanded="false"[^>]*class="settings-row settings-disclosure">.*?Live · Same connection as Prepare · gpt-5.6-luna/)
+    expect(html).toMatch(/data-testid="ole-notes-summary" aria-expanded="false".*?Notes · Same connection as Prepare · gpt-5.6-terra/)
     expect(html).toMatch(/data-testid="ole-section-live" data-collapsed="true"/)
     // none of its rows while collapsed
     for (const gone of ['id="ole-live-runs-on"', 'id="ole-live-model"', 'data-testid="ole-live-test"', 'data-testid="ole-live-description"']) expect(html).not.toContain(gone)
@@ -152,20 +152,20 @@ describe('shared sections start collapsed (0.1.6-rc.6)', () => {
     for (const gone of ['ole-live-description', 'ole-live-url', 'ole-live-key-source', 'ole-key-', 'ole-live-shared']) expect(section).not.toContain(gone)
   })
   it('collapsed: one row, "Same as Prepare" and the models; Transcription switched to "Same as Prepare" collapses too', () => {
-    expect(closed()).toMatch(/data-testid="ole-live-summary-text"[^>]*>Live · Same as Prepare · gpt-5\.6-luna</)
+    expect(closed()).toMatch(/data-testid="ole-live-summary-text"[^>]*>Live · Same connection as Prepare · gpt-5\.6-luna</)
     const p: OleProviders = { ...mine, sections: { ...mine.sections, transcription: { ...mine.sections.transcription, sameAs: 'prepare' } } }
     const html = render({ initialProviders: p, initialOpen: [] })
     expect(html).toMatch(/data-testid="ole-section-transcription" data-collapsed="true"/)
-    expect(html).toMatch(/data-testid="ole-transcription-summary-text"[^>]*>Transcription · Same as Prepare · gpt-live-transcribe \/ gpt-transcribe</)
+    expect(html).toMatch(/data-testid="ole-transcription-summary-text"[^>]*>Transcription · Same connection as Prepare · gpt-live-transcribe \/ gpt-transcribe</)
     expect(html).not.toContain('id="ole-transcription-runs-on"')
   })
   it('Transcription shows its live and saved models; a server picking its own says so', () => {
     const p: OleProviders = { ...mine, sections: { ...mine.sections, transcription: { ...mine.sections.transcription, sameAs: 'prepare', model: '', liveModel: '' } } }
-    expect(sharedSummary(p, 'transcription')).toBe('Transcription · Same as Prepare · Server default / Server default')
+    expect(sharedSummary(p, 'transcription')).toBe('Transcription · Same connection as Prepare · Server default / Server default')
     const o: OleProviders = { ...providers }
-    expect(sharedSummary(o, 'transcription')).toBe('Transcription · Same as Prepare · gpt-live-transcribe / gpt-transcribe')
-    expect(sharedSummary({ ...o, openaiStreaming: false }, 'transcription')).toBe('Transcription · Same as Prepare · gpt-transcribe')
-    expect(sharedSummary(o, 'live')).toBe('Live · Same as Prepare · gpt-5.6-luna')
+    expect(sharedSummary(o, 'transcription')).toBe('Transcription · Same connection as Prepare · gpt-live-transcribe / gpt-transcribe')
+    expect(sharedSummary({ ...o, openaiStreaming: false }, 'transcription')).toBe('Transcription · Same connection as Prepare · gpt-transcribe')
+    expect(sharedSummary(o, 'live')).toBe('Live · Same connection as Prepare · gpt-5.6-luna')
   })
   it('an error opens it: a failed command, a refused key, a missing model or a failed Test; nothing wrong keeps it closed', () => {
     const base = { section: 'live' as SectionId, keyProblem: null, models: null, model: 'gpt-5.6-luna', liveModel: '', result: null }
@@ -187,7 +187,7 @@ describe('shared sections start collapsed (0.1.6-rc.6)', () => {
     expect(sectionOpen(true, false, '', 'The server refused the key (403)')).toBe(false)
   })
   it('the status line shows on the collapsed row', () => {
-    const html = renderToStaticMarkup(createElement(SharedSummaryRow, { id: 'live', summary: 'Live · Same as Prepare · gpt-5.6-luna', open: false, problem: 'The server refused the key (403)', onToggle: () => {} }))
+    const html = renderToStaticMarkup(createElement(SharedSummaryRow, { id: 'live', summary: 'Live · Same connection as Prepare · gpt-5.6-luna', open: false, problem: 'The server refused the key (403)', onToggle: () => {} }))
     expect(html).toMatch(/data-testid="ole-live-summary" aria-expanded="false"/)
     expect(html).toMatch(/data-testid="ole-live-status" role="alert"[^>]*>The server refused the key \(403\)</)
     expect(renderToStaticMarkup(createElement(SharedSummaryRow, { id: 'live', summary: 'Live', open: false, problem: '', onToggle: () => {} }))).not.toContain('ole-live-status')

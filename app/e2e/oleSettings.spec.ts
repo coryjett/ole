@@ -26,12 +26,12 @@ test('@everywhere Settings shows the four sections, Google Calendar, MCP servers
     // a new install: Prepare on OpenAI with its own key, Live the same as Prepare
     await expect(page.getByTestId('ole-prepare-runs-on')).toHaveValue('openai')
     await expect(page.getByTestId('ole-prepare-runs-on').locator('option')).toHaveText(['OpenAI', 'Custom server', 'This Mac', 'Off'])
-    // Live shares Prepare's: one row with its menu at the top once opened, "Same as Prepare · OpenAI" then its own places
+    // Live shares Prepare's: one row with its menu at the top once opened, "Same connection as Prepare · OpenAI" then its own places
     const live = page.getByTestId('ole-live-summary')
-    await expect(page.getByTestId('ole-live-summary-text')).toContainText('Live · Same as Prepare')
+    await expect(page.getByTestId('ole-live-summary-text')).toContainText('Live · Same connection as Prepare')
     await expect(live).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByTestId('ole-live-runs-on')).toHaveValue('same:prepare')
-    await expect(page.getByTestId('ole-live-runs-on').locator('option')).toHaveText(['Same as Prepare · OpenAI', 'OpenAI', 'Custom server', 'Off'])
+    await expect(page.getByTestId('ole-live-runs-on').locator('option')).toHaveText(['Same connection as Prepare · OpenAI', 'OpenAI', 'Custom server', 'Off'])
     await expect(page.getByTestId('ole-live-description')).toHaveCount(0)
     // Prepare is the base: no "Same as", who shares it under its menu, and typing in its connection says Live uses it too
     await expect(page.getByTestId('ole-prepare-runs-on-reason')).toHaveText('Live shares this connection.')

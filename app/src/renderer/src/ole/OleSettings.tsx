@@ -562,13 +562,13 @@ export const sectionOpen = (shared: boolean, opened: boolean, problem = '', clos
 /** a model as a summary shows it: the server's own when none is picked there, else the default OpenAI uses */
 const summaryModel = (r: ResolvedSection, which: 'model' | 'liveModel') => { const m = modelFor(r, which); return m === 'default' && r.runsOn === 'custom' && !r[which].trim() ? 'Server default' : m }
 
-/** a shared section's one row: "Live · Same as Prepare · gpt-5.6-luna", Transcription with its live and saved models */
+/** a shared section's one row: "Live · Same connection as Prepare · gpt-5.6-luna", Transcription with its live and saved models */
 export function sharedSummary(p: OleProviders, id: SectionId): string {
   const r = resolveSection(p.sections, id)
   const models = id === 'transcription'
     ? (p.openaiStreaming ? `${summaryModel(r, 'liveModel')} / ${summaryModel(r, 'model')}` : summaryModel(r, 'model'))
     : summaryModel(r, 'model')
-  return `${SECTION_TITLES[id]} · Same as ${SECTION_TITLES[r.from]} · ${models}`
+  return `${SECTION_TITLES[id]} · Same connection as ${SECTION_TITLES[r.from]} · ${models}`
 }
 
 /**

@@ -246,7 +246,7 @@ export function runsOnChoices(sections: OleSections, section: SectionId, thisCom
   const r = resolveSection(sections, section)
   const from = r.from !== section && !targets.includes(r.from) ? [r.from] : []
   const same = [...from, ...targets].map((t): RunsOnChoice => ({
-    value: `${SAME_AS}${t}`, label: `Same as ${SECTION_TITLES[t]} · ${connectionLabel(resolveSection(sections, t), thisComputer)}`, sameAs: t, runsOn: null,
+    value: `${SAME_AS}${t}`, label: `Same connection as ${SECTION_TITLES[t]} · ${connectionLabel(resolveSection(sections, t), thisComputer)}`, sameAs: t, runsOn: null,
   }))
   const own = RUNS_ON[section].map((o): RunsOnChoice => ({ value: o, label: runsOnLabel(o, thisComputer), sameAs: null, runsOn: o }))
   return [...same, ...own]

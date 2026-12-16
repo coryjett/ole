@@ -55,10 +55,10 @@ test('@everywhere Settings: Get the key from a command, its Test shows only the 
     await expect(page.getByTestId('ole-prepare-result')).toContainText('Connected')
     expect(server.requests.filter((r) => r.path === '/v1/models').at(-1)?.auth).toMatch(/^Bearer e2e-key-\d+$/)
     // Live and Notes are "Same as Prepare": one row each until opened; open, their Runs on names the shared server, never the command
-    await expect(page.getByTestId('ole-live-summary-text')).toHaveText('Live · Same as Prepare · fake-model')
+    await expect(page.getByTestId('ole-live-summary-text')).toHaveText('Live · Same connection as Prepare · fake-model')
     await expect(page.getByTestId('ole-live-summary')).toHaveAttribute('aria-expanded', 'false')
     await page.getByTestId('ole-live-summary').click()
-    await expect(page.getByTestId('ole-live-runs-on').locator('option:checked')).toHaveText(/^Same as Prepare · Custom server \(.+\/v1\)$/)
+    await expect(page.getByTestId('ole-live-runs-on').locator('option:checked')).toHaveText(/^Same connection as Prepare · Custom server \(.+\/v1\)$/)
     await page.getByTestId('ole-notes-summary').click()
     await expect(page.getByTestId('ole-notes-runs-on')).not.toContainText('keyHelper')
     await expect(page.getByTestId('ole-notes-key-command')).toHaveCount(0)
@@ -128,8 +128,8 @@ test('@everywhere sections: Prepare on a Custom server with a command, Live and 
     // Settings shows the four sections as they apply: Live and Notes one row each, Prepare and Transcription in full
     await openFromCorner(page, 'settings-open', 'ole')
     for (const id of ['prepare', 'live', 'notes', 'transcription']) await expect(page.getByTestId(`ole-section-${id}`)).toBeVisible()
-    await expect(page.getByTestId('ole-live-summary-text')).toHaveText('Live · Same as Prepare · fake-live')
-    await expect(page.getByTestId('ole-notes-summary-text')).toHaveText('Notes · Same as Prepare · fake-notes')
+    await expect(page.getByTestId('ole-live-summary-text')).toHaveText('Live · Same connection as Prepare · fake-live')
+    await expect(page.getByTestId('ole-notes-summary-text')).toHaveText('Notes · Same connection as Prepare · fake-notes')
     await expect(page.getByTestId('ole-live-status')).toHaveCount(0)
     await expect(page.getByTestId('ole-live-summary')).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByTestId('ole-prepare-summary')).toHaveCount(0)
@@ -142,7 +142,7 @@ test('@everywhere sections: Prepare on a Custom server with a command, Live and 
     for (const id of ['prepare', 'live', 'notes', 'transcription']) await expect(page.getByTestId(`ole-${id}-connection`)).toHaveCount(0)
     // Transcription: "Same as Prepare" with Prepare's server, then its own places; its own OpenAI is chosen
     const tOptions = page.getByTestId('ole-transcription-runs-on').locator('option')
-    await expect(tOptions).toHaveText([new RegExp(`^Same as Prepare · ${server1.source}$`), 'OpenAI', 'Custom server', 'This Mac'])
+    await expect(tOptions).toHaveText([new RegExp(`^Same connection as Prepare · ${server1.source}$`), 'OpenAI', 'Custom server', 'This Mac'])
     await expect(page.getByTestId('ole-transcription-runs-on')).toHaveValue('openai')
     await expect(page.getByTestId('ole-key-openai-transcription-status')).toContainText('Using the key saved for Prepare')
     const shots = process.env.OLE_RUNSON_SHOTS
@@ -161,7 +161,7 @@ test('@everywhere sections: Prepare on a Custom server with a command, Live and 
     // Live open: its menu at the top, "Same as" Prepare and Transcription with their connections, then its own; its model and Test
     await page.getByTestId('ole-live-summary').click()
     await expect(page.getByTestId('ole-live-summary')).toHaveAttribute('aria-expanded', 'true')
-    await expect(page.getByTestId('ole-live-runs-on').locator('option')).toHaveText([new RegExp(`^Same as Prepare · ${server1.source}$`), 'Same as Transcription · OpenAI', 'OpenAI', 'Custom server', 'Off'])
+    await expect(page.getByTestId('ole-live-runs-on').locator('option')).toHaveText([new RegExp(`^Same connection as Prepare · ${server1.source}$`), 'Same connection as Transcription · OpenAI', 'OpenAI', 'Custom server', 'Off'])
     await expect(page.getByTestId('ole-live-runs-on')).toHaveValue('same:prepare')
     await expect(page.getByTestId('ole-live-model')).toHaveValue('fake-live')
     await expect(page.getByTestId('ole-live-test')).toBeVisible()
@@ -171,7 +171,7 @@ test('@everywhere sections: Prepare on a Custom server with a command, Live and 
     const savedSections = () => (JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')) as { oleSections: Record<string, { sameAs: string | null; runsOn: string }> }).oleSections
     await page.getByTestId('ole-transcription-runs-on').selectOption('same:prepare')
     await expect.poll(() => savedSections().transcription.sameAs).toBe('prepare')
-    await expect(page.getByTestId('ole-transcription-summary-text')).toHaveText('Transcription · Same as Prepare · gpt-live-transcribe / gpt-transcribe')
+    await expect(page.getByTestId('ole-transcription-summary-text')).toHaveText('Transcription · Same connection as Prepare · gpt-live-transcribe / gpt-transcribe')
     await expect(page.getByTestId('ole-transcription-summary')).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByTestId('ole-prepare-runs-on-reason')).toHaveText('Live, Notes and Transcription share this connection.')
     await shot('transcription-same')

@@ -186,11 +186,11 @@ describe('one Runs on menu (0.1.6-rc.7)', () => {
   })
   const labels = (s: ReturnType<typeof mine>, id: SectionId) => runsOnChoices(s, id).map(c => c.label)
   it('Live: "Same as" Prepare and Transcription, each with its connection, Prepare first; then its own places, This Mac never', () => {
-    expect(labels(mine(), 'live')).toEqual(['Same as Prepare · Custom server (agw…/v1)', 'Same as Transcription · OpenAI', 'OpenAI', 'Custom server', 'Off'])
-    expect(labels(mine(), 'notes')).toEqual(['Same as Prepare · Custom server (agw…/v1)', 'Same as Transcription · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
+    expect(labels(mine(), 'live')).toEqual(['Same connection as Prepare · Custom server (agw…/v1)', 'Same connection as Transcription · OpenAI', 'OpenAI', 'Custom server', 'Off'])
+    expect(labels(mine(), 'notes')).toEqual(['Same connection as Prepare · Custom server (agw…/v1)', 'Same connection as Transcription · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
   })
   it('Transcription: "Same as Prepare" only (Live and Notes share Prepare\'s), then its own; Prepare its own only', () => {
-    expect(labels(mine(), 'transcription')).toEqual(['Same as Prepare · Custom server (agw…/v1)', 'OpenAI', 'Custom server', 'This Mac'])
+    expect(labels(mine(), 'transcription')).toEqual(['Same connection as Prepare · Custom server (agw…/v1)', 'OpenAI', 'Custom server', 'This Mac'])
     expect(labels(mine(), 'prepare')).toEqual(['OpenAI', 'Custom server', 'This Mac', 'Off'])
     expect(runsOnChoices(mine(), 'transcription', 'This computer').map(c => c.label)).toContain('This computer')
   })
@@ -198,7 +198,7 @@ describe('one Runs on menu (0.1.6-rc.7)', () => {
     const s = sectionsWith({ prepare: own({}), live: own({ runsOn: 'custom', baseUrl: GW }), notes: own({ sameAs: 'live' }), transcription: own({}) })
     expect(labels(s, 'live')).toEqual(['OpenAI', 'Custom server', 'Off'])
     expect(runsOnChoices(s, 'live').every(c => c.sameAs === null)).toBe(true)
-    expect(labels(s, 'notes')).toEqual(['Same as Prepare · OpenAI', 'Same as Live · Custom server (agw…/v1)', 'Same as Transcription · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
+    expect(labels(s, 'notes')).toEqual(['Same connection as Prepare · OpenAI', 'Same connection as Live · Custom server (agw…/v1)', 'Same connection as Transcription · OpenAI', 'OpenAI', 'Custom server', 'This Mac'])
   })
   it('the selected value: "Same as" the section it resolves to, else where it runs', () => {
     const s = mine()
