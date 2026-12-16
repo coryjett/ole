@@ -1156,8 +1156,9 @@ app.whenReady().then(() => {
     needsLoad: () => remote() ? false : localModel.needsLoad(),
   })
   const model = remoteOr(onOpenAI, notesOpenAI)
-  // Ask outside calls (library chat) follows Live; with Live off it runs on this computer, as it always did with Local
-  const askModel = remoteOr(() => isRemote(oleSection('live').runsOn), liveOpenAI)
+  // Ask outside calls (library chat) follows Live when Live can run (OpenAI with a key, or a Custom server); otherwise,
+  // Live off or no OpenAI key yet (a new install), it runs on this computer, as it did before sections
+  const askModel = remoteOr(() => oleKeys().ready('live'), liveOpenAI)
   // first run: the notes model lands after recording already works; jobs wait in the queue for it
   // the embedding model (meaning search across meetings) runs in the same worker and is let go with the notes model
   const embedder = createEmbedder({ engine, modelPath: () => setup.installed()?.embed, id: bundledCatalog.embedding.id, dims: bundledCatalog.embedding.dims })

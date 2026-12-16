@@ -196,6 +196,21 @@ describe('keys and commands', () => {
   })
 })
 
+describe('Ask outside calls (library chat) follows Live only when Live can run', () => {
+  it('a new install with no OpenAI key runs it on this computer; with a key, or on a Custom server, Live\'s connection', () => {
+    // a new install: Live "Same as Prepare" on OpenAI, no key yet
+    expect(createProviderKeys({ settings: memory({}), secrets: secretsOf({}) }).ready('live')).toBe(false)
+    expect(createProviderKeys({ settings: memory({}), secrets: secretsOf({ openai: 'sk' }) }).ready('live')).toBe(true)
+    // Live off: this computer, whatever keys exist
+    expect(createProviderKeys({ settings: memory({ oleAssistant: 'local' }), secrets: secretsOf({ openai: 'sk' }) }).ready('live')).toBe(false)
+    // a Custom server: needs its address, not a key; a command source needs the command
+    expect(createProviderKeys({ settings: memory({ oleAssistant: 'custom', oleCustomBaseUrl: GW }), secrets: secretsOf({}) }).ready('live')).toBe(true)
+    expect(createProviderKeys({ settings: memory({ oleAssistant: 'custom' }), secrets: secretsOf({}) }).ready('live')).toBe(false)
+    expect(createProviderKeys({ settings: memory({ oleAssistant: 'custom', oleCustomBaseUrl: GW, oleCustomKeySource: 'command' }), secrets: secretsOf({}) }).ready('live')).toBe(false)
+    expect(createProviderKeys({ settings: memory({ oleAssistant: 'custom', oleCustomBaseUrl: GW, oleCustomKeySource: 'command', oleCustomKeyCommand: CMD }), secrets: secretsOf({}) }).ready('live')).toBe(true)
+  })
+})
+
 describe('Transcription on a Custom server', () => {
   it('the REST URL and the derived wss URL', () => {
     expect(transcriptionsUrlOf(GW)).toBe('https://agw.example.com/v1/audio/transcriptions')

@@ -34,7 +34,7 @@ A gateway in front of OpenAI models goes in as a Custom server: it takes any htt
 Settings > Ole has four sections, each with where it runs, its connection and its model (`core/sections.ts`, `core/providers.ts`):
 
 - **Prepare:** the briefing before a call. OpenAI, Custom server, This Mac or Off.
-- **Live:** Right now cards, live context, chat and Ask during a call; Ask outside calls (library chat) follows it. OpenAI, Custom server or Off (live cards never run locally; with Live off, library chat runs on this computer).
+- **Live:** Right now cards, live context, chat and Ask during a call; Ask outside calls (library chat) follows it. OpenAI, Custom server or Off (live cards never run locally). Library chat uses Live's connection only when Live can run (an address, and a key or a command; `providerKeys.ready`); with Live off, or on a new install with no OpenAI key yet, it runs on this computer as before.
 - **Notes:** the notes after the call, the running summary and the topics. OpenAI, Custom server or This Mac (the running summary and topics run during the call, so with Notes on This Mac they use Live's connection).
 - **Transcription:** live streaming and the saved (chunked) transcription, with two models (live and saved). OpenAI, Custom server or This Mac.
 

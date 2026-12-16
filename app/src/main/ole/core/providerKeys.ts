@@ -95,8 +95,22 @@ export function createProviderKeys(d: {
     return refused.get(r.from) ?? null
   }
 
+  /**
+   * whether a section can make a model call now: it runs on OpenAI or a Custom server with an address, and has a key
+   * (saved, or a command to run). A Custom server may run without a key. Library chat uses it to fall back to this
+   * computer's model, as it did before sections, on an install with no OpenAI key yet
+   */
+  const ready = (section: SectionId): boolean => {
+    const r = resolved(section)
+    if (!isRemote(r.runsOn)) return false
+    if (r.runsOn === 'custom' && !r.baseUrl) return false
+    if (r.keySource === 'command') return !!r.keyCommand
+    return r.runsOn === 'custom' || !!savedKey(r)
+  }
+
   return {
     auth,
+    ready,
     key,
     /**
      * the key right now without waiting (the Realtime socket opens synchronously): a saved key, or a command's key while
