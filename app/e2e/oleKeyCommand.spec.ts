@@ -54,9 +54,16 @@ test('@everywhere Settings: Get the key from a command, its Test shows only the 
     await page.getByTestId('ole-prepare-test').click()
     await expect(page.getByTestId('ole-prepare-result')).toContainText('Connected')
     expect(server.requests.filter((r) => r.path === '/v1/models').at(-1)?.auth).toMatch(/^Bearer e2e-key-\d+$/)
-    // Live and Notes are "Same as Prepare": they show the shared connection, never the command itself
+    // Live and Notes are "Same as Prepare": one row each until opened; open, they show the shared connection, never the command
+    await expect(page.getByTestId('ole-live-summary-text')).toHaveText('Live · Same as Prepare · fake-model')
+    await expect(page.getByTestId('ole-live-summary')).toHaveAttribute('aria-expanded', 'false')
+    await page.getByTestId('ole-live-summary').click()
     await expect(page.getByTestId('ole-live-shared')).toHaveText(/^Custom server · .+ · command$/)
+    await page.getByTestId('ole-notes-summary').click()
     await expect(page.getByTestId('ole-notes-shared')).not.toContainText('keyHelper')
+    await page.getByTestId('ole-live-summary').click()
+    await page.getByTestId('ole-notes-summary').click()
+    await expect(page.getByTestId('ole-live-summary')).toHaveAttribute('aria-expanded', 'false')
     if (process.env.OLE_KEYCMD_SHOT) await page.getByTestId('ole-section-prepare').screenshot({ path: process.env.OLE_KEYCMD_SHOT })
     // a command that fails says so, and never crashes Settings
     await input.fill('/no/such/ole-key-helper credential')
@@ -64,6 +71,9 @@ test('@everywhere Settings: Get the key from a command, its Test shows only the 
     await page.getByTestId('ole-prepare-key-test').click()
     await expect(result).toHaveText(/Couldn't get a key from your command: the program was not found/)
     await expect(page.getByTestId('ole-prepare-key-status')).toContainText("Couldn't get a key from your command")
+    // Live shares it: its row says so, and the error opens it
+    await expect(page.getByTestId('ole-live-status')).toContainText("Couldn't get a key from your command", { timeout: 15_000 })
+    await expect(page.getByTestId('ole-live-summary')).toHaveAttribute('aria-expanded', 'true')
   } finally { await app.close(); await server.close() }
 })
 
@@ -81,7 +91,7 @@ const kindOf = (r: Req) => {
 }
 
 test('@everywhere sections: Prepare on a Custom server with a command, Live and Notes "Same as Prepare" with their own models, Transcription on OpenAI', async () => {
-  const server = await startFakeServer({ nutshell: true })
+  const server = await startFakeServer({ nutshell: true, models: ['fake-prepare', 'fake-live', 'fake-notes'] })
   const counter = join(mkdtempSync(join(tmpdir(), 'ole-keycmd-')), 'n')
   const openaiKey = 'sk-e2e-transcription-only'
   const { app, page } = await launchOle({ server, settings: {
@@ -114,12 +124,45 @@ test('@everywhere sections: Prepare on a Custom server with a command, Live and 
     expect(JSON.stringify(server.requests.map((r) => r.auth))).not.toContain(openaiKey)
     // Transcription is on OpenAI: nothing of it went to the Custom server
     expect(server.requests.filter((r) => /audio|realtime/.test(r.path))).toEqual([])
-    // Settings shows the four sections as they apply
+    // Settings shows the four sections as they apply: Live and Notes one row each, Prepare and Transcription in full
     await openFromCorner(page, 'settings-open', 'ole')
     for (const id of ['prepare', 'live', 'notes', 'transcription']) await expect(page.getByTestId(`ole-section-${id}`)).toBeVisible()
-    await expect(page.getByTestId('ole-live-shared')).toHaveText(/^Custom server · .+ · command$/)
-    await expect(page.getByTestId('ole-live-model')).toHaveValue('fake-live')
+    await expect(page.getByTestId('ole-live-summary-text')).toHaveText('Live · Same as Prepare · fake-live')
+    await expect(page.getByTestId('ole-notes-summary-text')).toHaveText('Notes · Same as Prepare · fake-notes')
+    await expect(page.getByTestId('ole-live-status')).toHaveCount(0)
+    await expect(page.getByTestId('ole-live-summary')).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByTestId('ole-prepare-summary')).toHaveCount(0)
+    await expect(page.getByTestId('ole-transcription-summary')).toHaveCount(0)
+    // "Same as" (rc.6): Prepare is the base and offers none; Transcription only Prepare; Live and Notes both
+    await expect(page.getByTestId('ole-prepare-connection')).toHaveCount(0)
+    await expect(page.getByTestId('ole-prepare-connection-reason')).toHaveText('Live and Notes share this connection.')
+    await expect(page.getByTestId('ole-transcription-connection').locator('option')).toHaveText(['Same as Prepare', 'Its own'])
     await expect(page.getByTestId('ole-transcription-runs-on')).toHaveValue('openai')
     await expect(page.getByTestId('ole-key-openai-transcription-status')).toContainText('Using the key saved for Prepare')
+    const shots = process.env.OLE_SAMEAS_SHOTS
+    const shot = async (name: string, ...open: string[]) => {
+      if (!shots) return
+      // a native menu isn't drawn into a page screenshot: the menus are shown as open lists instead
+      await page.evaluate((ids) => { for (const id of ids) { const el = document.getElementById(id) as HTMLSelectElement | null; if (el) { el.size = el.options.length; el.style.height = 'auto' } } }, open)
+      // tall enough for the four sections in one picture
+      await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.setSize(1000, 3200) })
+      await page.setViewportSize({ width: 1000, height: 3200 }).catch(() => {})
+      await page.getByTestId('ole-settings').screenshot({ path: join(shots, `rc6-sameas-${name}.png`) })
+      await page.evaluate((ids) => { for (const id of ids) { const el = document.getElementById(id) as HTMLSelectElement | null; if (el) { el.size = 0; el.style.height = '' } } }, open)
+    }
+    await shot('collapsed', 'ole-transcription-connection')
+    await page.getByTestId('ole-live-summary').click()
+    await expect(page.getByTestId('ole-live-summary')).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByTestId('ole-live-shared')).toHaveText(/^Custom server · .+ · command$/)
+    await expect(page.getByTestId('ole-live-model')).toHaveValue('fake-live')
+    await expect(page.getByTestId('ole-live-connection').locator('option')).toHaveText(['Same as Prepare', 'Same as Transcription', 'Its own'])
+    await shot('live-expanded', 'ole-live-connection')
+    // changing the connection Live and Notes share says so at once, before it is saved
+    const url = page.getByTestId('ole-prepare-url')
+    await expect(page.getByTestId('ole-prepare-dependents-note')).toHaveCount(0)
+    await url.fill(`${server.base}/v2`)
+    await expect(page.getByTestId('ole-prepare-dependents-note')).toHaveText('Live and Notes use this connection too.')
+    await shot('prepare-editing')
+    await url.fill(`${server.base}/v1`)
   } finally { await app.close(); await server.close() }
 })

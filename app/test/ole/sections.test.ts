@@ -3,9 +3,9 @@
 // Custom server, and each section's Test.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OleSettings, SecretStore, SettingsStore } from '../../src/main/ole/core/host'
-import { migrateSections, providersOf, setProviders } from '../../src/main/ole/core/providers'
+import { migrateSections, providersOf, setProviders, setRepairLog } from '../../src/main/ole/core/providers'
 import {
-  connectionSummary, modelFor, NEW_SECTIONS, realtimeUrlOf, resolveSection, secretCandidates, shareTargets, transcriptionsUrlOf,
+  connectionSummary, dependentsNote, dependentsOf, modelFor, NEW_SECTIONS, noShareReason, repairSharing, sectionList, realtimeUrlOf, resolveSection, secretCandidates, shareTargets, transcriptionsUrlOf,
   type OleSections, type SectionConfig,
 } from '../../src/main/ole/core/sections'
 import { createProviderKeys } from '../../src/main/ole/core/providerKeys'
@@ -35,7 +35,8 @@ describe('reading settings from before sections (migration)', () => {
     // Transcription: OpenAI with its own key (the OpenAI key saved before)
     expect(s.transcription).toMatchObject({ sameAs: null, runsOn: 'openai', keySource: 'key', model: 'gpt-transcribe', liveModel: 'gpt-live-transcribe' })
     const r = resolveSection(s, 'transcription')
-    expect(secretCandidates(s, r)).toEqual(['openai:transcription', 'openai'])
+    // its own OpenAI key, then Prepare's, then any other section's (an OpenAI key only ever goes to OpenAI)
+    expect(secretCandidates(s, r)).toEqual(['openai:transcription', 'openai', 'openai:live', 'openai:notes'])
     for (const id of ['live', 'notes'] as const) expect(resolveSection(s, id)).toMatchObject({ from: 'prepare', runsOn: 'custom', baseUrl: GW, keySource: 'command', keyCommand: CMD, model: 'gpt-5.6-luna' })
     // the key saved for the Custom server before sections is the one Prepare (and so Live and Notes) send
     expect(secretCandidates(s, resolveSection(s, 'live'), GW)[0]).toBe('custom')
@@ -103,20 +104,140 @@ describe('"Same as": one level, no chains, no cycles', () => {
   it('never to a section on this computer or off; Live never runs on this computer', () => {
     const s = sectionsWith({ prepare: own({ runsOn: 'local' }), live: own({ sameAs: 'prepare', runsOn: 'custom', baseUrl: GW }) })
     expect(resolveSection(s, 'live')).toMatchObject({ from: 'live', runsOn: 'custom' })
-    expect(shareTargets(s, 'notes')).toEqual(['live'])
+    // Live still names Prepare, so it is not offered: only a section whose connection is its own by choice
+    expect(shareTargets(s, 'notes')).toEqual([])
+    expect(shareTargets({ ...s, live: { ...s.live, sameAs: null } }, 'notes')).toEqual(['live'])
     expect(resolveSection(sectionsWith({ live: own({ runsOn: 'local' as never }) }), 'live').runsOn).toBe('off')
   })
   it('Settings refuse a chain, and sections that shared one follow it when it changes', () => {
     const store = memory({ oleAssistant: 'openai' })
     // Live and Notes share Prepare: Prepare can't be "Same as" either of them
     expect(setProviders(store, { sections: { prepare: { sameAs: 'live' } } }).sections.prepare.sameAs).toBeNull()
-    // Transcription gets its own server; Prepare becomes "Same as Transcription": Live and Notes follow to it
+    // nor "Same as Transcription": Prepare is the base and never shares
     setProviders(store, { sections: { transcription: { runsOn: 'custom', baseUrl: GW } } })
     const p = setProviders(store, { sections: { prepare: { sameAs: 'transcription' } } })
-    expect([p.sections.prepare.sameAs, p.sections.live.sameAs, p.sections.notes.sameAs]).toEqual(['transcription', 'transcription', 'transcription'])
-    // Transcription moves to this computer: those that shared it keep running where they ran, with its connection as their own
-    const q = setProviders(store, { sections: { transcription: { runsOn: 'local' } } })
-    for (const id of ['prepare', 'live', 'notes'] as const) expect(resolveSection(q.sections, id)).toMatchObject({ from: id, runsOn: 'custom', baseUrl: GW })
+    expect([p.sections.prepare.sameAs, p.sections.live.sameAs, p.sections.notes.sameAs]).toEqual([null, 'prepare', 'prepare'])
+    // Live may share Transcription, which has its own; then Notes "Same as Live" is refused (Live shares in turn)
+    const q = setProviders(store, { sections: { live: { sameAs: 'transcription' } } })
+    expect(q.sections.live.sameAs).toBe('transcription')
+    expect(setProviders(store, { sections: { notes: { sameAs: 'live' } } }).sections.notes.sameAs).toBe('prepare')
+    // Prepare moves to this computer: those that shared it keep running where they ran, with its connection as their own
+    const r = setProviders(store, { sections: { prepare: { runsOn: 'local' } } })
+    expect(resolveSection(r.sections, 'notes')).toMatchObject({ from: 'notes', runsOn: 'openai' })
+    expect(resolveSection(r.sections, 'live')).toMatchObject({ from: 'transcription', runsOn: 'custom', baseUrl: GW })
+  })
+})
+
+describe('"Same as" offers (0.1.6-rc.6)', () => {
+  // the person's own: Prepare on a Custom server with a command, Live and Notes "Same as Prepare", Transcription on OpenAI
+  const mine = () => sectionsWith({
+    prepare: own({ runsOn: 'custom', baseUrl: GW, keySource: 'command', keyCommand: CMD }),
+    live: own({ sameAs: 'prepare', model: 'm-live' }),
+    notes: own({ sameAs: 'prepare', model: 'm-notes' }),
+    transcription: own({ runsOn: 'openai', model: 'gpt-transcribe', liveModel: 'gpt-live-transcribe' }),
+  })
+  it('Prepare is the base: it offers no "Same as", whatever else has a connection of its own', () => {
+    expect(shareTargets(mine(), 'prepare')).toEqual([])
+    expect(shareTargets(sectionsWith({ prepare: own({}), live: own({ runsOn: 'custom', baseUrl: GW }), notes: own({}), transcription: own({}) }), 'prepare')).toEqual([])
+    expect(noShareReason(mine(), 'prepare')).toBe('Live and Notes share this connection.')
+    expect(noShareReason(sectionsWith({ live: own({}) }), 'prepare')).toBe('Other sections can share this connection.')
+  })
+  it('Live, Notes and Transcription are offered only sections with a connection of their own, never one that points back', () => {
+    const s = mine()
+    expect(shareTargets(s, 'live')).toEqual(['prepare', 'transcription'])
+    expect(shareTargets(s, 'notes')).toEqual(['prepare', 'transcription'])
+    // Transcription: Prepare only; Live and Notes share Prepare's
+    expect(shareTargets(s, 'transcription')).toEqual(['prepare'])
+    // Transcription "Same as Live", Live its own: Live is not offered Transcription back
+    const t = sectionsWith({ prepare: own({}), live: own({ runsOn: 'custom', baseUrl: GW }), notes: own({ runsOn: 'local' }), transcription: own({ sameAs: 'live' }) })
+    expect(shareTargets(t, 'transcription')).toEqual(['prepare', 'live'])
+    expect(shareTargets(t, 'notes')).toEqual(['prepare', 'live'])
+    // a section on this computer or off is never offered
+    expect(shareTargets(sectionsWith({ prepare: own({}), live: own({ runsOn: 'off' }), notes: own({}), transcription: own({}) }), 'notes')).toEqual(['prepare', 'transcription'])
+  })
+  it('a section others share offers no "Same as", and says who shares it; Notes may still be "Same as Live" when Live is its own', () => {
+    const s = sectionsWith({ prepare: own({}), live: own({ runsOn: 'custom', baseUrl: GW }), notes: own({ sameAs: 'live' }), transcription: own({}) })
+    expect(shareTargets(s, 'notes')).toEqual(['prepare', 'live', 'transcription'])
+    expect(dependentsOf(s, 'live')).toEqual(['notes'])
+    expect(shareTargets(s, 'live')).toEqual([])
+    expect(noShareReason(s, 'live')).toBe('Notes shares this connection.')
+    expect(noShareReason(s, 'transcription')).toBe('')
+    // and Settings refuse it too
+    const store = memory({ oleSections: s })
+    expect(setProviders(store, { sections: { live: { sameAs: 'prepare' } } }).sections.live.sameAs).toBeNull()
+  })
+  it('the note while a shared connection is changed names those that use it', () => {
+    expect(dependentsNote(mine(), 'prepare')).toBe('Live and Notes use this connection too.')
+    expect(dependentsNote(sectionsWith({ prepare: own({}), live: own({}), notes: own({ sameAs: 'live' }), transcription: own({ sameAs: 'live' }) }), 'live')).toBe('Notes and Transcription use this connection too.')
+    expect(dependentsNote(sectionsWith({ prepare: own({}), live: own({ sameAs: 'prepare' }), notes: own({}), transcription: own({}) }), 'prepare')).toBe('Live uses this connection too.')
+    expect(dependentsNote(mine(), 'transcription')).toBe('')
+    expect(sectionList(['live', 'notes', 'transcription'])).toBe('Live, Notes and Transcription')
+  })
+})
+
+describe('"Same as" saved as a chain or a cycle (rc.5, or edited by hand) is repaired when settings load', () => {
+  const tx = own({ runsOn: 'openai', model: 'gpt-transcribe', liveModel: 'gpt-live-transcribe' })
+  it('Prepare "Same as Transcription" while Live and Notes point at Prepare: Prepare takes Transcription\'s connection as its own', () => {
+    const lines: string[] = []
+    setRepairLog((l) => lines.push(l))
+    const saved = {
+      prepare: own({ sameAs: 'transcription', runsOn: 'custom', baseUrl: GW, keySource: 'command', keyCommand: CMD, model: 'm-prepare' }),
+      live: own({ sameAs: 'prepare', model: 'm-live' }),
+      notes: own({ sameAs: 'prepare', model: 'm-notes' }),
+      transcription: own({ runsOn: 'custom', baseUrl: 'https://speech.example.com/v1', keySource: 'key', model: 'gpt-transcribe', liveModel: 'gpt-live-transcribe' }),
+    }
+    // as rc.5 ran it: Prepare on Transcription's server, and Live and Notes fell back to their own (OpenAI)
+    expect(resolveSection(saved, 'live').from).toBe('live')
+    const store = memory({ oleSections: saved })
+    const p = providersOf(store.get())
+    expect(p.sections.prepare).toMatchObject({ sameAs: null, runsOn: 'custom', baseUrl: 'https://speech.example.com/v1', keySource: 'key', model: 'm-prepare' })
+    // Live and Notes share Prepare again, which now has a connection of its own: where Prepare ran
+    for (const id of ['live', 'notes'] as const) expect(resolveSection(p.sections, id)).toMatchObject({ from: 'prepare', runsOn: 'custom', baseUrl: 'https://speech.example.com/v1' })
+    expect(resolveSection(p.sections, 'live').model).toBe('m-live')
+    // logged once, however often the file is read until the next save
+    providersOf(store.get()); providersOf(store.get())
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('prepare (was "Same as" transcription)')
+    // the next save writes the repair
+    setProviders(store, { sections: { notes: { model: 'm-notes-2' } } })
+    expect(store.get().oleSections?.prepare).toMatchObject({ sameAs: null, runsOn: 'custom', baseUrl: 'https://speech.example.com/v1' })
+    setRepairLog((l) => console.info(l))
+  })
+  it('a chain: a section "Same as" one that shares in turn takes the connection that one resolves to', () => {
+    const { sections, repaired } = repairSharing(sectionsWith({
+      prepare: own({ runsOn: 'custom', baseUrl: GW, keySource: 'command', keyCommand: CMD }),
+      live: own({ sameAs: 'prepare' }),
+      notes: own({ sameAs: 'live', runsOn: 'local', model: 'm-notes' }),
+      transcription: tx,
+    }))
+    expect(repaired).toEqual(['notes'])
+    expect(sections.notes).toMatchObject({ sameAs: null, runsOn: 'custom', baseUrl: GW, keySource: 'command', keyCommand: CMD, model: 'm-notes' })
+    expect(sections.live.sameAs).toBe('prepare')
+  })
+  it('a cycle: Live and Notes "Same as" each other, both end on one connection of its own', () => {
+    const { sections, repaired } = repairSharing(sectionsWith({
+      prepare: own({}),
+      live: own({ sameAs: 'notes', runsOn: 'custom', baseUrl: GW }),
+      notes: own({ sameAs: 'live', runsOn: 'openai' }),
+      transcription: tx,
+    }))
+    expect(repaired).toEqual(['live'])
+    expect(sections.live).toMatchObject({ sameAs: null, runsOn: 'openai' })
+    expect(resolveSection(sections, 'notes')).toMatchObject({ from: 'live', runsOn: 'openai' })
+    // and a cycle through Prepare: Prepare takes what Live resolved to (its own, as its target shares in turn), Live shares it
+    const two = repairSharing(sectionsWith({ prepare: own({ sameAs: 'live', runsOn: 'openai' }), live: own({ sameAs: 'prepare', runsOn: 'custom', baseUrl: GW }), notes: own({}), transcription: tx }))
+    expect(two.repaired).toEqual(['prepare'])
+    expect(two.sections.prepare).toMatchObject({ sameAs: null, runsOn: 'custom', baseUrl: GW })
+    expect(resolveSection(two.sections, 'live')).toMatchObject({ from: 'prepare', runsOn: 'custom', baseUrl: GW })
+  })
+  it('after a repair nothing points at a section that shares; settings with nothing to repair are left as they are', () => {
+    const all = ['prepare', 'live', 'notes', 'transcription'] as const
+    for (const a of all) for (const b of all) for (const c of all) {
+      const { sections } = repairSharing(sectionsWith({ prepare: own({ sameAs: a }), live: own({ sameAs: b, runsOn: 'custom', baseUrl: GW }), notes: own({ sameAs: c }), transcription: tx }))
+      expect(sections.prepare.sameAs).toBeNull()
+      for (const id of all) { const to = sections[id].sameAs; if (to) expect(sections[to].sameAs).toBeNull() }
+    }
+    expect(repairSharing(NEW_SECTIONS)).toEqual({ sections: NEW_SECTIONS, repaired: [] })
   })
 })
 

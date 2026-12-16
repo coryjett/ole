@@ -22,8 +22,20 @@ test('@everywhere Settings shows the four sections, Google Calendar, MCP servers
     expect([...tops].sort((a, b) => a - b)).toEqual(tops)
     // a new install: Prepare on OpenAI with its own key, Live the same as Prepare
     await expect(page.getByTestId('ole-prepare-runs-on')).toHaveValue('openai')
+    // Live shares Prepare's: one row until opened (0.1.6-rc.6), and only Prepare to share
+    const live = page.getByTestId('ole-live-summary')
+    await expect(page.getByTestId('ole-live-summary-text')).toContainText('Live · Same as Prepare')
+    if (await live.getAttribute('aria-expanded') === 'false') await live.click()
+    await expect(live).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByTestId('ole-live-connection')).toHaveValue('prepare')
+    await expect(page.getByTestId('ole-live-connection').locator('option')).toHaveText(['Same as Prepare', 'Its own'])
     await expect(page.getByTestId('ole-live-runs-on').locator('option')).toHaveText(['OpenAI', 'Custom server', 'Off'])
+    // Prepare is the base: no "Same as", and typing in its connection says Live uses it too
+    await expect(page.getByTestId('ole-prepare-connection')).toHaveCount(0)
+    await expect(page.getByTestId('ole-prepare-connection-reason')).toHaveText('Live shares this connection.')
+    await page.getByTestId('ole-key-openai').fill('sk-not-saved')
+    await expect(page.getByTestId('ole-prepare-dependents-note')).toHaveText('Live uses this connection too.')
+    await page.getByTestId('ole-key-openai').fill('')
     const google = page.getByTestId('ole-google')
     await google.scrollIntoViewIfNeeded()
     await expect(page.getByTestId('ole-google-status')).toHaveText(/OAuth client ID|Read-only access to your events/)

@@ -82,14 +82,77 @@ const usesOwn = (sections: OleSections, id: SectionId): boolean => {
   return to === null || to === id || !isRemote(sections[to].runsOn)
 }
 
-/** whether `target` can be shared: a different section with a connection of its own that runs on OpenAI or a server */
+/** the section the others share by default; it never shares one itself */
+export const BASE_SECTION: SectionId = 'prepare'
+
+/**
+ * whether `section` resolves to `target`'s connection: Prepare is the base and never shares, and `target` is a different
+ * section with a connection of its own that runs on OpenAI or a server
+ */
 export function canShare(sections: OleSections, section: SectionId, target: SectionId): boolean {
-  if (target === section) return false
+  if (target === section || section === BASE_SECTION) return false
   return usesOwn(sections, target) && isRemote(sections[target].runsOn)
 }
 
-/** the sections `section` may be "Same as", in Settings' order */
-export const shareTargets = (sections: OleSections, section: SectionId): SectionId[] => SECTION_IDS.filter(t => canShare(sections, section, t))
+/** the sections that use `id`'s connection ("Same as" it), in Settings' order */
+export const dependentsOf = (sections: OleSections, id: SectionId): SectionId[] =>
+  SECTION_IDS.filter(d => d !== id && sections[d].sameAs === id && canShare(sections, d, id))
+
+/**
+ * the sections `section` may be "Same as", in Settings' order: none for Prepare (the base) or for a section others
+ * share (it would leave them pointing at a section that shares in turn), and only sections with a connection of their
+ * own on OpenAI or a server, so never one that points back at it
+ */
+export function shareTargets(sections: OleSections, section: SectionId): SectionId[] {
+  if (section === BASE_SECTION || dependentsOf(sections, section).length) return []
+  return SECTION_IDS.filter(t => sections[t].sameAs === null && canShare(sections, section, t))
+}
+
+/** "Live", "Live and Notes", "Live, Notes and Transcription" */
+export function sectionList(ids: readonly SectionId[]): string {
+  const names = ids.map(id => SECTION_TITLES[id])
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/** why a section offers no "Same as", or '' when it may: Prepare is the base, and a section others share stays its own */
+export function noShareReason(sections: OleSections, section: SectionId): string {
+  const d = dependentsOf(sections, section)
+  if (d.length) return `${sectionList(d)} ${d.length === 1 ? 'shares' : 'share'} this connection.`
+  return section === BASE_SECTION ? 'Other sections can share this connection.' : ''
+}
+
+/** what a section others share says while its connection is being changed, or '' when none share it */
+export function dependentsNote(sections: OleSections, section: SectionId): string {
+  const d = dependentsOf(sections, section)
+  return d.length ? `${sectionList(d)} ${d.length === 1 ? 'uses' : 'use'} this connection too.` : ''
+}
+
+const connectionFields = (c: SectionConfig) => ({ runsOn: c.runsOn, baseUrl: c.baseUrl, keySource: c.keySource, keyCommand: c.keyCommand, keyRefreshSec: c.keyRefreshSec })
+
+/**
+ * Sharing as saved, made one level (0.1.6-rc.6): settings from rc.5 or edited by hand may have Prepare "Same as" another
+ * section, a chain (a section "Same as" one that shares in turn) or a cycle. In Settings' order, Prepare first: a
+ * section whose target shares in turn, or Prepare sharing at all, takes the connection its target resolves to as its
+ * own, so it keeps running where it ran and those that shared it share a section with its own connection again. A
+ * section "Same as" itself, or Prepare "Same as" one on this computer or off, keeps its own. Returns the sections
+ * changed, [] when there was nothing to repair.
+ */
+export function repairSharing(sections: OleSections): { sections: OleSections; repaired: SectionId[] } {
+  const out = { ...sections }
+  const repaired: SectionId[] = []
+  for (const id of SECTION_IDS) {
+    const to = out[id].sameAs
+    if (to === null) continue
+    if (to === id) { out[id] = { ...out[id], sameAs: null }; repaired.push(id); continue }
+    if (id !== BASE_SECTION && out[to].sameAs === null) continue
+    // the connection the target resolves to: its own, or (one level) the one it shares
+    const from = out[to].sameAs !== null && canShare(out, to, out[to].sameAs!) ? out[to].sameAs! : to
+    const c = out[from]
+    out[id] = isRemote(c.runsOn) && RUNS_ON[id].includes(c.runsOn) ? { ...out[id], ...connectionFields(c), sameAs: null } : { ...out[id], sameAs: null }
+    repaired.push(id)
+  }
+  return { sections: out, repaired }
+}
 
 /** a section's connection as it applies: its own, or one level to the section it is "Same as" (never a chain) */
 export type ResolvedSection = {
@@ -140,13 +203,14 @@ export function ownSecretName(section: SectionId, runsOn: 'openai' | 'custom'): 
 }
 
 /**
- * The saved keys a connection may use, first set wins. OpenAI: the section's own, then the one saved for Prepare (an
- * OpenAI key only ever goes to OpenAI). A Custom server: the section's own, then any other section's key saved for the
+ * The saved keys a connection may use, first set wins. OpenAI: the section's own, then the one saved for Prepare, then
+ * any other section's (an OpenAI key only ever goes to OpenAI; a section that took over another's connection when its
+ * "Same as" was repaired keeps working with that section's key). A Custom server: the section's own, then any other section's key saved for the
  * same address (and the key from before sections, for the address it was saved with), so a key never goes to a server
  * it wasn't saved for.
  */
 export function secretCandidates(sections: OleSections, r: ResolvedSection, legacyCustomUrl = ''): string[] {
-  if (r.runsOn === 'openai') return [...new Set([ownSecretName(r.from, 'openai'), 'openai'])]
+  if (r.runsOn === 'openai') return [...new Set([ownSecretName(r.from, 'openai'), 'openai', ...SECTION_IDS.filter(id => id !== r.from).map(id => ownSecretName(id, 'openai'))])]
   if (r.runsOn !== 'custom') return []
   const out: string[] = [ownSecretName(r.from, 'custom')]
   for (const id of SECTION_IDS) if (id !== r.from && sections[id].baseUrl && sameUrl(sections[id].baseUrl, r.baseUrl)) out.push(ownSecretName(id, 'custom'))

@@ -23,7 +23,7 @@ describe('an OpenAI key moves untouched sections to OpenAI (#10, sections)', () 
     expect([runsOn('prepare'), runsOn('live')]).toEqual(['openai', 'openai'])
     expect(ownSecretName('prepare', 'openai')).toBe('openai')
     const sections = providersOf(loadSettings(file)).sections
-    for (const id of ['live', 'notes', 'transcription'] as const) expect(secretCandidates(sections, resolveSection(sections, id))).toEqual(['openai'])
+    for (const id of ['live', 'notes', 'transcription'] as const) expect(secretCandidates(sections, resolveSection(sections, id))[0]).toBe('openai')
   })
   it('with Prepare on a Custom server, they get OpenAI of their own (the key is an OpenAI key)', () => {
     setProviders(file, { sections: { prepare: { runsOn: 'custom', baseUrl: 'https://models.example.com/v1' } } })

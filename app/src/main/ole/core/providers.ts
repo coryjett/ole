@@ -11,7 +11,7 @@ import { inRange, RETENTION_DAYS, RETENTION_DAYS_RANGE } from './limits'
 import { cleanTerms } from './terms'
 import { cleanCommand, KEY_REFRESH_DEFAULT_SEC, KEY_REFRESH_RANGE } from './keyCommand'
 import {
-  canShare, DEFAULT_MODELS, isRemote, isSectionId, LIVE_TRANSCRIBE_MODEL, NEW_SECTIONS, RUNS_ON, SECTION_IDS,
+  canShare, DEFAULT_MODELS, isRemote, isSectionId, LIVE_TRANSCRIBE_MODEL, NEW_SECTIONS, repairSharing, RUNS_ON, SECTION_IDS, shareTargets,
   type KeySource, type OleSections, type RunsOn, type SectionConfig, type SectionId,
 } from './sections'
 
@@ -169,12 +169,27 @@ const storedSectionsOf = (s: OleSettings): Record<string, unknown> | null => {
   return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as Record<string, unknown> : null
 }
 
-/** the sections as they apply: the saved ones, or those read from the settings before sections (migrateSections) */
+/** the sharing repairs already logged, so a repaired file read again and again (until the next save) logs once */
+const repairsLogged = new Set<string>()
+let logRepair = (line: string) => console.info(line)
+/** for tests: where the repair line goes */
+export const setRepairLog = (fn: (line: string) => void) => { logRepair = fn; repairsLogged.clear() }
+
+/**
+ * the sections as they apply: the saved ones, or those read from the settings before sections (migrateSections), with
+ * any chain or cycle in "Same as" (from rc.5, or a file edited by hand) made one level (sections.repairSharing). The
+ * repair is saved with the next write
+ */
 export function sectionsOf(s: OleSettings): OleSections {
   const migrated = migrateSections(s)
   const saved = storedSectionsOf(s)
-  const out = {} as OleSections
-  for (const id of SECTION_IDS) out[id] = saved ? cleanSection(id, saved[id], migrated[id]) : migrated[id]
+  const cleaned = {} as OleSections
+  for (const id of SECTION_IDS) cleaned[id] = saved ? cleanSection(id, saved[id], migrated[id]) : migrated[id]
+  const { sections: out, repaired } = repairSharing(cleaned)
+  if (repaired.length) {
+    const what = repaired.map(id => `${id} (was "Same as" ${cleaned[id].sameAs})`).join(', ')
+    if (!repairsLogged.has(what)) { repairsLogged.add(what); logRepair(`ole sections: "Same as" made one level: ${what} now use the connection as their own`) }
+  }
   // a retiring transcription model is read as its successor, and saved that way on the next write (#89)
   if (out.transcription.model) out.transcription = { ...out.transcription, model: migrateTranscribeModel(out.transcription.model).model }
   return out
@@ -227,8 +242,8 @@ const chosenKey = (k: AdoptKind) => k === 'transcription' ? 'oleTranscriptionCho
 
 /**
  * Applies one section's patch to `next` (all sections), each field checked. Choosing where it runs makes the connection
- * its own unless the patch says "Same as" too; "Same as" is only to a section with its own connection on OpenAI or a
- * server (sections.canShare), so there are no chains or cycles. Sections that shared this one follow it: to the section
+ * its own unless the patch says "Same as" too; "Same as" is only what Settings offers (sections.shareTargets: never for
+ * Prepare or a section others share, only to a section with its own connection), so there are no chains or cycles. Sections that shared this one follow it: to the section
  * it now shares, or with its old connection copied as their own when it has none to share any more, so nothing changes
  * where they run. Returns whether the person chose where it runs (a valid place or "Same as").
  */
@@ -243,7 +258,7 @@ function applySection(next: OleSections, id: SectionId, raw: unknown, notice: { 
   }
   if ('sameAs' in p) {
     if (p.sameAs === null) c.sameAs = null
-    else if (isSectionId(p.sameAs) && canShare(next, id, p.sameAs)) c.sameAs = p.sameAs
+    else if (isSectionId(p.sameAs) && shareTargets(next, id).includes(p.sameAs)) c.sameAs = p.sameAs
   }
   if ('baseUrl' in p && typeof p.baseUrl === 'string') { const u = p.baseUrl.trim(); if (u === '' || isValidBaseUrl(u)) c.baseUrl = u }
   if ('keySource' in p && (p.keySource === 'key' || p.keySource === 'command')) c.keySource = p.keySource

@@ -111,7 +111,7 @@ function mcpReply(res: ServerResponse, msg: { id?: number; method?: string; para
 }
 
 /** the fake model, MCP and Google Calendar server on 127.0.0.1, on a port of its own */
-export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCards?: boolean; nutshell?: boolean } = {}): Promise<FakeServer> {
+export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCards?: boolean; nutshell?: boolean; models?: string[] } = {}): Promise<FakeServer> {
   const requests: FakeServer['requests'] = []
   let turn = 0
   /** bullets turns waiting for releaseCards() */
@@ -125,7 +125,7 @@ export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCar
     let body: unknown = null
     try { body = raw ? JSON.parse(raw) : null } catch { body = raw }
     requests.push({ method: req.method ?? 'GET', path: url.pathname, body, ...(req.headers.authorization ? { auth: req.headers.authorization } : {}) })
-    if (url.pathname === '/v1/models') return json(res, 200, { object: 'list', data: [{ id: 'fake-model', object: 'model' }] })
+    if (url.pathname === '/v1/models') return json(res, 200, { object: 'list', data: ['fake-model', ...(o.models ?? [])].map(id => ({ id, object: 'model' })) })
     if (url.pathname === '/v1/chat/completions') {
       const chat = (body ?? {}) as Chat
       const sys0 = chat.messages?.[0]?.content

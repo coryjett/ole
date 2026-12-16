@@ -12,7 +12,7 @@ import type { GoogleCalendarStatus, McpServerConfig, OleProviders, SecretName } 
 import type { AdoptKind, ProvidersPatch } from '../../../main/ole/core/providers'
 import type { SectionTestResult, TranscriptionTestResult } from '../../../main/ole/core/sectionTest'
 import {
-  connectionSummary, isRemote, ownSecretName, resolveSection, RUNS_ON, secretCandidates, SECTION_IDS, SECTION_TITLES, shareTargets,
+  connectionSummary, dependentsNote, isRemote, modelFor, noShareReason, ownSecretName, resolveSection, RUNS_ON, secretCandidates, SECTION_IDS, SECTION_TITLES, shareTargets,
   type ResolvedSection, type RunsOn, type SectionConfig, type SectionId,
 } from '../../../main/ole/core/sections'
 import { OleGoogleCalendar } from './OleGoogleCalendar'
@@ -413,17 +413,27 @@ type SectionTest = SectionTestResult | TranscriptionTestResult
  * or its own: OpenAI with a key or a command, or a Custom server's address with a key or a command), its model (two for
  * Transcription: live and saved), and a Test of what it resolves to.
  */
-export function SectionBlock({ id, api, providers, status, saveKey, patch, onProviders, disabled, platform = 'darwin' }: {
+export function SectionBlock({ id, api, providers, status, saveKey, patch, onProviders, disabled, platform = 'darwin', initiallyOpen = false }: {
   id: SectionId
   api: Pick<OleSettingsApi, 'sectionModels' | 'testSection' | 'testKeyCommand' | 'keyCommandStatus' | 'testOpenAI' | 'adoptOpenAI' | 'revertOpenAI'>
   providers: OleProviders; status?: SecretStatus; saveKey: (name: SecretName, value: string) => Promise<boolean>
   patch: (p: ProvidersPatch) => void; onProviders?: (p: OleProviders) => void; disabled: boolean; platform?: string
+  /** a shared section starts open (tests, and a page rendered once) */
+  initiallyOpen?: boolean
 }) {
   const cfg = providers.sections[id]
   const r: ResolvedSection = resolveSection(providers.sections, id)
   const shared = r.from !== id
   const remote = isRemote(r.runsOn)
   const targets = shareTargets(providers.sections, id)
+  // Prepare, or a section others share: no "Same as", and the reason in one line
+  const reason = noShareReason(providers.sections, id)
+  // said while the connection others share is being changed, before it is saved
+  const sharedNote = dependentsNote(providers.sections, id)
+  const [editing, setEditing] = useState(false)
+  useEffect(() => { if (!sharedNote) setEditing(false) }, [sharedNote])
+  // any change to where it runs, the address, the key or the command (not a model: each section has its own)
+  const edited = (e: { target: unknown }) => { const el = e.target as { id?: string } | null; if (sharedNote && !/model$/.test(el?.id ?? '')) setEditing(true) }
   const [models, setModels] = useState<OpenAIModelList | null>(null)
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<SectionTest | null>(null)
@@ -450,16 +460,46 @@ export function SectionBlock({ id, api, providers, status, saveKey, patch, onPro
   const prefix = `ole-${id}`
   const transcription = id === 'transcription'
   const role = id === 'prepare' ? 'prepare' : id === 'notes' ? 'notes' : 'live'
+  // a section that shares another's connection starts as one summary row; opening it lasts while Settings is open
+  // (Transcription opens for a model Ole moved off a retiring one, #89, so the notice is seen)
+  const [opened, setOpened] = useState(() => initiallyOpen || (id === 'transcription' && !!providers.transcribeModelSwitched))
+  const [keyProblem, setKeyProblem] = useState<string | null>(null)
+  // the shared connection's own trouble (its command failing, its server refusing the key) is told here too
+  useEffect(() => {
+    setKeyProblem(null)
+    if (!shared || !remote || !api.keyCommandStatus) return
+    let on = true
+    const load = () => void api.keyCommandStatus!(id).then(k => { if (on) setKeyProblem(k.problem ?? (k.state === 'failed' ? (k.error ?? "Couldn't get a key from your command") : null)) }, () => {})
+    load()
+    const every = setInterval(load, 10_000)
+    return () => { on = false; clearInterval(every) }
+  }, [id, shared, remote, r.from, r.keySource, r.keyCommand])
+  const problem = sectionProblem({ section: id, keyProblem, models, model: cfg.model, liveModel: transcription && providers.openaiStreaming ? cfg.liveModel : '', result })
+  // an error opens the section while it lasts; closed on it, it stays closed with the status line on the summary row
+  const [closedOn, setClosedOn] = useState('')
+  const open = sectionOpen(shared, opened, problem, closedOn)
+  const toggle = () => { if (open) { setOpened(false); setClosedOn(problem) } else setOpened(true) }
+  const head = shared ? <SharedSummaryRow id={id} summary={sharedSummary(providers, id)} open={open} problem={problem} onToggle={toggle} /> : null
   return <>
-    <h3 className="settings-section-heading" id={`${prefix}-heading`}>{SECTION_TITLES[id]}</h3>
-    <div data-testid={`ole-section-${id}`} className="settings-group" role="group" aria-labelledby={`${prefix}-heading`}>
+    {!shared && <h3 className="settings-section-heading" id={`${prefix}-heading`}>{SECTION_TITLES[id]}</h3>}
+    <div data-testid={`ole-section-${id}`} data-collapsed={!open} className="settings-group" role="group" {...(shared ? { 'aria-label': SECTION_TITLES[id], style: { marginTop: 12 } } : { 'aria-labelledby': `${prefix}-heading` })} onChangeCapture={edited}>
+      {head}
+      {open && <>
       <div className="settings-row"><p data-testid={`${prefix}-description`} className="settings-description">{SECTION_DESCRIPTIONS[id]}</p></div>
       <ChoiceRow id={`${prefix}-runs-on`} label="Runs on" value={r.runsOn} disabled={disabled} choices={runsOnChoices(id, platform)}
         description={r.runsOn === 'local' ? (transcription ? `The speech model on ${thisComputer(platform).toLowerCase()}: private and free.` : `The notes model on ${thisComputer(platform).toLowerCase()}: private and free, slower${id === 'prepare' ? ', and only before a call' : ''}.`)
           : r.runsOn === 'off' ? (id === 'prepare' ? 'No briefing before calls, and your MCP servers are not used for it.' : 'No Right now cards or chat during calls. Ask outside calls runs on this computer.')
             : r.runsOn === 'custom' ? 'An OpenAI-compatible server you run.' : 'OpenAI, with your key.'}
         onChange={(v) => set({ runsOn: v })} />
-      {remote && (targets.length > 0 || shared) && <ChoiceRow id={`${prefix}-connection`} label="Connection" disabled={disabled}
+      {remote && !shared && reason && <div className="settings-row">
+        <div className="settings-row-copy">
+          <p className="settings-label">Connection</p>
+          <p data-testid={`${prefix}-connection-reason`} className="settings-description">{reason}</p>
+        </div>
+        <span data-testid={`${prefix}-connection-own`} className="settings-description">Its own</span>
+      </div>}
+      {remote && editing && sharedNote && <div className="settings-row"><p data-testid={`${prefix}-dependents-note`} role="status" className="settings-description">{sharedNote}</p></div>}
+      {remote && !reason && (targets.length > 0 || shared) && <ChoiceRow id={`${prefix}-connection`} label="Connection" disabled={disabled}
         value={shared ? r.from : ''} choices={[...(shared && !targets.includes(r.from) ? [[r.from, `Same as ${SECTION_TITLES[r.from]}`] as [string, string]] : []), ...targets.map(t => [t, `Same as ${SECTION_TITLES[t]}`] as [string, string]), ['', 'Its own']]}
         description={shared ? 'Shares where it runs, the address and the key or command. The model below is its own.' : 'Its own place to run and its own key or command.'}
         extra={shared ? <p data-testid={`${prefix}-shared`} className="settings-description" style={{ marginTop: 4, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }}>{connectionSummary(r, thisComputer(platform))}</p> : undefined}
@@ -510,8 +550,55 @@ export function SectionBlock({ id, api, providers, status, saveKey, patch, onPro
         </div>
         <button data-testid={`${prefix}-test`} className="workspace-button" disabled={testing || disabled || !api.testSection} onClick={() => void run()}>{testing ? 'Testing…' : 'Test'}</button>
       </div>}
+      </>}
     </div>
   </>
+}
+
+/** a shared section's summary row, a disclosure button; a problem's status line shows on it open or closed */
+export function SharedSummaryRow({ id, summary, open, problem, onToggle }: { id: SectionId; summary: string; open: boolean; problem: string; onToggle: () => void }) {
+  return <button type="button" data-testid={`ole-${id}-summary`} aria-expanded={open} onClick={onToggle} className="settings-row settings-disclosure">
+    <span className="settings-row-copy">
+      <span data-testid={`ole-${id}-summary-text`} className="settings-label block">{summary}</span>
+      {problem && <span data-testid={`ole-${id}-status`} role="alert" className="settings-description block" style={{ color: '#ff6b6b' }}>{problem}</span>}
+    </span>
+    <span className="settings-row-arrow"><ChevronDown size={16} aria-hidden="true" /></span>
+  </button>
+}
+
+/**
+ * whether a section shows its rows: always with a connection of its own; one that shares another's when opened, or
+ * while it has a problem the person hasn't closed it on
+ */
+export const sectionOpen = (shared: boolean, opened: boolean, problem = '', closedOn = ''): boolean => !shared || opened || (!!problem && problem !== closedOn)
+
+/** a model as a summary shows it: the server's own when none is picked there, else the default OpenAI uses */
+const summaryModel = (r: ResolvedSection, which: 'model' | 'liveModel') => { const m = modelFor(r, which); return m === 'default' && r.runsOn === 'custom' && !r[which].trim() ? 'Server default' : m }
+
+/** a shared section's one row: "Live · Same as Prepare · gpt-5.6-luna", Transcription with its live and saved models */
+export function sharedSummary(p: OleProviders, id: SectionId): string {
+  const r = resolveSection(p.sections, id)
+  const models = id === 'transcription'
+    ? (p.openaiStreaming ? `${summaryModel(r, 'liveModel')} / ${summaryModel(r, 'model')}` : summaryModel(r, 'model'))
+    : summaryModel(r, 'model')
+  return `${SECTION_TITLES[id]} · Same as ${SECTION_TITLES[r.from]} · ${models}`
+}
+
+/**
+ * What is wrong with a section now, or '' when nothing is: its connection's command failing or its key refused, the
+ * model list not loading, a model the key can't use, or a failed Test. A shared section says it on its summary row
+ */
+export function sectionProblem(o: { section: SectionId; keyProblem: string | null; models: OpenAIModelList | null; model: string; liveModel: string; result: SectionTest | null }): string {
+  if (o.keyProblem) return o.keyProblem
+  if (o.models && !o.models.ok) return o.models.error ?? "Couldn't load the model list"
+  if (o.models?.ok) {
+    const missing = (m: string, list: readonly string[] | undefined) => !!m && !!list?.length && !list.includes(m)
+    const transcription = o.section === 'transcription'
+    if (missing(o.model, transcription ? o.models.transcribe : o.models.chat)) return `${o.model} isn't available to this key`
+    if (transcription && missing(o.liveModel, o.models.realtime)) return `${o.liveModel} isn't available to this key`
+  }
+  if (o.result && !o.result.ok) return 'text' in o.result && o.result.text ? o.result.text : 'Test failed'
+  return ''
 }
 
 /** the saved transcription model was retiring and Ole moved it (#89): said once, until dismissed */
@@ -723,7 +810,7 @@ export function OleServers({ api, initialServers, initialStatus, initialSpeed, n
 /** with Prepare and Live both off, Ole never calls the MCP servers (#11) */
 const serversUnused = (p: OleProviders) => resolveSection(p.sections, 'prepare').runsOn === 'off' && resolveSection(p.sections, 'live').runsOn === 'off'
 
-export function OleSettings({ api, initialProviders, initialStatus, initialServers, initialSpeed }: { api: OleSettingsApi; initialProviders?: OleProviders; initialStatus?: SecretStatus; initialServers?: McpServerConfig[]; initialSpeed?: ServerSpeeds }) {
+export function OleSettings({ api, initialProviders, initialStatus, initialServers, initialSpeed, initialOpen = [] }: { api: OleSettingsApi; initialProviders?: OleProviders; initialStatus?: SecretStatus; initialServers?: McpServerConfig[]; initialSpeed?: ServerSpeeds; initialOpen?: readonly SectionId[] }) {
   // this computer's own words (#183): `os` is the platform the app runs as (test mode can pretend), `platform` the real one
   const platform = (typeof window !== 'undefined' && (window.yogurt?.os ?? window.yogurt?.platform)) || 'darwin'
   const [providers, setProviders] = useState<OleProviders | undefined>(initialProviders)
@@ -751,7 +838,7 @@ export function OleSettings({ api, initialProviders, initialStatus, initialServe
       {/* where each part runs (0.1.6): Prepare, Live, Notes, Transcription, each with its connection, model and Test */}
       <div data-testid="ole-settings">
         {providers
-          ? SECTION_IDS.map(id => <SectionBlock key={id} id={id} api={api} providers={providers} status={status} saveKey={saveKey} patch={patch} onProviders={setProviders} disabled={off} platform={platform} />)
+          ? SECTION_IDS.map(id => <SectionBlock key={id} id={id} api={api} providers={providers} status={status} saveKey={saveKey} patch={patch} onProviders={setProviders} disabled={off} platform={platform} initiallyOpen={initialOpen.includes(id)} />)
           : <div className="settings-group"><div className="settings-row"><p className="settings-description">Loading…</p></div></div>}
       </div>
       <h3 className="settings-section-heading">Calls</h3>
