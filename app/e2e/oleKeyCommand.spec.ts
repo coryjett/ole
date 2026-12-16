@@ -5,6 +5,9 @@ import { join } from 'node:path'
 import { openFromCorner } from './cornerNavigation'
 import { CARD_TEXT, fakeServerSettings, launchOle, record, startFakeServer, SUMMARY_TEXT, type FakeServer } from './oleFakes'
 
+// Runs on names this computer by platform: "This Mac", else "This computer"
+const THIS_COMPUTER = (process.env.YOGURT_FAKE_PLATFORM ?? process.platform) === 'darwin' ? 'This Mac' : 'This computer'
+
 // Ole: the Custom server's key from a command (core/keyCommand.ts). A small script stands in for a helper that prints a
 // fresh key on each run; the fake model server must see that key as the bearer on the calls that make the cards.
 const helper = join(import.meta.dirname, 'fixtures/keyHelper.cjs')
@@ -136,13 +139,13 @@ test('@everywhere sections: Prepare on a Custom server with a command, Live and 
     await expect(page.getByTestId('ole-transcription-summary')).toHaveCount(0)
     // one Runs on menu (rc.7): Prepare is the base, its own places only, and says who shares it; no Connection rows
     const server1 = /Custom server \(127\.0\.0\.1:\d+\/v1\)/
-    await expect(page.getByTestId('ole-prepare-runs-on').locator('option')).toHaveText(['OpenAI', 'Custom server', 'This Mac', 'Off'])
+    await expect(page.getByTestId('ole-prepare-runs-on').locator('option')).toHaveText(['OpenAI', 'Custom server', THIS_COMPUTER, 'Off'])
     await expect(page.getByTestId('ole-prepare-runs-on')).toHaveValue('custom')
     await expect(page.getByTestId('ole-prepare-runs-on-reason')).toHaveText('Live and Notes share this connection.')
     for (const id of ['prepare', 'live', 'notes', 'transcription']) await expect(page.getByTestId(`ole-${id}-connection`)).toHaveCount(0)
     // Transcription: "Same as Prepare" with Prepare's server, then its own places; its own OpenAI is chosen
     const tOptions = page.getByTestId('ole-transcription-runs-on').locator('option')
-    await expect(tOptions).toHaveText([new RegExp(`^Same connection as Prepare · ${server1.source}$`), 'OpenAI', 'Custom server', 'This Mac'])
+    await expect(tOptions).toHaveText([new RegExp(`^Same connection as Prepare · ${server1.source}$`), 'OpenAI', 'Custom server', THIS_COMPUTER])
     await expect(page.getByTestId('ole-transcription-runs-on')).toHaveValue('openai')
     await expect(page.getByTestId('ole-key-openai-transcription-status')).toContainText('Using the key saved for Prepare')
     const shots = process.env.OLE_RUNSON_SHOTS

@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchOle } from './oleFakes'
 
+// Runs on names this computer by platform: "This Mac", else "This computer"
+const THIS_COMPUTER = (process.env.YOGURT_FAKE_PLATFORM ?? process.platform) === 'darwin' ? 'This Mac' : 'This computer'
+
 // Ole (#180): Settings' Ole sections open and save: Prepare, Live, Notes and Transcription (0.1.6), Google Calendar (not
 // connected; the test build has no built-in client), MCP servers and Terms.
 test('@everywhere Settings shows the four sections, Google Calendar, MCP servers and Terms, and a term is saved', async () => {
@@ -25,7 +28,7 @@ test('@everywhere Settings shows the four sections, Google Calendar, MCP servers
     expect([...tops].sort((a, b) => a - b)).toEqual(tops)
     // a new install: Prepare on OpenAI with its own key, Live the same as Prepare
     await expect(page.getByTestId('ole-prepare-runs-on')).toHaveValue('openai')
-    await expect(page.getByTestId('ole-prepare-runs-on').locator('option')).toHaveText(['OpenAI', 'Custom server', 'This Mac', 'Off'])
+    await expect(page.getByTestId('ole-prepare-runs-on').locator('option')).toHaveText(['OpenAI', 'Custom server', THIS_COMPUTER, 'Off'])
     // Live shares Prepare's: one row with its menu at the top once opened, "Same connection as Prepare · OpenAI" then its own places
     const live = page.getByTestId('ole-live-summary')
     await expect(page.getByTestId('ole-live-summary-text')).toContainText('Live · Same connection as Prepare')
