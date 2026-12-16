@@ -96,6 +96,7 @@ export const BULLETS_SYSTEM = [
   'Never restate, summarise or comment on what is being said in the call; the user just heard it. "Transcript" is never a source.',
   'A bullet states a fact from a record: what was asked, decided or promised, a number, a date, a status. A record\'s title or name alone (a past call\'s title and date, a document\'s name) is never a bullet; when a past call or record matters, say what in it matters now.',
   'Scheduling and availability from other calls (a hard stop, someone being out, a reschedule, time zones, meeting times) are never bullets.',
+  'An email\'s reply header ("On <date> <name> wrote:", "From: ... Sent: ..."), a quoted line ("> ...") and an email address are never a bullet or part of one; say what the message itself says.',
   'Write the fact as a whole short line; never copy an excerpt that a search cut mid-sentence, and never start or end a bullet with "...".',
   'Every bullet must cite the record its fact came from, the way the prepared context or the tool result names it, for example "ticket #4821", "call notes, 12 Nov", "issue #412" or "product docs". Copy the source the prepared context gives for that fact. A section heading of the prepared context (such as "Who" or "Open items"), "prepared context" and a bare tool name are never sources. With no real source, give no bullet. Never invent facts.',
   'Never repeat or rephrase an earlier bullet.',
@@ -324,9 +325,10 @@ export function parseBulletItem(item: unknown): ParsedBullet | null {
   if (!text || !source) return null
   // backstop for a wordy model: a bullet is a headline (#40)
   // a search's cut excerpt copied as it was ("...named (e.g., Acme...") reads whole (0.1.6)
-  const short = clip(wholeLine(text), BULLET_MAX)
+  // HTML entities a tool result held ("&lt;", "&#39;") read as their characters (rc.8)
+  const short = clip(wholeLine(decodeEntities(text)), BULLET_MAX)
   const heard = typeof o.heard === 'string' ? clip(o.heard.trim().replace(/^["“]|["”]$/g, ''), 100) : ''
-  const quote = typeof o.quote === 'string' ? clip(wholeLine(o.quote.trim().replace(/^["“]|["”]$/g, '')), 160) : ''
+  const quote = typeof o.quote === 'string' ? clip(wholeLine(decodeEntities(o.quote.trim()).replace(/^["“]|["”]$/g, '')), 160) : ''
   const url = typeof o.url === 'string' && /^https:\/\/[^\s"<>]{3,500}$/.test(o.url.trim()) ? o.url.trim() : ''
   // a card's type only on an actionable bullet, and only one Ole knows (#198)
   const rawType = typeof o.type === 'string' ? o.type.trim().toLowerCase() : ''
@@ -446,6 +448,7 @@ export function restatesCall(text: string, spoken: string): boolean {
 import { callKey } from './callKey'
 import { trimDangling, wholeLine } from './wholeText'
 import { isLogistics, titleOnly, titlesIn } from './cardFilter'
+import { decodeEntities, isMailNoise, withoutEmails } from './emailText'
 export { callKey }
 
 /**
@@ -602,14 +605,19 @@ export function askedNow(heard: string | undefined, lines: readonly TranscriptLi
   return !heard || asked.some(l => overlap(heard, l.text) >= EXCERPT_MATCH)
 }
 
-/** why a card was dropped before it showed (0.1.6): only a record's title, or only scheduling from another call */
-export type CardDrop = 'title' | 'logistics'
+/**
+ * why a card was dropped before it showed (0.1.6): only a record's title, or only scheduling from another call; email
+ * (rc.8), only an email's reply header, a quoted line or an address
+ */
+export type CardDrop = 'title' | 'logistics' | 'email'
 
 /**
  * A card that states no fact (0.1.6, cardFilter.ts), or null to keep it: its text is only a record's title or name from
- * the lookups' results (or a bare "Title (date)" while one listed records), or only scheduling and availability
+ * the lookups' results (or a bare "Title (date)" while one listed records), or only scheduling and availability, or
+ * (rc.8, emailText.ts) only an email's reply header, a quoted line, header fields or an address
  */
 export function cardDrop(text: string, results: readonly string[]): CardDrop | null {
+  if (isMailNoise(text)) return 'email'
   if (isLogistics(text)) return 'logistics'
   return titleOnly(text, titlesIn(results)) ? 'title' : null
 }
@@ -821,7 +829,7 @@ export function createBulletsEngine(opts: {
         { role: 'user', content: `Card: ${b.text}\nIts source: ${b.source}\n\nThe lookup's result:\n${late.slice(0, 8000)}` },
       ], response_format: { type: 'json_object' } })
       const parsed = JSON.parse((reply.content ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) as { detail?: unknown }
-      const detail = typeof parsed?.detail === 'string' ? clip(wholeLine(parsed.detail), DETAIL_MAX) : ''
+      const detail = typeof parsed?.detail === 'string' ? clip(wholeLine(withoutEmails(decodeEntities(parsed.detail))), DETAIL_MAX) : ''
       // a detail is only kept when its words come from the result, never the model's own (#39)
       return detail && overlap(detail, late) >= DETAIL_MATCH ? detail : null
     } catch { return null }
@@ -907,6 +915,8 @@ export function createBulletsEngine(opts: {
         const looked = messages.filter(m => m.role === 'tool').map(m => m.content ?? '')
         const drop = cardDrop(b.text, [...looked, ...results.values(), localRecordsText(opts.context()?.local)])
         if (drop) { try { opts.onDrop?.(drop, b.text) } catch { /* counting never breaks a turn */ } return }
+        // an email address in what is left is noise (rc.8): taken out of the card's text
+        const text = withoutEmails(b.text)
         // the excerpts are checked against what Ole actually has; one that doesn't match is left out, never shown (#39)
         const sources = `${contextMaterial(opts.context())}\n${looked.join('\n')}`
         const spoken = recentWindow(lines, windowMs).map(l => l.text).join(' ')
@@ -925,7 +935,7 @@ export function createBulletsEngine(opts: {
         const card = !!b.act && !restatesCall(b.text, spoken)
         // They just asked only for a question heard in this turn's lines (0.1.6); else the card is worth saying
         const type = b.type === 'asked' && !askedNow(heard, part) ? 'say' : b.type
-        fresh.push(correctBullet({ id: `b${++seq}`, text: b.text, source, at: now(), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(card ? { act: true as const } : {}), ...(card && type ? { type } : {}), ...(lates.length ? { slow: true as const } : {}) }, opts.corrections?.() ?? []))
+        fresh.push(correctBullet({ id: `b${++seq}`, text, source, at: now(), ...(heard ? { heard } : {}), ...(quote ? { quote } : {}), ...(url ? { url } : {}), ...(card ? { act: true as const } : {}), ...(card && type ? { type } : {}), ...(lates.length ? { slow: true as const } : {}) }, opts.corrections?.() ?? []))
       }
       /** this turn's bullets on top, in the model's order; a pin or rating made meanwhile is kept */
       const show = () => {

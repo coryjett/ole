@@ -287,7 +287,7 @@ export type ReplayOptions = {
   /** where each card's time went (scripts/ole-replay.mjs --breakdown): every turn and every Right now card, numbers only */
   trace?: (e: ReplayTrace) => void
   /** a card dropped before it showed (0.1.6), with its text: for a person judging the filters on their own calls, never printed by the report */
-  onDrop?: (kind: 'title' | 'logistics', text: string) => void
+  onDrop?: (kind: 'title' | 'logistics' | 'email', text: string) => void
 }
 
 /** the line a card is about, as the trace sees it: when it was said and reached Ole, early or final, whose, how long */

@@ -178,9 +178,10 @@ export type OleCallTiming = {
     stale?: number; full?: number; dropped?: number; rate?: number; duplicate?: number }
   /**
    * cards dropped before they showed (0.1.6): titles, only a record's title or name; logistics, only scheduling and
-   * availability from another call. Absent when none was, and on calls saved before
+   * availability from another call; emails (rc.8), only an email's reply header, a quoted line or an address, left
+   * out when none was. Absent when no card was dropped, and on calls saved before
    */
-  dropped?: { titles: number; logistics: number }
+  dropped?: { titles: number; logistics: number; emails?: number }
 };
 
 /** a tool offered to the model: name is the OpenAI function name (`<serverId>__<tool>`, [A-Za-z0-9_-], max 64) */
