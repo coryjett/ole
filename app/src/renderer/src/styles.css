@@ -1166,11 +1166,11 @@ html:not(.widget) button:focus-visible, html:not(.widget) input:focus-visible { 
 .ole-call-card { padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--float); }
 .ole-mark { flex:none;width:12px;text-align:center;color:var(--muted);font-weight:600; }
 .ole-who { display:inline-block;margin-right:2px;padding:0 6px;border-radius:4px;background:var(--control-hover);font-size:11px;font-weight:600;line-height:18px; }
-/* Ole 0.1.6: a new item on the Live tab or in Right now: a soft accent wash fading over 8 s (instant and plain with reduced motion), a dot until it is seen, "N new" in its header */
+/* Ole 0.1.6: a new item on the Live tab or in Right now: a soft accent wash fading over 20 s (instant and plain with reduced motion), a dot until it is seen (hovered, or on screen with the window focused), "N new" in its header */
 @keyframes ole-new-fade { from { background-color:var(--accent-soft); } to { background-color:var(--ole-new-rest,transparent); } }
 .ole-new-host:not(.ole-now-card) { position:relative;margin:0 -4px;padding:0 4px;border-radius:4px; }
 .ole-now-card.ole-new-host { --ole-new-rest:var(--float); }
-[data-new-item=fresh] { animation:ole-new-fade 8s ease-out forwards; }
+[data-new-item=fresh] { animation:ole-new-fade 20s ease-out forwards; }
 @media (prefers-reduced-motion:reduce) { [data-new-item=fresh] { animation:none;background-color:var(--accent-soft); } }
 .ole-new-dot { flex:none;display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);align-self:center; }
 .ole-new-dot-corner { position:absolute;top:8px;right:8px; }

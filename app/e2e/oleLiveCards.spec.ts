@@ -43,9 +43,20 @@ const watchMarks = (page: Page) => page.evaluate(() => {
 })
 const marks = (page: Page) => page.evaluate(() => (window as unknown as { __marks: string[] }).__marks)
 
-// Ole 0.1.6: a card or a Live tab item that arrives during the call gets a fading highlight and a dot; the dot clears
-// once it has been on screen about a second; scrolled down, Right now says how many new cards wait above.
-test('@everywhere new cards and new Live tab items are marked, and the marks clear once seen', async () => {
+/**
+ * Whether Ole's window counts as looked at: the test window may or may not have the OS focus, so the renderer's
+ * document.hasFocus and visibilityState are set here and a focus or blur event tells the marks
+ */
+const setLooking = (page: Page, on: boolean) => page.evaluate(v => {
+  Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => v })
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+  window.dispatchEvent(new Event(v ? 'focus' : 'blur'))
+}, on)
+
+// Ole 0.1.6: a card or a Live tab item that arrives during the call gets a fading highlight and a dot. Beside the call,
+// the window visible but not focused, the dots stay and the headers count them; once Ole has focus the items on
+// screen are seen within about a second; scrolled down, Right now says how many new cards wait above.
+test('@everywhere new cards and new Live tab items are marked, kept while Ole is not focused, and clear once it is', async () => {
   test.setTimeout(150_000)
   const server = await startFakeServer({ manyCards: true, nutshell: true })
   server.cardTurns = 1
@@ -57,31 +68,43 @@ test('@everywhere new cards and new Live tab items are marked, and the marks cle
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(900)
     const toggle = page.locator('#home-agenda-toggle')
     if (await toggle.count() && (await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click()
+    // the window sits beside the call: on screen, not focused
+    await setLooking(page, false)
     await record(page)
+    // the pointer off the items, so no hover marks one seen
+    await page.mouse.move(1, 1)
     await expect(page.getByTestId('ole-nutshell')).toBeVisible({ timeout: 20_000 })
     await watchMarks(page)
+    expect(await page.evaluate(() => document.hasFocus())).toBe(false)
     // a narrow note: the cards sit in the dock under the Live tab, which scrolls after three of them
     const column = page.getByTestId('ole-ask-dock')
     await expect(column).toBeVisible({ timeout: 20_000 })
 
-    // the first cards arrive after the panel rendered: each is new, marked, then seen on screen (the next turn waits)
+    // the first cards arrive after the panel rendered: each is new and marked (the next turn waits)
     await expect.poll(() => column.getByTestId('ole-card').count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(3)
     await expect.poll(async () => (await marks(page)).filter(m => m === 'dot:ole-card').length).toBeGreaterThanOrEqual(1)
     expect(await marks(page)).toContain('fresh:ole-card')
-    // the cards on screen are seen within about a second of showing; none of them keeps its dot
     const top = column.getByTestId('ole-card').first()
-    await expect(top.getByTestId('ole-new-dot')).toHaveCount(0, { timeout: 10_000 })
-    await expect(page.getByTestId('ole-now-new')).toHaveCount(0)
+    await expect(top.getByTestId('ole-new-dot')).toHaveCount(1)
 
-    // a new topic and record items on the Live tab: marked the same way, the tile's header counts them until seen
+    // a new topic and record items on the Live tab: marked the same way, the tile's header counts them
     const topic = page.getByTestId('ole-nutshell-topic').filter({ hasText: NUTSHELL.topic })
     await expect(topic).toBeVisible({ timeout: 60_000 })
     await expect(page.getByTestId('ole-nutshell-statement').filter({ hasText: NUTSHELL.statement })).toBeVisible({ timeout: 30_000 })
     await expect.poll(async () => (await marks(page)).filter(m => m === 'dot:ole-nutshell-topic').length).toBeGreaterThanOrEqual(1)
     expect(await marks(page)).toEqual(expect.arrayContaining(['fresh:ole-nutshell-topic', 'fresh:ole-nutshell-statement', 'dot:ole-nutshell-statement']))
+    // seconds on screen in a window that is not focused: every dot is still there, and the headers count them
     await topic.scrollIntoViewIfNeeded()
+    await expect(page.getByTestId('ole-nutshell-topics-new')).toHaveText(/^\d+ new$/)
+    await expect(topic.getByTestId('ole-new-dot')).toHaveCount(1)
+    await expect(top.getByTestId('ole-new-dot')).toHaveCount(1)
+
+    // the person comes back to Ole: what is on screen is seen within about a second
+    await setLooking(page, true)
     await expect(topic.getByTestId('ole-new-dot')).toHaveCount(0, { timeout: 10_000 })
     await expect(page.getByTestId('ole-nutshell-topics-new')).toHaveCount(0)
+    await expect(top.getByTestId('ole-new-dot')).toHaveCount(0, { timeout: 10_000 })
+    await expect(page.getByTestId('ole-now-new')).toHaveCount(0)
 
     // Right now (the dock) scrolled down: new cards land above, the header says so, and clicking it goes back to the top
     const list = page.getByTestId('ole-ask-above')
