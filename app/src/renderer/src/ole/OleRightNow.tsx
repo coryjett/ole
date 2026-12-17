@@ -3,8 +3,9 @@
 // only restates the call is never one, bullets.ts). At rest a card is its line and source; hover or focus shows Pin, Go
 // deeper and More (Helpful, Not helpful, Add note), and a pinned card keeps a small pin. Newest first;
 // each says how far into the call it came up; older cards scroll away, and anything pinned or noted is kept in the note.
-// A card that arrives during the call gets a fading highlight and a dot until it is seen; while the column is scrolled
-// down, the header says how many new ones wait above, and clicking it goes back to the top (0.1.6, OleNewItems.tsx).
+// A card that arrives during the call gets a fading highlight and a dot for at least 30 s and until it is seen; while
+// the column is scrolled down, the header says how many new ones wait above, and clicking it goes back to the top
+// (0.1.6, OleNewItems.tsx).
 import type { OleBullet, OleCardType } from '../../../main/ole/core/types'
 import { cardKind, rightNow } from '../../../main/ole/core/spotlight'
 import { ActionHost, BulletControls, NEW_MS, PinnedMark, SourceName } from './OleBullets'

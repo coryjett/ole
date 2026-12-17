@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { createAttention, createNewItems, createSeenWatch, NEW_FADE_MS, newChip, SEEN_AFTER_MS, SEEN_RATIO, textId } from '../../src/renderer/src/ole/oleNewTracker'
+import { createAttention, createNewItems, createSeenWatch, MIN_UNSEEN_MS, NEW_FADE_MS, newChip, SEEN_AFTER_MS, SEEN_RATIO, textId } from '../../src/renderer/src/ole/oleNewTracker'
 import { NEW_MS } from '../../src/renderer/src/ole/OleBullets'
 import { OleNutshell } from '../../src/renderer/src/ole/OleNutshell'
 import { OleRightNow } from '../../src/renderer/src/ole/OleRightNow'
@@ -32,8 +32,8 @@ describe('the new-item tracker', () => {
     expect(t.fresh('c', 1_000 + NEW_FADE_MS)).toBe(false)
     expect(t.nextFade(2_000)).toBe(1_000 + NEW_FADE_MS)
     expect(t.nextFade(1_000 + NEW_FADE_MS)).toBeNull()
-    expect(t.seen('c')).toBe(true)
-    expect(t.seen('c')).toBe(false)
+    expect(t.seen('c', 1_000 + MIN_UNSEEN_MS)).toBe(true)
+    expect(t.seen('c', 1_000 + MIN_UNSEEN_MS)).toBe(false)
     expect(t.count()).toBe(0)
     // seen stays seen however often the list renders
     t.update(['a', 'c'], 3_000)
@@ -46,10 +46,11 @@ describe('the new-item tracker', () => {
     t.update(['x', 'y', 'z'], 10)
     expect(t.count(['x', 'y'])).toBe(2)
     expect(t.count()).toBe(3)
-    expect(t.seenAll(['x', 'y'])).toBe(true)
+    const later = 10 + MIN_UNSEEN_MS
+    expect(t.seenAll(['x', 'y'], later)).toBe(true)
     expect(t.count()).toBe(1)
-    expect(t.seenAll()).toBe(true)
-    expect(t.seenAll()).toBe(false)
+    expect(t.seenAll(undefined, later)).toBe(true)
+    expect(t.seenAll(undefined, later)).toBe(false)
   })
 
   it('an item that leaves is no longer counted, and coming back does not make it new', () => {
@@ -179,11 +180,11 @@ describe('seen only once the person looks at Ole', () => {
     expect(told).toEqual([false, true])
   })
 
-  it('hover marks one item seen, whatever the focus, and leaves the others unseen', () => {
+  it('hover after the minimum marks one item seen, whatever the focus, and leaves the others unseen', () => {
     const t = createNewItems()
     t.update([], 0)
     t.update(['a', 'b'], 1)
-    expect(t.seen('a')).toBe(true)
+    expect(t.seen('a', 1 + MIN_UNSEEN_MS)).toBe(true)
     expect(t.unseen('a')).toBe(false)
     expect(t.unseen('b')).toBe(true)
     expect(t.count()).toBe(1)
@@ -217,5 +218,138 @@ describe('a panel that opens with items shows nothing new', () => {
     expect(html).toContain('Card b1')
     expect(html).not.toContain('ole-new-dot')
     expect(html).not.toContain('ole-now-new')
+  })
+})
+
+// the person often keeps Ole up and focused during a call: a dot lasts MIN_UNSEEN_MS whatever happens, then the rules above
+describe('a new item stays marked for at least 30 s', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  /** a list with one item 'a' arriving now, and a watch on it as useSeenOnView makes one */
+  const arrive = (looking: boolean) => {
+    const t = createNewItems()
+    t.update([], Date.now())
+    t.update(['a'], Date.now())
+    const seen = vi.fn(() => t.seen('a', Date.now()))
+    const w = createSeenWatch(seen, looking, (t.seenFrom('a') ?? 0) - Date.now())
+    return { t, w, seen }
+  }
+
+  it('the minimum is 30 s; the wash still fades at 20 s', () => {
+    expect(MIN_UNSEEN_MS).toBe(30_000)
+    expect(NEW_FADE_MS).toBe(20_000)
+    const t = createNewItems()
+    t.update([], 0)
+    t.update(['a'], 100)
+    expect(t.seenFrom('a')).toBe(100 + MIN_UNSEEN_MS)
+    expect(t.seenFrom('nope')).toBeNull()
+    expect(t.fresh('a', 100 + NEW_FADE_MS)).toBe(false)
+    expect(t.unseen('a')).toBe(true)
+  })
+
+  it('a focused, on-screen item keeps its dot for 30 s, then clears about a second later, with no new event', () => {
+    vi.useFakeTimers()
+    const { t, w, seen } = arrive(true)
+    w.onScreen(true)
+    vi.advanceTimersByTime(MIN_UNSEEN_MS)
+    expect(seen).not.toHaveBeenCalled()
+    expect(t.unseen('a')).toBe(true)
+    expect(t.count()).toBe(1)
+    vi.advanceTimersByTime(SEEN_AFTER_MS - 1)
+    expect(t.unseen('a')).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(seen).toHaveBeenCalledTimes(1)
+    expect(t.unseen('a')).toBe(false)
+    expect(t.count()).toBe(0)
+  })
+
+  it('hover at 5 s does not clear it; hover after 30 s does', () => {
+    vi.useFakeTimers()
+    const { t } = arrive(false)
+    vi.advanceTimersByTime(5_000)
+    expect(t.seen('a', Date.now())).toBe(false)
+    expect(t.unseen('a')).toBe(true)
+    expect(t.count()).toBe(1)
+    vi.advanceTimersByTime(MIN_UNSEEN_MS - 5_000)
+    expect(t.seen('a', Date.now())).toBe(true)
+    expect(t.count()).toBe(0)
+  })
+
+  it('an unfocused window keeps the dot past 30 s', () => {
+    vi.useFakeTimers()
+    const { t, w, seen } = arrive(false)
+    w.onScreen(true)
+    vi.advanceTimersByTime(MIN_UNSEEN_MS * 3)
+    expect(seen).not.toHaveBeenCalled()
+    expect(t.unseen('a')).toBe(true)
+    expect(t.count()).toBe(1)
+  })
+
+  it('focus gained before 30 s does not clear it early; focus gained after 30 s clears it about a second later', () => {
+    vi.useFakeTimers()
+    const doc = new FakeDoc()
+    const win = new EventTarget()
+    const attention = createAttention(doc, win)
+    const t = createNewItems()
+    t.update([], Date.now())
+    t.update(['a', 'b'], Date.now())
+    const watch = (id: string) => {
+      const seen = vi.fn(() => t.seen(id, Date.now()))
+      const w = createSeenWatch(seen, attention.looking(), (t.seenFrom(id) ?? 0) - Date.now())
+      attention.subscribe(v => w.attention(v))
+      w.onScreen(true)
+      return seen
+    }
+    const a = watch('a')
+    vi.advanceTimersByTime(5_000)
+    // focus at 5 s, lost again at 10 s: nothing clears
+    focus(doc, win, true)
+    vi.advanceTimersByTime(5_000)
+    focus(doc, win, false)
+    expect(a).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(MIN_UNSEEN_MS)
+    expect(a).not.toHaveBeenCalled()
+    expect(t.count()).toBe(2)
+    // focus at 40 s: seen a second later
+    focus(doc, win, true)
+    vi.advanceTimersByTime(SEEN_AFTER_MS)
+    expect(a).toHaveBeenCalledTimes(1)
+    expect(t.unseen('a')).toBe(false)
+    // 'b' has no watch (off screen): still counted
+    expect(t.count()).toBe(1)
+  })
+
+  it('Show all clears only items older than 30 s; younger ones keep their dot and count, then clear once on screen and focused', () => {
+    vi.useFakeTimers()
+    const t = createNewItems()
+    t.update([], Date.now())
+    t.update(['old'], Date.now())
+    vi.advanceTimersByTime(MIN_UNSEEN_MS + 1_000)
+    t.update(['old', 'young'], Date.now())
+    vi.advanceTimersByTime(10_000)
+    expect(t.count(['old', 'young'])).toBe(2)
+    // Show all opened: the old one is seen, the young one (10 s) keeps its dot
+    expect(t.seenAll(['old', 'young'], Date.now())).toBe(true)
+    expect(t.unseen('old')).toBe(false)
+    expect(t.unseen('young')).toBe(true)
+    expect(t.count(['old', 'young'])).toBe(1)
+    // the open list shows it, in a focused window: seen a second after its 30 s
+    const seen = vi.fn(() => t.seen('young', Date.now()))
+    const w = createSeenWatch(seen, true, (t.seenFrom('young') ?? 0) - Date.now())
+    w.onScreen(true)
+    vi.advanceTimersByTime(MIN_UNSEEN_MS - 10_000)
+    expect(t.unseen('young')).toBe(true)
+    vi.advanceTimersByTime(SEEN_AFTER_MS)
+    expect(seen).toHaveBeenCalledTimes(1)
+    expect(t.count()).toBe(0)
+  })
+
+  it('a stopped watch never calls, even once its minimum is over', () => {
+    vi.useFakeTimers()
+    const { w, seen } = arrive(true)
+    w.onScreen(true)
+    w.stop()
+    vi.advanceTimersByTime(MIN_UNSEEN_MS * 2)
+    expect(seen).not.toHaveBeenCalled()
   })
 })

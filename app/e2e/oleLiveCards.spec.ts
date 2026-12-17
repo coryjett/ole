@@ -53,9 +53,13 @@ const setLooking = (page: Page, on: boolean) => page.evaluate(v => {
   window.dispatchEvent(new Event(v ? 'focus' : 'blur'))
 }, on)
 
+/** the least time a new item keeps its dot here: MIN_UNSEEN_MS is 30 s, shortened in fake mode so the spec need not wait */
+const MIN_UNSEEN_TEST_MS = 10_000
+
 // Ole 0.1.6: a card or a Live tab item that arrives during the call gets a fading highlight and a dot. Beside the call,
 // the window visible but not focused, the dots stay and the headers count them; once Ole has focus the items on
-// screen are seen within about a second; scrolled down, Right now says how many new cards wait above.
+// screen are seen about a second after their minimum (MIN_UNSEEN_MS, shortened here); a focused window keeps a new
+// card's dot until then; scrolled down, Right now says how many new cards wait above.
 test('@everywhere new cards and new Live tab items are marked, kept while Ole is not focused, and clear once it is', async () => {
   test.setTimeout(150_000)
   const server = await startFakeServer({ manyCards: true, nutshell: true })
@@ -70,6 +74,7 @@ test('@everywhere new cards and new Live tab items are marked, kept while Ole is
     if (await toggle.count() && (await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click()
     // the window sits beside the call: on screen, not focused
     await setLooking(page, false)
+    await page.evaluate(ms => { (window as unknown as { __oleMinUnseenMs: number }).__oleMinUnseenMs = ms }, MIN_UNSEEN_TEST_MS)
     await record(page)
     // the pointer off the items, so no hover marks one seen
     await page.mouse.move(1, 1)
@@ -99,11 +104,11 @@ test('@everywhere new cards and new Live tab items are marked, kept while Ole is
     await expect(topic.getByTestId('ole-new-dot')).toHaveCount(1)
     await expect(top.getByTestId('ole-new-dot')).toHaveCount(1)
 
-    // the person comes back to Ole: what is on screen is seen within about a second
+    // the person comes back to Ole: what is on screen is seen about a second after its minimum
     await setLooking(page, true)
-    await expect(topic.getByTestId('ole-new-dot')).toHaveCount(0, { timeout: 10_000 })
+    await expect(topic.getByTestId('ole-new-dot')).toHaveCount(0, { timeout: MIN_UNSEEN_TEST_MS + 10_000 })
     await expect(page.getByTestId('ole-nutshell-topics-new')).toHaveCount(0)
-    await expect(top.getByTestId('ole-new-dot')).toHaveCount(0, { timeout: 10_000 })
+    await expect(top.getByTestId('ole-new-dot')).toHaveCount(0, { timeout: MIN_UNSEEN_TEST_MS + 10_000 })
     await expect(page.getByTestId('ole-now-new')).toHaveCount(0)
 
     // Right now (the dock) scrolled down: new cards land above, the header says so, and clicking it goes back to the top
@@ -119,6 +124,11 @@ test('@everywhere new cards and new Live tab items are marked, kept while Ole is
     await chip.click()
     await expect.poll(() => list.evaluate(el => el.scrollTop), { timeout: 5_000 }).toBeLessThan(5)
     await expect(chip).toHaveCount(0, { timeout: 10_000 })
-    await expect(column.getByTestId('ole-card').first().getByTestId('ole-new-dot')).toHaveCount(0, { timeout: 10_000 })
+    // on screen in a focused window, the new card keeps its dot for its minimum, then it clears
+    const newest = column.getByTestId('ole-card').first().getByTestId('ole-new-dot')
+    await expect(newest).toHaveCount(1)
+    await page.waitForTimeout(1_500)
+    await expect(newest).toHaveCount(1)
+    await expect(newest).toHaveCount(0, { timeout: MIN_UNSEEN_TEST_MS + 10_000 })
   } finally { await app.close(); await server.close() }
 })

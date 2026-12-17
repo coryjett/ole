@@ -4,7 +4,8 @@
 // items with "Show all" so a long call never pushes Key statements off the screen; each item shows the call time it came
 // up (#261) when the record has one. Everything comes from the running record the summary keeps up to date about
 // every 30 s, so the page changes in place as the call goes. An item that arrives during the call gets a fading
-// highlight and a dot until it is seen, and its tile's header counts the unseen ones (0.1.6, OleNewItems.tsx).
+// highlight and a dot for at least 30 s and until it is seen, and its tile's header counts the unseen ones (0.1.6,
+// OleNewItems.tsx).
 import type { OleCommitment, OleStatement } from '../../../main/ole/core/types'
 import type { OleLiveState } from '../../../shared/types'
 import { timeOf } from '../../../main/ole/core/itemTimes'
@@ -122,7 +123,8 @@ export function OleNutshell({ state, expanded: initial }: { state: OleLiveState;
   // what arrived since the tab first showed for this call, per tile, by id (a topic's) or by its words (0.1.6)
   const ids = { topics: topics.map(t => t.id), decisions: decisions.map(textId), questions: questions.open.map(textId), statements: statements.map(statementId) }
   const fresh = { topics: useNewItems(ids.topics), decisions: useNewItems(ids.decisions), questions: useNewItems(ids.questions), statements: useNewItems(ids.statements) }
-  // opening Show all shows every item, so they count as seen
+  // opening Show all shows every item, so they count as seen, except those still within MIN_UNSEEN_MS: those keep their
+  // dot until it is over, then clear about a second later if on screen with the window focused (useSeenOnView)
   const toggle = (k: NutshellList) => () => {
     if (!expanded[k] && k !== 'answered') fresh[k].seenAll(ids[k])
     setExpanded(e => ({ ...e, [k]: !e[k] }))
