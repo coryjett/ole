@@ -39,6 +39,7 @@ export const USAGE_SCHEMA = {
     title_cards_dropped: 'int', logistics_cards_dropped: 'int', email_cards_dropped: 'int',
     assistant_mode: ['local', 'openai', 'custom'], chat_model: 'text', prepare_model: 'text', transcription_mode: ['local', 'openai', 'custom'], transcribe_model: 'text',
     notes_mode: ['local', 'openai', 'custom'], notes_model: 'text',
+    ask_followups_rewritten: 'int', ask_thread_turns: 'int', ask_reworks: 'int',
   },
   onboarding_step: { step: ONBOARDING_STEPS, outcome: ['done', 'skipped'] },
   error: { source: ERROR_SOURCES, error_class: 'text', message: 'text' },
@@ -116,11 +117,14 @@ function models(p: OleProviders) {
  * made any). Plus counts of the call's cards, ratings, pins, Go deeper and chat questions, the MCP servers and tools in
  * use, the call time to the first Right now card (null with none), how the briefing stood at the end, and the cards
  * dropped before they showed for stating no fact (a record's title alone, scheduling from another call; 0.1.6; an
- * email's reply header, quoted line or address, rc.8).
+ * email's reply header, quoted line or address, rc.8). And the call's chat (0.1.8): how many follow-ups were rewritten
+ * from it before their lookups, how many questions it held with an answer at the end, and how many answers were
+ * reworked from it ("shorten this").
  */
 export function callEnded(o: {
   durationMs: number; bullets: readonly OleBullet[]; timing: OleCallTiming | undefined; servers: number; tools: number; providers: OleProviders
   firstCardMs: number | null; goDeeper: number; asks: number; briefing: BriefingStatus
+  followupsRewritten?: number; threadTurns?: number; reworks?: number
 }): UsageEventOf<'call_ended'> {
   const c = o.timing?.cards, t = o.timing?.turns
   return {
@@ -135,6 +139,7 @@ export function callEnded(o: {
       briefing_status: (BRIEFING_STATUSES as readonly string[]).includes(o.briefing) ? o.briefing : 'none',
       title_cards_dropped: count(o.timing?.dropped?.titles), logistics_cards_dropped: count(o.timing?.dropped?.logistics), email_cards_dropped: count(o.timing?.dropped?.emails),
       ...models(o.providers),
+      ask_followups_rewritten: count(o.followupsRewritten), ask_thread_turns: count(o.threadTurns), ask_reworks: count(o.reworks),
     },
   }
 }

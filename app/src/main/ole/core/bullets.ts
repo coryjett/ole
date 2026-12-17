@@ -17,9 +17,10 @@ export type ChatMessage = { role: 'system' | 'user' | 'assistant' | 'tool'; cont
 /**
  * onDelta (#84): stream the answer, each content piece as it arrives. A ChatFn may ignore it and answer whole; the
  * reply it resolves with is the whole message either way. fast: a short live request that has to answer within
- * seconds (#198); the OpenAI chat sends reasoning_effort 'none' for it, tools or not.
+ * seconds (#198); the OpenAI chat sends reasoning_effort 'none' for it, tools or not. maxTokens (0.1.8): a cap on the
+ * reply, for a request whose answer is one short line (Ask's follow-up rewrite); a ChatFn may ignore it.
  */
-export type ChatFn = (req: { messages: ChatMessage[]; tools?: unknown[]; response_format?: unknown; onDelta?: (text: string) => void; signal?: AbortSignal; fast?: boolean }) => Promise<{ content: string | null; tool_calls?: ToolCall[] }>
+export type ChatFn = (req: { messages: ChatMessage[]; tools?: unknown[]; response_format?: unknown; onDelta?: (text: string) => void; signal?: AbortSignal; fast?: boolean; maxTokens?: number }) => Promise<{ content: string | null; tool_calls?: ToolCall[] }>
 /**
  * opts.signal: the caller stopped waiting (#122, Ask's Stop). opts.quick (#198): a lookup a card is waiting on (a fast
  * turn's, a proactive one's): the live lookup gives a server the shorter budget (QUICK_TIMEOUT_MS) before the late path
