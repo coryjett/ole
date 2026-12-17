@@ -45,7 +45,7 @@ describe('verify fails closed (#26)', () => {
   it('refuses to run without a 40-character signing identity', async () => {
     // @ts-expect-error a plain .mjs script
     const { verifyRelease } = await import('../../scripts/release-check.mjs')
-    expect(() => verifyRelease('coryjett/ole', 'v0.1.0', '')).toThrow(/signing identity/)
-    expect(() => verifyRelease('coryjett/ole', 'v0.1.0', 'abc')).toThrow(/signing identity/)
+    expect(() => verifyRelease('solo-io/ole', 'v0.1.0', '')).toThrow(/signing identity/)
+    expect(() => verifyRelease('solo-io/ole', 'v0.1.0', 'abc')).toThrow(/signing identity/)
   })
 })

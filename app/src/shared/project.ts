@@ -2,5 +2,5 @@
 export const projectWebsite = 'https://yogurt.so'
 export const projectRepository = 'https://github.com/FrigadeHQ/yogurt'
 /** Ole: where links that point people at the app go (About, Share, the corner menu), never Yogurt's */
-export const appWebsite = 'https://github.com/coryjett/ole'
-export const appRepository = 'https://github.com/coryjett/ole'
+export const appWebsite = 'https://github.com/solo-io/ole'
+export const appRepository = 'https://github.com/solo-io/ole'

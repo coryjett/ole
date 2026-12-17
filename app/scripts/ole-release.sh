@@ -1,17 +1,17 @@
 #!/bin/sh
-# Ole: build the locally signed Mac app and publish it to github.com/coryjett/ole, the feed installed copies
+# Ole: build the locally signed Mac app and publish it to github.com/solo-io/ole, the feed installed copies
 # update from (electron-builder.yml publish block). Safe by construction (#26):
 #   1. the version must be above every published release, or installed copies would never move to it;
 #   2. the build's own update files are checked before anything is uploaded;
 #   3. the release is created as a DRAFT, everything is uploaded, then downloaded again and verified
-#      (checksums, the "Ole Local" certificate installed copies trust, feed coryjett/ole, version);
+#      (checksums, the "Ole Local" certificate installed copies trust, feed solo-io/ole, version);
 #   4. only a verified draft is published; a failed check deletes the draft, so nothing half-made is ever public;
 #   5. the live feed is checked once more after publishing.
 # Bump "version" in app/package.json first. Needs the "Ole Local" code-signing identity in the login keychain
 # (see OLE.md, "The signing certificate"). Never delete the newest release: ship a higher version instead.
 set -e
 cd "$(dirname "$0")/.."
-REPO=coryjett/ole
+REPO=solo-io/ole
 VERSION=$(node -p "require('./package.json').version")
 TAG="v$VERSION"
 # a version like 0.1.0-alpha.1 is published as a GitHub pre-release

@@ -6,7 +6,7 @@ Design: `docs/superpowers/specs/2026-11-19-ole-design.md`. Plan: `docs/superpowe
 
 ## Install (alpha)
 
-Download the `.dmg` from the pre-releases at https://github.com/coryjett/ole/releases, drag Ole to Applications, open it. Then Settings > Ole: add your OpenAI key under Prepare (Live, Notes and Transcription use it, "Same connection as Prepare") and the MCP server URL and key.
+Download the `.dmg` from the pre-releases at https://github.com/solo-io/ole/releases, drag Ole to Applications, open it. Then Settings > Ole: add your OpenAI key under Prepare (Live, Notes and Transcription use it, "Same connection as Prepare") and the MCP server URL and key.
 
 New versions download in the background and macOS shows "Ole x is ready"; Settings > Updates has the restart button.
 
@@ -83,13 +83,13 @@ OLE_E2E_ALL=1 npx playwright test           # Yogurt's specs too
 ## Releasing
 
 1. Bump `version` in `app/package.json` (a pre-release like `0.1.0-alpha.2` publishes as a GitHub pre-release).
-2. `sh app/scripts/ole-release.sh` builds, signs with the "Ole Local" certificate, and publishes to `coryjett/ole`.
+2. `sh app/scripts/ole-release.sh` builds, signs with the "Ole Local" certificate, and publishes to `solo-io/ole`.
 
 Updates install only when the new build is signed by the same certificate as the installed one, so keep the "Ole Local" identity (login keychain) safe. Losing it means everyone reinstalls by hand.
 
 ## Releases and updates
 
-`sh app/scripts/ole-release.sh` is the only way to publish. It refuses a version that isn't above the newest release, creates the release as a **draft**, downloads it again and verifies it (checksums against `latest-mac.yml`, signed by the "Ole Local" certificate, update feed `coryjett/ole`, version), and only then publishes. A draft that fails is deleted, so a half-made release is never public.
+`sh app/scripts/ole-release.sh` is the only way to publish. It refuses a version that isn't above the newest release, creates the release as a **draft**, downloads it again and verifies it (checksums against `latest-mac.yml`, signed by the "Ole Local" certificate, update feed `solo-io/ole`, version), and only then publishes. A draft that fails is deleted, so a half-made release is never public.
 
 `sh app/scripts/ole-update-check.sh` checks what installed copies see right now (add `--full` to download and verify the newest release too). Run it after any change on the Releases page.
 
@@ -495,7 +495,7 @@ For scale: the Yogurt adapter is about 340 lines (`yogurt/` without the two tran
 Every change to a Yogurt-owned file is also recorded in [docs/UPSTREAM.md](docs/UPSTREAM.md), split into upstream candidates and Ole-only changes. A PR that touches a Yogurt file updates that ledger in the same PR.
 
 
-- `app/electron-builder.yml`: app id, names, usage strings, publish to `coryjett/ole`
+- `app/electron-builder.yml`: app id, names, usage strings, publish to `solo-io/ole`
 - `app/package.json`: productName, version
 - `app/src/shared/i18n.ts`: `t()` brands the message
 - `app/src/main/paths.ts`: data folder `Ole`

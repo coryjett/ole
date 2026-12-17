@@ -64,7 +64,7 @@ it('Later hides only this version for this app session without changing installa
 
 it('the feed for each platform is the file the updater reads, from the newest release', async () => {
   const { feedUrl } = await import('../src/main/updates')
-  expect(feedUrl('darwin')).toBe('https://github.com/coryjett/ole/releases/latest/download/latest-mac.yml')
-  expect(feedUrl('win32')).toBe('https://github.com/coryjett/ole/releases/latest/download/latest.yml')
-  expect(feedUrl('linux')).toBe('https://github.com/coryjett/ole/releases/latest/download/latest-linux.yml')
+  expect(feedUrl('darwin')).toBe('https://github.com/solo-io/ole/releases/latest/download/latest-mac.yml')
+  expect(feedUrl('win32')).toBe('https://github.com/solo-io/ole/releases/latest/download/latest.yml')
+  expect(feedUrl('linux')).toBe('https://github.com/solo-io/ole/releases/latest/download/latest-linux.yml')
 })

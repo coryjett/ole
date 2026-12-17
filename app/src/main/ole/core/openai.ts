@@ -23,7 +23,7 @@ export class OpenAIError extends Error {
 }
 
 /** some proxies in front of self-hosted servers block default client user agents (#17) */
-export const OLE_USER_AGENT = 'Ole (+https://github.com/coryjett/ole)'
+export const OLE_USER_AGENT = 'Ole (+https://github.com/solo-io/ole)'
 
 /**
  * Where a request's key comes from when it is not a fixed string (keyCommand.ts, providerKeys.ts): get() gives the key

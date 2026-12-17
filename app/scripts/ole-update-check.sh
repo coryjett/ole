@@ -1,5 +1,5 @@
 #!/bin/sh
-# Ole: is the update feed healthy? Read-only: checks that the newest release on coryjett/ole has a complete,
+# Ole: is the update feed healthy? Read-only: checks that the newest release on solo-io/ole has a complete,
 # consistent latest-mac.yml, so every installed copy can update to it (#26). Add --full to download the release and
 # verify checksums, signature and feed address too.
 set -e

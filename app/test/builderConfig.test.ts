@@ -70,7 +70,7 @@ it("sherpa-onnx's addon and libraries (telling speakers apart) are kept outside 
 it("Ole updates from its own release feed, never Yogurt's", () => {
   const publish = config.match(/^publish:\n((?:  .*\n)*)/m)?.[1] ?? ''
   expect(publish).toContain('provider: github')
-  expect(publish).toMatch(/^  owner: coryjett$/m)
+  expect(publish).toMatch(/^  owner: solo-io$/m)
   expect(publish).toMatch(/^  repo: ole$/m)
   expect(publish).not.toMatch(/frigadehq|yogurt/i)
 })
@@ -78,7 +78,7 @@ it("Ole updates from its own release feed, never Yogurt's", () => {
 it("Ole updates from its own release feed, never Yogurt's", () => {
   const publish = config.match(/^publish:\n((?:  .*\n)*)/m)?.[1] ?? ''
   expect(publish).toContain('provider: github')
-  expect(publish).toMatch(/^  owner: coryjett$/m)
+  expect(publish).toMatch(/^  owner: solo-io$/m)
   expect(publish).toMatch(/^  repo: ole$/m)
   expect(publish).not.toMatch(/frigadehq|yogurt/i)
 })

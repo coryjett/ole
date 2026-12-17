@@ -51,7 +51,7 @@ Ole brings the right context to a call, from whatever systems know your world. Y
 
 ## Install
 
-1. Download `Ole-mac-arm64.dmg` from the latest release on the [Releases page](https://github.com/coryjett/ole/releases).
+1. Download `Ole-mac-arm64.dmg` from the latest release on the [Releases page](https://github.com/solo-io/ole/releases).
 2. Drag Ole to Applications.
 3. Ole is not notarized by Apple, so the first open is blocked: open **System Settings > Privacy & Security** and click **Open Anyway** next to Ole.
 4. Allow the microphone, call audio and Accessibility when asked. Accessibility is how Ole reads speaker names from Zoom and Teams.

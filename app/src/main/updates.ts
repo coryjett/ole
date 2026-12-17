@@ -35,8 +35,8 @@ export function feedFile(platform: string): string {
 }
 
 /** The newest release's feed, as GitHub serves it: the same file, and the same download count, as the updater's own check. */
-// Ole: its own feed (coryjett/ole), never Yogurt's
-export const feedUrl = (platform: string): string => `https://github.com/coryjett/ole/releases/latest/download/${feedFile(platform)}`
+// Ole: its own feed (solo-io/ole), never Yogurt's
+export const feedUrl = (platform: string): string => `https://github.com/solo-io/ole/releases/latest/download/${feedFile(platform)}`
 
 /**
  * Installed copies update themselves from GitHub Releases (latest-mac.yml, latest.yml for the Windows installer,

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Ole: release and update-feed checks (#26). Installed copies update from the newest release on coryjett/ole by
+// Ole: release and update-feed checks (#26). Installed copies update from the newest release on solo-io/ole by
 // reading its latest-mac.yml; a release must be complete, match what was built, be signed by the same certificate as
-// the installed copies, point its feed at coryjett/ole, and be a higher version than the last one.
+// the installed copies, point its feed at solo-io/ole, and be a higher version than the last one.
 //
 //   node scripts/release-check.mjs newer <version> [repo]        exit 1 unless <version> is above every published release
 //   node scripts/release-check.mjs verify <tag> <identity-sha1> [repo]   download a (draft) release and check everything
@@ -12,7 +12,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const REPO = 'coryjett/ole'
+const REPO = 'solo-io/ole'
 
 /** semver order, pre-releases included: 0.1.0-alpha.9 < 0.1.0-alpha.10 < 0.1.0 */
 export function compareVersions(a, b) {
@@ -109,7 +109,7 @@ export function verifyRelease(repo, tag, identitySha1) {
         if (/cdhash/.test(req) && !/certificate leaf/.test(req)) problems.push('the app has an ad-hoc signature (installed copies would refuse the update)')
         if (!req.toLowerCase().includes(identitySha1.toLowerCase())) problems.push('the app is not signed by the expected certificate (installed copies would refuse the update)')
         const feed = readFileSync(join(appPath, 'Contents/Resources/app-update.yml'), 'utf8')
-        if (!/owner:\s*coryjett/.test(feed) || !/repo:\s*ole\s*$/m.test(feed) || /frigade|yogurt/i.test(feed)) problems.push('the app\'s update feed is not coryjett/ole')
+        if (!/owner:\s*solo-io/.test(feed) || !/repo:\s*ole\s*$/m.test(feed) || /frigade|yogurt/i.test(feed)) problems.push('the app\'s update feed is not solo-io/ole')
         const v = sh('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', join(appPath, 'Contents/Info.plist')]).trim()
         if (`v${v}` !== tag) problems.push(`the app says version ${v}, the release is ${tag}`)
       }
@@ -139,7 +139,7 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
   } else if (cmd === 'verify') {
     const problems = verifyRelease(c || REPO, a, b)
     if (problems.length) { console.error(`${a} failed verification:\n- ${problems.join('\n- ')}`); process.exit(1) }
-    console.log(`${a} verified: complete, matches its checksums, signed by the expected certificate, feed coryjett/ole`)
+    console.log(`${a} verified: complete, matches its checksums, signed by the expected certificate, feed solo-io/ole`)
   } else if (cmd === 'feed') {
     const { tag, problems } = feedHealth(a || REPO)
     if (problems.length) { console.error(`update feed (${tag}) has problems:\n- ${problems.join('\n- ')}`); process.exit(1) }

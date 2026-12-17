@@ -4,7 +4,7 @@
 
 ## Get started (10 minutes)
 
-1. **Download** `Ole-mac-arm64.dmg` from the [latest release](https://github.com/coryjett/ole/releases/latest) and drag Ole to Applications. Needs Apple silicon and macOS 14.4+.
+1. **Download** `Ole-mac-arm64.dmg` from the [latest release](https://github.com/solo-io/ole/releases/latest) and drag Ole to Applications. Needs Apple silicon and macOS 14.4+.
 2. **Open it once,** then **System Settings › Privacy & Security › Open Anyway** (the app isn't notarized yet).
 3. **Paste your OpenAI key** when asked. Roughly $1 to $2 per hour of calls.
 4. **Connect your calendar:** Settings › Ole › Google Calendar, or allow the Mac Calendar.
@@ -28,7 +28,7 @@
 
 **Needs:** a Mac with Apple silicon and macOS 14.4 or later.
 
-1. **Download** `Ole-mac-arm64.dmg` from the newest release at https://github.com/coryjett/ole/releases.
+1. **Download** `Ole-mac-arm64.dmg` from the newest release at https://github.com/solo-io/ole/releases.
 2. **Install:** open the DMG and drag Ole to Applications.
 3. **First launch is blocked** because the app is not notarized. Open Ole once, then go to **System Settings › Privacy & Security** and click **Open Anyway**.
    - **Older macOS:** Control-click Ole in Applications, choose **Open**, then **Open** again.

@@ -128,9 +128,9 @@ describe('fetchLatestFull', () => {
     expect(await fetchLatestFull('win32', get)).toBe('0.1.6')
     expect(await fetchLatestFull('linux', get)).toBe('0.1.6')
     expect(urls).toEqual([
-      'https://github.com/coryjett/ole/releases/latest/download/latest-mac.yml',
-      'https://github.com/coryjett/ole/releases/latest/download/latest.yml',
-      'https://github.com/coryjett/ole/releases/latest/download/latest-linux.yml',
+      'https://github.com/solo-io/ole/releases/latest/download/latest-mac.yml',
+      'https://github.com/solo-io/ole/releases/latest/download/latest.yml',
+      'https://github.com/solo-io/ole/releases/latest/download/latest-linux.yml',
     ])
   })
 
@@ -232,7 +232,7 @@ describe("electron-updater's GitHub provider", () => {
 
   // newest first, as GitHub's releases.atom lists them
   const atom = (tags: string[]) => `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">${tags
-    .map((t) => `<entry><id>${t}</id><title>${t}</title><link rel="alternate" type="text/html" href="https://github.com/coryjett/ole/releases/tag/${t}"/><content>notes</content></entry>`).join('')}</feed>`
+    .map((t) => `<entry><id>${t}</id><title>${t}</title><link rel="alternate" type="text/html" href="https://github.com/solo-io/ole/releases/tag/${t}"/><content>notes</content></entry>`).join('')}</feed>`
   const latest = async (o: { running: string; allowPrerelease: boolean; tags: string[]; full: string }) => {
     const executor = {
       request: async (opts: { path: string }) => {
@@ -243,7 +243,7 @@ describe("electron-updater's GitHub provider", () => {
         throw new Error('unexpected ' + opts.path)
       },
     }
-    const provider = new GitHubProvider({ provider: 'github', owner: 'coryjett', repo: 'ole' },
+    const provider = new GitHubProvider({ provider: 'github', owner: 'solo-io', repo: 'ole' },
       { allowPrerelease: o.allowPrerelease, currentVersion: semver.parse(o.running), channel: null },
       { executor, platform: 'darwin', isUseMultipleRangeRequest: false })
     return (await provider.getLatestVersion()).version
