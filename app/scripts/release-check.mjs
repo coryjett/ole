@@ -109,7 +109,7 @@ export function verifyRelease(repo, tag, identitySha1) {
         if (/cdhash/.test(req) && !/certificate leaf/.test(req)) problems.push('the app has an ad-hoc signature (installed copies would refuse the update)')
         if (!req.toLowerCase().includes(identitySha1.toLowerCase())) problems.push('the app is not signed by the expected certificate (installed copies would refuse the update)')
         const feed = readFileSync(join(appPath, 'Contents/Resources/app-update.yml'), 'utf8')
-        if (!/owner:\s*solo-io/.test(feed) || !/repo:\s*ole\s*$/m.test(feed) || /frigade|yogurt/i.test(feed)) problems.push('the app\'s update feed is not solo-io/ole')
+        if (!/^\s*owner:\s*['"]?solo-io['"]?\s*$/m.test(feed) || !/^\s*repo:\s*['"]?ole['"]?\s*$/m.test(feed) || /frigade|yogurt/i.test(feed)) problems.push('the app\'s update feed is not solo-io/ole')
         const v = sh('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', join(appPath, 'Contents/Info.plist')]).trim()
         if (`v${v}` !== tag) problems.push(`the app says version ${v}, the release is ${tag}`)
       }
