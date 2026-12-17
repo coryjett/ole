@@ -93,6 +93,8 @@ Updates install only when the new build is signed by the same certificate as the
 
 `sh app/scripts/ole-update-check.sh` checks what installed copies see right now (add `--full` to download and verify the newest release too). Run it after any change on the Releases page.
 
+**Pre-releases and the release after them:** a copy on a pre-release (`0.1.6-rc.9`) checks for the next pre-release on its own channel (`rc`), and before each check it reads the latest full release's feed (`latest-mac.yml` from GitHub's latest release). When that version is newer (`0.1.6`, `0.1.7`), the check leaves pre-releases out, so the copy moves to the full release (`prereleaseFor` in `main/updates.ts`). If the feed can't be read within 5 s, the check runs as before. electron-updater alone never offers a full release to a copy on an `rc` pre-release: it only takes entries on the same channel. Copies on 0.1.6-rc.9 or earlier don't have this yet; they receive it through the next `rc` pre-release.
+
 **A bad release:** never delete or edit the newest release; installed copies would have nothing valid to update to. Fix forward: bump the version and release again. Copies that took the bad one update to the fix on their next check.
 
 ### The signing certificate

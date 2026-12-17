@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, ipcMain, Notification, powerMonitor, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, ipcMain, net, Notification, powerMonitor, type IpcMainInvokeEvent } from 'electron'
 import type { AppUpdater } from 'electron-updater'
 import { t } from '../shared/i18n'
 import type { UpdateStatus } from '../shared/types'
@@ -54,6 +54,62 @@ export function updatesOn(o: { packaged: boolean; fake: boolean; profile: boolea
  */
 export const allowsPrerelease = (previewBuilds: boolean, version: string): boolean => previewBuilds || /-/.test(version)
 
+type Semver = { core: [number, number, number]; pre: string[] }
+const SEMVER = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/
+const parseSemver = (v: string): Semver | undefined => {
+  const m = SEMVER.exec(v.trim())
+  return m ? { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split('.') : [] } : undefined
+}
+
+/** Ole: semver precedence, a newer than b (0.1.6 is newer than 0.1.6-rc.9, rc.10 than rc.9); false when either isn't a version */
+export function newerVersion(a: string, b: string): boolean {
+  const x = parseSemver(a), y = parseSemver(b)
+  if (!x || !y) return false
+  for (let i = 0; i < 3; i++) if (x.core[i] !== y.core[i]) return x.core[i] > y.core[i]
+  // the same core: a release is newer than any of its pre-releases
+  if (!x.pre.length || !y.pre.length) return !x.pre.length && !!y.pre.length
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+    const p = x.pre[i], q = y.pre[i]
+    if (p === undefined || q === undefined) return q === undefined
+    if (p === q) continue
+    const pn = /^\d+$/.test(p), qn = /^\d+$/.test(q)
+    if (pn && qn) return Number(p) > Number(q)
+    if (pn !== qn) return qn // numbers sort before words
+    return p > q
+  }
+  return false
+}
+
+/** Ole: the version line of a latest*.yml feed ("version: 0.1.6"), or undefined when there is none */
+export function feedVersion(yml: string): string | undefined {
+  const m = /^version:[ \t]*(['"]?)([^'"\s#]+)\1[ \t]*(?:#.*)?$/m.exec(yml)
+  return m && parseSemver(m[2]) ? m[2] : undefined
+}
+
+/**
+ * Ole: the newest full release's version, read from its feed (feedUrl: GitHub's latest release, never a pre-release).
+ * Undefined when the fetch fails, times out or the feed has no version: the caller then keeps its usual behavior.
+ */
+export async function fetchLatestFull(platform: string, get: (url: string, init: RequestInit) => Promise<Response>, timeoutMs = 5_000): Promise<string | undefined> {
+  try {
+    const res = await get(feedUrl(platform), { signal: AbortSignal.timeout(timeoutMs), headers: { 'cache-control': 'no-cache' } })
+    return res.ok ? feedVersion(await res.text()) : undefined
+  } catch { return undefined }
+}
+
+/**
+ * Ole: allowPrerelease for one check. electron-updater's GitHub provider, on a pre-release like 0.1.6-rc.9 with
+ * pre-releases allowed, only takes releases on the same channel ("rc"), so it never offers the full release 0.1.6 that
+ * follows. So a running pre-release turns pre-releases off for the check whenever the latest full release (latestFull,
+ * undefined when unknown) is newer than it: the provider then reads GitHub's latest release and offers that. Otherwise
+ * it keeps allowsPrerelease (a pre-release moves on to the next one). A full release follows the setting: with Get
+ * preview builds on, the provider has no channel and takes the newest entry, pre-release or not.
+ */
+export function prereleaseFor(o: { previewBuilds: boolean; running: string; latestFull?: string }): boolean {
+  if (/-/.test(o.running) && o.latestFull && newerVersion(o.latestFull, o.running)) return false
+  return allowsPrerelease(o.previewBuilds, o.running)
+}
+
 /** Ole: the app's own page, ignoring its #hash: the dev server's index page while developing, the packaged index.html otherwise */
 export function isOwnPage(url: string, devUrl = process.env.ELECTRON_RENDERER_URL, file = pathToFileURL(join(__dirname, '../renderer/index.html')).toString()): boolean {
   try {
@@ -102,8 +158,10 @@ export function finishQuit(): void {
  * available: false in a build that never updates (see updatesOn); Settings then shows only the version.
  * DOES NOT WORK WHILE RECORDING.
  */
-export async function hookUpdates(d: { file: string; available: boolean; recording(): boolean; /** started by an AI app and not opened yet: no notification (#147) */ quiet?(): boolean; /** fake mode: a version already downloaded */ fake?: { version: string; restarted(): void }; /** tests */ now?(): number }): Promise<void> {
+export async function hookUpdates(d: { file: string; available: boolean; recording(): boolean; /** started by an AI app and not opened yet: no notification (#147) */ quiet?(): boolean; /** fake mode: a version already downloaded */ fake?: { version: string; restarted(): void }; /** tests */ now?(): number; /** Ole: tests; the latest full release's version, undefined when unknown */ latestFull?(): Promise<string | undefined> }): Promise<void> {
   const now = d.now ?? Date.now
+  // Ole: Electron's network, as the updater's own requests (the system proxy applies)
+  const latestFull = d.latestFull ?? (() => fetchLatestFull(process.platform, (url, init) => net.fetch(url, init)))
   let runningVersion = app.getVersion()
   let state: UpdateStatus['state'] = 'idle'
   let next: string | undefined, dismissedVersion: string | undefined
@@ -162,13 +220,20 @@ export async function hookUpdates(d: { file: string; available: boolean; recordi
   ipcMain.handle('updates:restart', (e) => fromOwnPage(e) && restart())
   // Ole: keeps checking after a version is ready, so a newer release replaces the one waiting (#101)
   // Ole: pre-releases as the setting and the running version say, read before every check; never a downgrade
+  // Ole: a running pre-release first asks for the latest full release (prereleaseFor), so 0.1.6-rc.9 reaches 0.1.6;
+  // a failed fetch checks as before. A full release checks right away, without the fetch
   const check = () => {
     if (d.fake || !updater) return
     const s = loadSettings(d.file)
     if (!autoUpdateOn(s)) return
-    updater.allowPrerelease = allowsPrerelease(previewBuildsOn(s), app.getVersion())
-    updater.allowDowngrade = false
-    updater.checkForUpdates().catch(() => {})
+    const u = updater, running = app.getVersion(), previewBuilds = previewBuildsOn(s)
+    const go = (full?: string) => {
+      u.allowPrerelease = prereleaseFor({ previewBuilds, running, latestFull: full })
+      u.allowDowngrade = false
+      u.checkForUpdates().catch(() => {})
+    }
+    if (!/-/.test(running)) return go()
+    latestFull().then(go, () => go())
   }
   controls = { status, check, restart }
   // any feed that arrived counts as a check (Yogurt's daily count; Ole keeps its own cadence below)
