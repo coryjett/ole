@@ -4,7 +4,10 @@ import { useEffect, useRef } from 'react'
 import type { PermissionKind } from '../../../main/permissions'
 import type { OnboardingStage } from './oleOnboarding'
 
-/** the first-run screen on now, as the usage stats name it (core/usage.ts ONBOARDING_STEPS); null for none */
+/**
+ * the first-run screen on now, as the usage stats name it (core/usage.ts ONBOARDING_STEPS); null for none. The OpenAI
+ * screen left on "Use my own server instead" is reported as own_server (Onboarding.tsx)
+ */
 export function usageStepOf(stage: OnboardingStage, screenId: string | undefined): string | null {
   return stage === 'intro' ? 'welcome' : stage === 'openai' || stage === 'servers' ? stage : stage === 'steps' && screenId ? screenId : null
 }
@@ -12,6 +15,7 @@ export function usageStepOf(stage: OnboardingStage, screenId: string | undefined
 /** what the first run needs to read whether a screen was done or skipped */
 export type StepOutcomeApi = {
   secretStatus?(names: ['openai']): Promise<{ openai?: { set: boolean } }>
+  getProviders?(): Promise<{ sections: { prepare: { sameAs: string | null; runsOn: string; baseUrl: string } } }>
   getServers?(): Promise<unknown[]>
   googleStatus?(): Promise<{ state: string }>
   permissions?(): Promise<Partial<Record<PermissionKind, string>>>
@@ -23,6 +27,8 @@ export async function stepOutcome(step: string, api: StepOutcomeApi): Promise<'d
   try {
     const done = step === 'welcome' ? true
       : step === 'openai' ? !!(await api.secretStatus?.(['openai']))?.openai?.set
+        // "Use my own server instead": Prepare left on a Custom server with an address (Continue saves it; leaving puts it back)
+        : step === 'own_server' ? await ownServerDone(api)
         : step === 'servers' ? ((await api.getServers?.()) ?? []).length > 0
           : step === 'calendar' ? (await api.googleStatus?.())?.state === 'connected' || await granted('calendar')
             : step === 'record' ? await granted('mic', 'systemAudio')
@@ -32,6 +38,11 @@ export async function stepOutcome(step: string, api: StepOutcomeApi): Promise<'d
   } catch {
     return 'skipped'
   }
+}
+
+const ownServerDone = async (api: StepOutcomeApi): Promise<boolean> => {
+  const p = (await api.getProviders?.())?.sections.prepare
+  return !!p && p.sameAs === null && p.runsOn === 'custom' && !!p.baseUrl
 }
 
 /**
@@ -52,6 +63,6 @@ export const reportUsageStep = (step: string) => {
   const y = window.yogurt
   const ole = y?.ole
   if (!ole?.usageStep) return
-  void stepOutcome(step, { secretStatus: ole.secretStatus as StepOutcomeApi['secretStatus'], getServers: ole.getServers, googleStatus: ole.googleStatus, permissions: () => y.permissions.status() })
+  void stepOutcome(step, { secretStatus: ole.secretStatus as StepOutcomeApi['secretStatus'], getProviders: ole.getProviders, getServers: ole.getServers, googleStatus: ole.googleStatus, permissions: () => y.permissions.status() })
     .then(outcome => ole.usageStep!(step, outcome), () => {})
 }

@@ -15,7 +15,7 @@ export const DEFAULT_POSTHOG_HOST = 'https://us.i.posthog.com'
 type FieldType = 'int' | 'int?' | 'bool' | 'text' | readonly string[]
 
 export const DURATION_BUCKETS = ['under_5m', '5_15m', '15_30m', '30_60m', 'over_60m'] as const
-export const ONBOARDING_STEPS = ['welcome', 'openai', 'servers', 'calendar', 'record', 'notifications', 'accessibility'] as const
+export const ONBOARDING_STEPS = ['welcome', 'openai', 'own_server', 'servers', 'calendar', 'record', 'notifications', 'accessibility'] as const
 export const ERROR_SOURCES = ['uncaught', 'rejection', 'warn'] as const
 /**
  * the call's briefing at its end: ready, a briefing matched the call; auto_picked, Ole prepared for a name heard on the

@@ -286,6 +286,8 @@ describe('usage stats: the allowlist', () => {
       error: ['source', 'error_class', 'message'],
     })
     expect(USAGE_SCHEMA.call_ended.first_card_ms).toBe('int?')
+    // the first run's screens (0.1.8-rc.2: own_server, the OpenAI screen left on "Use my own server instead")
+    expect(USAGE_SCHEMA.onboarding_step.step).toEqual(['welcome', 'openai', 'own_server', 'servers', 'calendar', 'record', 'notifications', 'accessibility'])
     expect(USAGE_SCHEMA.call_ended.briefing_status).toEqual(['ready', 'none', 'auto_picked', 'chosen', 'held_internal'])
     // sections (0.1.6): Notes' own mode and model; Transcription may run on a Custom server
     expect(USAGE_SCHEMA.call_ended.notes_mode).toEqual(['local', 'openai', 'custom'])

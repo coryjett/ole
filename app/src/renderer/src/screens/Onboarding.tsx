@@ -34,6 +34,8 @@ export function Onboarding({ state, plan, onDone }: { state: SetupState; plan: O
   const [needsServers, setNeedsServers] = useState(false)
   useEffect(() => { void window.yogurt.ole?.getServers?.().then(l => setNeedsServers(!l.length), () => {}) }, [])
   const [i, setI] = useState(0)
+  // Ole: the OpenAI screen switched to "Use my own server instead": the usage stats name the step own_server
+  const ownServer = useRef(false)
   const finish = () => { setStage('progress'); void window.yogurt.onboarding.done().finally(onDone) }
   const afterPermissions = () => plan.granola ? setStage('granola') : finish()
   const afterServers = () => { if (screens.length) setStage('steps'); else afterPermissions() }
@@ -47,11 +49,11 @@ export function Onboarding({ state, plan, onDone }: { state: SetupState; plan: O
   // the welcome counts as the first step, so the bar shows how much is left from the start
   const progress = oleProgress({ stage, intro: plan.intro, needsOpenAI, needsServers, screens: screens.length, i, granola: !!plan.granola })
   // Ole: each screen left, done or skipped, as anonymous usage stats (only when the welcome's box was ticked)
-  useUsageSteps(usageStepOf(stage, screen?.id), reportUsageStep)
+  useUsageSteps(usageStepOf(stage, screen?.id), (s) => reportUsageStep(s === 'openai' && ownServer.current ? 'own_server' : s))
   return (
     <div data-testid="onboarding" data-phase={state.phase} data-stage={stage} className="setup-screen">
       {stage === 'intro' ? <Welcome state={state} progress={progress} onDone={introDone} />
-        : stage === 'openai' ? <OleOpenAIStep api={window.yogurt.ole} art={<WelcomeArt />} onNext={afterOpenAI}
+        : stage === 'openai' ? <OleOpenAIStep api={window.yogurt.ole} art={<WelcomeArt />} onNext={afterOpenAI} onMode={(m) => { ownServer.current = m === 'own' }}
           Layout={(p) => <Layout {...p} progress={progress} state={state} />} />
         : stage === 'servers' ? <OleServersStep api={window.yogurt.ole} art={<WelcomeArt />} onNext={afterServers}
           Layout={(p) => <Layout {...p} progress={progress} state={state} />} />
