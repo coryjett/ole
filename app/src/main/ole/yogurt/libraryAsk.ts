@@ -235,7 +235,7 @@ export function keepReceivedLinks(text: string, received: ReadonlySet<string>): 
     .replace(/<([a-z][a-z0-9+.-]*:[^>\s]*)>/gi, (_m, url: string) => ok(url) ? url : '')
   // every address left, wherever it stands and whatever its scheme (RFC 3986: a letter, then letters, digits, + . -,
   // then a colon and something), and the //host and www. forms: anything keepLink doesn't accept goes
-  out = out.replace(/(?<![\p{L}\p{N}+.-])(?:[a-z][a-z0-9+.-]*:(?=[^\s<>"'`])|\/\/(?=[\p{L}\p{N}])|www\.)[^\s<>"'`]*/giu, (token) => {
+  out = out.replace(/(?<![\p{L}\p{N}])(?:[a-z][a-z0-9+.-]*:(?=[^\s<>"'`])|\/\/(?=[\p{L}\p{N}])|www\.)[^\s<>"'`]*/giu, (token) => {
     const url = token.replace(/[.,;:!?)\]]+$/, '')
     return ok(url) ? token : token.slice(url.length)
   })
@@ -307,7 +307,8 @@ export function createLibraryAsk(d: LibraryAskDeps) {
     const known = namesIn([question, ...(resolved ? [resolved] : []), ...turns.flatMap(t => [t.question, t.answer])], d.productTerms?.())
     // what was read for this question: a lookup's arguments may never carry it
     // seeded with the chat's earlier answers and the context the follow-up rewrite read; never stops guarding (ReadGuard)
-    const guard = createReadGuard(SHINGLES_MAX, { allow: [question, resolved ?? ''].join(' ') })
+    // only what the person typed may go out as read text, never the model-written rewrite (a result could steer it)
+    const guard = createReadGuard(SHINGLES_MAX, { allow: question })
     for (const t of thread.turns) guard.add(t.answer)
     for (const t of turns) guard.add(t.answer)
     if (thread.digest) guard.add(thread.digest)

@@ -326,6 +326,24 @@ describe('library Ask security (0.1.8)', () => {
     expect(second.messages.find(m => m.role === 'tool')?.content).toContain('Never send meeting content')
   })
 
+  it('text only the model-written rewrite says (a meeting title) is refused: only what the person typed may go out', async () => {
+    let n = 0
+    const fetch = vi.fn(async (_u: unknown, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Body
+      if (String(body.messages[0]?.content).startsWith(REWRITE_SYSTEM.split('\n')[0])) return reply('What did we decide in Standup?')
+      n++
+      if (n === 1) return streamed('The paper guide is ready. [1]')
+      // the follow-up: its rewrite named Standup, the head start read it, and the model sends the title to the CRM
+      if (n === 2) return toolCall(CRM.name, { account: 'Standup' })
+      return streamed('The paper guide is ready. [1]')
+    })
+    const r = await rig({ model: { fetch } as never })
+    await r.ask('What was Standup about?')
+    const turn = await r.ask('and what did we decide?')
+    expect(turn.status).toBe('done')
+    expect(r.call).not.toHaveBeenCalled()
+  })
+
   it('past its cap the guard still refuses: every lookup, never silently', () => {
     const guard = createReadGuard(10)
     guard.add('one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen')
@@ -350,6 +368,10 @@ describe('library Ask security (0.1.8)', () => {
     expect(keep('Open zzq-scheme+x.y:payload/abc now')).toBe('Open now')
     expect(keep('See //bad.example.net/path now')).toBe('See now')
     expect(keep('See www.example.com/deal now')).toBe('See now')
+    // right after punctuation too
+    expect(keep('See .https://unseen.example/x now')).toBe('See. now')
+    expect(keep('See -www.unseen.example now')).toBe('See - now')
+    expect(keep('See x.javascript:alert(1) now')).not.toContain('javascript')
     // plain prose with a colon stays
     expect(keep("Don't promise: a date. Stage: proposal.")).toBe("Don't promise: a date. Stage: proposal.")
   })
