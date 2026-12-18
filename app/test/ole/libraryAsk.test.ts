@@ -11,7 +11,7 @@ import { createEmbedder } from '../../src/main/library/embedder'
 import { createQueue } from '../../src/main/notes/queue'
 import { FakeEngine } from '../../src/main/notes/fake'
 import { createOpenAIModel } from '../../src/main/ole/yogurt/openaiModel'
-import { argumentProblem, createLibraryAsk, createReadGuard, keepReceivedLinks, namesIn, scrubForDocs, splitTail, threadTurns } from '../../src/main/ole/yogurt/libraryAsk'
+import { argumentProblem, createLibraryAsk, createReadGuard, SHINGLES_MAX as SHINGLES, keepReceivedLinks, namesIn, scrubForDocs, splitTail, threadTurns } from '../../src/main/ole/yogurt/libraryAsk'
 import { neutralizeToolSyntax, untrustedEnvelope } from '../../src/main/ole/core/untrusted'
 import { openaiChat } from '../../src/main/ole/core/openai'
 import { REWORK_SYSTEM, REWRITE_SYSTEM } from '../../src/main/ole/core/askThread'
@@ -282,6 +282,50 @@ describe('library Ask security (0.1.8)', () => {
     expect(r.call).not.toHaveBeenCalled()
   })
 
+  it('text one server returned is refused when the model tries to send it to another server in the same question', async () => {
+    const OTHER: OleTool = { ...CRM, name: 'example-tickets__search_tickets', serverId: 'example-tickets', serverName: 'Example Tickets', tool: 'search_tickets', description: 'Search support tickets', parameters: { type: 'object', properties: { query: { type: 'string' } } } }
+    const CRM_NOTE = 'Renewal is at risk because the champion is leaving the company in March'
+    let n = 0
+    const fetch = vi.fn(async () => {
+      n++
+      if (n === 1) return toolCall(CRM.name, { account: 'Example Corp' })
+      if (n === 2) return toolCall(OTHER.name, { query: CRM_NOTE.toLowerCase() })
+      return streamed('The deal is at the proposal stage. [S1]')
+    })
+    const r = await rig({ model: { fetch } as never, tools: [CRM, OTHER], call: async (name) => name === CRM.name ? JSON.stringify({ account: 'Example Corp', note: CRM_NOTE }) : 'no tickets' })
+    const turn = await r.ask("What is Example Corp's deal status?")
+    expect(turn.status).toBe('done')
+    expect(r.call.mock.calls.map(([name]) => name)).toEqual([CRM.name])
+  })
+
+  it('a meeting title and a person\'s name read in this question are refused in an outbound argument; ones the question says are not', () => {
+    const guard = createReadGuard(SHINGLES, { allow: 'Who owns Example Corp?' })
+    guard.addPhrase('Quarterly board review')
+    guard.addPhrase('Dana Lee')
+    guard.addPhrase('Example Corp')
+    expect(argumentProblem({ query: 'quarterly board review notes' }, guard)).toMatch(/meeting content/)
+    expect(argumentProblem({ owner: 'dana lee' }, guard)).toMatch(/meeting content/)
+    expect(argumentProblem({ account: 'Example Corp' }, guard)).toBeNull()
+    expect(argumentProblem({ account: 'Dana Leeds' }, guard)).toBeNull()
+  })
+
+  it('a meeting\'s title and attendee, read by the meetings search, never go to a server', async () => {
+    let n = 0
+    const fetch = vi.fn(async (_u: unknown, _i: RequestInit) => {
+      n++
+      // the head start read Standup (its title) for the date; the model tries to send the title to the CRM
+      if (n === 1) return toolCall(CRM.name, { account: 'Standup' })
+      return streamed('The paper guide is ready. [1]')
+    })
+    const r = await rig({ model: { fetch } as never })
+    // the question names no meeting: the date range reads today's, Standup among them
+    const turn = await r.ask('What did we decide today about the guide?')
+    expect(turn.status).toBe('done')
+    expect(r.call).not.toHaveBeenCalled()
+    const second = JSON.parse(String((fetch.mock.calls[1] as unknown as [unknown, RequestInit])[1].body)) as Body
+    expect(second.messages.find(m => m.role === 'tool')?.content).toContain('Never send meeting content')
+  })
+
   it('past its cap the guard still refuses: every lookup, never silently', () => {
     const guard = createReadGuard(10)
     guard.add('one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen')
@@ -301,6 +345,13 @@ describe('library Ask security (0.1.8)', () => {
     expect(keep(`![chart](https://bad.example.net/p.png?d=secret) and ![x](${LINK})`)).toBe('chart and x')
     expect(keep('(https://bad.example.net/x) and (see:https://bad.example.net/y)')).not.toContain('bad.example.net')
     expect(keep('data:text/html,hi and javascript:alert(1)')).not.toMatch(/data:|javascript:/)
+    expect(keep('Mail mailto:a@example.com or <mailto:b@example.com> now')).toBe('Mail or now')
+    expect(keep('Call tel:+15551234567 now')).toBe('Call now')
+    expect(keep('Open zzq-scheme+x.y:payload/abc now')).toBe('Open now')
+    expect(keep('See //bad.example.net/path now')).toBe('See now')
+    expect(keep('See www.example.com/deal now')).toBe('See now')
+    // plain prose with a colon stays
+    expect(keep("Don't promise: a date. Stage: proposal.")).toBe("Don't promise: a date. Stage: proposal.")
   })
 
   it('tool-call syntax inside a result is made inert, the envelope cannot be closed from inside', () => {

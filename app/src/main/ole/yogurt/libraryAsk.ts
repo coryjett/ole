@@ -155,22 +155,38 @@ export const SHINGLES_MAX = 500_000
  * the chat's earlier answers and the context the follow-up rewrite read, as a set. It never stops guarding: past
  * SHINGLES_MAX it is `full`, and every outbound lookup is refused from then on.
  */
-export function createReadGuard(max = SHINGLES_MAX) {
+export function createReadGuard(max = SHINGLES_MAX, o: { allow?: string } = {}) {
   const shingles = new Set<string>()
+  /** short texts read whole (meeting titles, people's names): refused wherever they appear in an argument */
+  const phrases = new Set<string>()
+  const asked = ` ${wordsOf(o.allow ?? '').join(' ')} `
   let full = false
+  const grow = () => { if (shingles.size + phrases.size > max) { full = true; shingles.clear(); phrases.clear() } }
   return {
     add(text: string) {
       if (full) return
       const w = wordsOf(text)
       for (let i = 0; i + MEETING_RUN_WORDS <= w.length; i++) {
         shingles.add(w.slice(i, i + MEETING_RUN_WORDS).join(' '))
-        if (shingles.size > max) { full = true; shingles.clear(); return }
+        grow(); if (full) return
       }
     },
-    /** whether a text holds a run of read words */
+    /**
+     * a short text read whole: a meeting title, a person's name. Never one the question itself says (the person asked
+     * about it, so sending it is what they want)
+     */
+    addPhrase(text: string) {
+      if (full) return
+      const p = wordsOf(text).join(' ')
+      if (p.length < 3 || asked.includes(` ${p} `)) return
+      phrases.add(p); grow()
+    },
+    /** whether a text holds a run of read words or a whole read phrase */
     holds(text: string): boolean {
       const w = wordsOf(text)
       for (let i = 0; i + MEETING_RUN_WORDS <= w.length; i++) if (shingles.has(w.slice(i, i + MEETING_RUN_WORDS).join(' '))) return true
+      const joined = ` ${w.join(' ')} `
+      for (const p of phrases) if (joined.includes(` ${p} `)) return true
       return false
     },
     full: () => full,
@@ -215,10 +231,11 @@ export function keepReceivedLinks(text: string, received: ReadonlySet<string>): 
     .replace(/\[([^\]\n]+)\]\(([^)\n]*)\)/g, (_m, label: string, dest: string) => { const u = destination(dest); return ok(u) ? `[${label}](${u})` : label })
     // reference links whose definition went
     .replace(/\[([^\]\n]+)\]\[([^\]\n]*)\]/g, (m, label: string, ref: string) => defs.has((ref || label).toLowerCase()) ? m : label)
-    // autolinks
-    .replace(/<((?:https?|ftp|mailto|data|javascript|file):[^>\s]*)>/gi, (_m, url: string) => ok(url) ? url : '')
-  // every address left, wherever it stands: any scheme-like token not received goes
-  out = out.replace(/(?:https?|ftp|data|javascript|file|vbscript):\/*[^\s<>"'`]*/gi, (token) => {
+    // autolinks, any scheme
+    .replace(/<([a-z][a-z0-9+.-]*:[^>\s]*)>/gi, (_m, url: string) => ok(url) ? url : '')
+  // every address left, wherever it stands and whatever its scheme (RFC 3986: a letter, then letters, digits, + . -,
+  // then a colon and something), and the //host and www. forms: anything keepLink doesn't accept goes
+  out = out.replace(/(?<![\p{L}\p{N}+.-])(?:[a-z][a-z0-9+.-]*:(?=[^\s<>"'`])|\/\/(?=[\p{L}\p{N}])|www\.)[^\s<>"'`]*/giu, (token) => {
     const url = token.replace(/[.,;:!?)\]]+$/, '')
     return ok(url) ? token : token.slice(url.length)
   })
@@ -290,11 +307,20 @@ export function createLibraryAsk(d: LibraryAskDeps) {
     const known = namesIn([question, ...(resolved ? [resolved] : []), ...turns.flatMap(t => [t.question, t.answer])], d.productTerms?.())
     // what was read for this question: a lookup's arguments may never carry it
     // seeded with the chat's earlier answers and the context the follow-up rewrite read; never stops guarding (ReadGuard)
-    const guard = createReadGuard()
+    const guard = createReadGuard(SHINGLES_MAX, { allow: [question, resolved ?? ''].join(' ') })
     for (const t of thread.turns) guard.add(t.answer)
     for (const t of turns) guard.add(t.answer)
     if (thread.digest) guard.add(thread.digest)
-    const read = (r: ToolResult) => { for (const i of r.items) guard.add(i.text); return r }
+    // every text a meetings read carries: snippets, summaries, notes, and the titles and names it named
+    const read = (r: ToolResult) => {
+      for (const i of r.items) { guard.add(i.text); guard.addPhrase(i.title) }
+      for (const m of r.meetings ?? []) { guard.addPhrase(m.title); for (const p of m.people) guard.addPhrase(p) }
+      for (const p of r.people ?? []) guard.addPhrase(p)
+      if (r.target) guard.addPhrase(r.target.title)
+      if (r.clarification && 'title' in r.clarification) guard.addPhrase(r.clarification.title)
+      if (r.note) guard.add(r.note)
+      return r
+    }
     const definitions: ChatModelFunctions = Object.fromEntries(offered.map(t => [t.name, { description: t.description, params: (t.parameters ?? { type: 'object', properties: {} }) as ChatModelFunctions[string]['params'] }]))
     const instructions = offered.length ? `${LIBRARY_SOURCE_RULES}\n${LIBRARY_ANSWER_SHAPE}` : LIBRARY_ANSWER_SHAPE
 
@@ -316,6 +342,8 @@ export function createLibraryAsk(d: LibraryAskDeps) {
         if (stop?.aborted || signal.aborted) throw e
         result = 'error: lookup failed'
       }
+      // what a source returned is read text too: never sent on to another source in a later lookup
+      guard.add(result)
       const ref = `S${lookups.length + 1}`
       const failed = result === SLOW_RESULT ? 'slow' as const : !usable(result) && /^(?:error:|lookup failed)/i.test(result.trim()) ? 'unreachable' as const : undefined
       lookups.push({ ref, tool: t, result, ...(failed ? { failed } : {}) })
