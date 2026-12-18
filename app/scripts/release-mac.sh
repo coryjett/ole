@@ -6,14 +6,33 @@
 # YOGURT_FUSES=0 leaves Electron's fuses as they come (the inspector on), for the local debugging only: never share it.
 # Builds into dist/ only: with another output folder electron-builder packs the whole project.
 # To build while a copy from dist/ is running, run this in a separate checkout (git worktree).
+# Ole: OLE_SIGN picks how an Ole build is signed (scripts/ole-release.sh sets it):
+#   OLE_SIGN=local (or YOGURT_SIGN_ID='Ole Local'): the self-signed "Ole Local" certificate, never notarized;
+#   OLE_SIGN=devid: the Developer ID Application certificate of team HMW8588H8U, hardened runtime, notarized with the
+#     App Store Connect API key (~/.appstoreconnect/private_keys/AuthKey_WFZBB7MTVV.p8, its issuer id read from the
+#     keychain item ole-notary-issuer at run time and never printed) and stapled. YOGURT_NOTARIZE=0 skips Apple (a try only).
+# Both sign the app with the bridge designated requirement (scripts/designated-requirement.cjs): a copy on 0.1.8-rc.3
+# or later accepts an update signed with either identity; an "Ole Local" build is also checked against the requirement
+# of copies older than that, so they accept it too.
 set -e
 ID="${YOGURT_SIGN_ID:-Christian Mathiesen (2JNSQVN3N8)}"
 LOCAL=0
-if [ "$ID" = 'Ole Local' ]; then
+MODE=yogurt
+if [ "${OLE_SIGN:-}" = devid ]; then
+  MODE=devid
+elif [ "$ID" = 'Ole Local' ] || [ "${OLE_SIGN:-}" = local ]; then
   [ "${YOGURT_NOTARIZE:-1}" = 0 ] || { echo 'Ole Local requires YOGURT_NOTARIZE=0' >&2; exit 1; }
+  ID='Ole Local'
+  MODE=local
   LOCAL=1
+elif [ -n "${OLE_SIGN:-}" ]; then
+  echo "OLE_SIGN is local or devid, not $OLE_SIGN" >&2; exit 1
 fi
+# scripts/sign.cjs reads it: the bridge requirement on Ole's own builds
+[ "$MODE" = yogurt ] || export OLE_SIGN="$MODE"
 cd "$(dirname "$0")/.."
+REQ_BRIDGE=$(node scripts/designated-requirement.cjs bridge)
+REQ_LEGACY=$(node scripts/designated-requirement.cjs legacy)
 PROFILE="${YOGURT_NOTARY_PROFILE:-yogurt-notary}"
 APP=dist/mac-arm64/Ole.app
 set --
@@ -37,6 +56,32 @@ console.log(JSON.stringify({ extends: path.resolve('electron-builder.yml'), forc
 JS
   set -- --config "$LOCAL_DIR/config.json"
 fi
+if [ "$MODE" = devid ]; then
+  # Pin the exact certificate by its SHA-1, as with Ole Local; team HMW8588H8U, never another Developer ID
+  CERT=$(security find-identity -v -p codesigning | awk '/\(HMW8588H8U\)"$/ { print $2 }')
+  [ "${#CERT}" = 40 ] || { echo 'Install exactly one valid Developer ID Application identity of team HMW8588H8U.' >&2; exit 1; }
+  ID=$CERT
+  NOTARIZE_JSON=false
+  if [ "${YOGURT_NOTARIZE:-1}" != 0 ]; then
+    export APPLE_API_KEY="${OLE_NOTARY_KEY:-$HOME/.appstoreconnect/private_keys/AuthKey_WFZBB7MTVV.p8}"
+    export APPLE_API_KEY_ID="${OLE_NOTARY_KEY_ID:-WFZBB7MTVV}"
+    [ -f "$APPLE_API_KEY" ] || { echo "The App Store Connect API key is missing: $APPLE_API_KEY" >&2; exit 1; }
+    APPLE_API_ISSUER=$(security find-generic-password -s ole-notary-issuer -a ole -w 2>/dev/null) || { echo 'The notary issuer id is missing from the keychain (ole-notary-issuer)' >&2; exit 1; }
+    export APPLE_API_ISSUER
+    # electron-builder prefers an Apple ID or a keychain profile over the API key: only the key here
+    unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID APPLE_KEYCHAIN_PROFILE
+    NOTARIZE_JSON=true
+  fi
+  DEVID_DIR=$(mktemp -d "${TMPDIR:-/tmp}/ole-devid-sign.XXXXXX")
+  trap 'rm -rf "$DEVID_DIR"' EXIT
+  # the entitlements in electron-builder.yml as they are: with a Team ID, library validation accepts Electron's libraries
+  node - "$CERT" "$NOTARIZE_JSON" <<'JS' > "$DEVID_DIR/config.json"
+const path = require('node:path')
+console.log(JSON.stringify({ extends: path.resolve('electron-builder.yml'), forceCodeSigning: true,
+  mac: { identity: process.argv[2], hardenedRuntime: true, notarize: process.argv[3] === 'true' } }))
+JS
+  set -- --config "$DEVID_DIR/config.json"
+fi
 rm -rf dist
 node scripts/notification-native.mjs
 sh scripts/native.sh
@@ -52,13 +97,28 @@ node scripts/asar-check.mjs "$APP/Contents/Resources/app.asar"
 if [ "$LOCAL" = 0 ]; then npx electron scripts/engine-smoke.cjs "$APP/Contents/Resources/app.asar"; fi
 codesign --verify --deep --strict "$APP"
 verify_identity() {
-  if [ "$LOCAL" = 1 ]; then
+  if [ "$MODE" != yogurt ]; then
+    # the pinned certificate signed it (Ole Local, or the Developer ID of team HMW8588H8U)
     codesign --verify --strict -R="certificate leaf = H\"$CERT\"" "$1"
+    if [ "$MODE" = devid ]; then codesign -dv "$1" 2>&1 | grep -q 'TeamIdentifier=HMW8588H8U' || { echo "$1 isn't signed with the Developer ID of team HMW8588H8U" >&2; exit 1; }; fi
     dr=$(codesign -d -r- "$1" 2>&1)
     echo "$dr" | grep -q 'designated =>' || { echo "$1 has no designated requirement" >&2; exit 1; }
     echo "$dr" | grep -q 'cdhash' && { echo "$1 has an unstable ad-hoc requirement" >&2; exit 1; }
   else
     codesign -dv "$1" 2>&1 | grep -q 'TeamIdentifier=2JNSQVN3N8' || { echo "$1 isn't signed with the Developer ID" >&2; exit 1; }
+  fi
+  return 0
+}
+# Ole: the app carries the bridge requirement, and installed copies accept it as an update (what Squirrel.Mac checks:
+# the new app against the running copy's designated requirement)
+verify_requirement() {
+  [ "$MODE" = yogurt ] && return 0
+  have=$(codesign -d -r- "$1" 2>&1 | sed -n 's/^designated => //p')
+  want=$(csreq -r "=$REQ_BRIDGE" -t)
+  [ "$have" = "$want" ] || { echo "$1 is not signed with the bridge designated requirement: $have" >&2; exit 1; }
+  codesign --verify --deep --strict -R="$REQ_BRIDGE" "$1" || { echo "copies on 0.1.8-rc.3 or later would refuse $1" >&2; exit 1; }
+  if [ "$MODE" = local ]; then
+    codesign --verify --deep --strict -R="$REQ_LEGACY" "$1" || { echo "copies older than 0.1.8-rc.3 would refuse $1" >&2; exit 1; }
   fi
   return 0
 }
@@ -68,6 +128,7 @@ for h in "$APP" "$APP"/Contents/Resources/bin/*; do
   info=$(codesign -dv "$h" 2>&1)
   echo "$info" | grep -q "runtime" || { echo "$h has no hardened runtime" >&2; exit 1; }
 done
+verify_requirement "$APP"
 # both speech programs are in, and the signed parakeet-server starts (hardened runtime, no entitlements)
 for h in whisper-server parakeet-server; do [ -x "$APP/Contents/Resources/bin/$h" ] || { echo "$h is not in the app" >&2; exit 1; }; done
 "$APP/Contents/Resources/bin/parakeet-server" --help >/dev/null 2>&1 || { echo "the packaged parakeet-server doesn't start" >&2; exit 1; }
@@ -88,8 +149,8 @@ fi
 DMG=dist/Ole-mac-arm64.dmg
 # electron-builder signed the disk image too (dmg.sign); signing it again here would change it after latest-mac.yml
 verify_identity "$DMG"
-if [ "$LOCAL" = 1 ]; then
-  # Ole ships its locally signed builds: the feed must be Ole's own, never Yogurt's
+if [ "$MODE" != yogurt ]; then
+  # Ole ships its own builds: the feed must be Ole's own, never Yogurt's
   grep -q 'repo: ole$' "$APP/Contents/Resources/app-update.yml" && ! grep -qi 'frigade\|yogurt' "$APP/Contents/Resources/app-update.yml" || { echo 'The release feed must be solo-io/ole' >&2; exit 1; }
   [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = net.cjett.ole ] || exit 1
 
@@ -98,10 +159,20 @@ if [ "${YOGURT_NOTARIZE:-1}" = 0 ]; then
   echo "Signed, not notarized: $(pwd)/$DMG"
   exit 0
 fi
-xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
+if [ "$MODE" = devid ]; then
+  # electron-builder notarized and stapled the app before zipping it; the disk image is sent here, with the same key
+  xcrun notarytool submit "$DMG" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait
+else
+  xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
+fi
 xcrun stapler staple "$DMG"
 xcrun stapler staple "$APP"
 # stapling changed the disk image: its checksum in latest-mac.yml again
 node scripts/refresh-latest.mjs dist/latest-mac.yml
 spctl -a -t open --context context:primary-signature -vv "$DMG"
+if [ "$MODE" = devid ]; then
+  # Gatekeeper accepts the app as notarized Developer ID software, with the ticket stapled to it
+  spctl -a -t exec -vv "$APP"
+  xcrun stapler validate "$APP"
+fi
 echo "Ready to share: $(pwd)/$DMG"

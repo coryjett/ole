@@ -1,6 +1,9 @@
 // electron-builder's mac.sign: its usual signing, except each helper in Resources/bin gets only the entitlements it
 // uses (electron-builder alone gives every nested program the same set).
+// Ole: an Ole release (OLE_SIGN=local or devid, set by scripts/release-mac.sh) signs the app bundle with the bridge
+// designated requirement (scripts/designated-requirement.cjs), so installed copies accept either signing identity.
 const { basename, join } = require('node:path')
+const { requirementsFor } = require('./designated-requirement.cjs')
 
 const HELPERS = {
   'yogurt-audio': 'entitlements.audio.plist',
@@ -31,6 +34,9 @@ async function retry(fn, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), 
   }
 }
 
+/** Ole: an Ole release build, signed with "Ole Local" (local) or the Developer ID (devid) */
+const oleSigning = (env = process.env) => env.OLE_SIGN === 'local' || env.OLE_SIGN === 'devid'
+
 async function sign(opts) {
   // an unsigned build (no certificate, e.g. CI without secrets): nothing to sign with
   if (!opts.identity) { console.log('  • no signing identity: left unsigned'); return }
@@ -43,6 +49,8 @@ async function sign(opts) {
       const base = { ...(forFile ? forFile(file) : {}),
         ...(process.env.YOGURT_SIGN_ID === 'Yogurt Local' && process.env.YOGURT_NOTARIZE === '0' ? { timestamp: 'none' } : {}),
       }
+      const requirements = oleSigning() ? requirementsFor(file, opts.app) : undefined
+      if (requirements) base.requirements = requirements
       const own = helperEntitlements(file, buildDir)
       return own ? { ...base, entitlements: own } : base
     },
@@ -53,3 +61,4 @@ module.exports = sign
 module.exports.default = sign
 module.exports.helperEntitlements = helperEntitlements
 module.exports.retry = retry
+module.exports.oleSigning = oleSigning

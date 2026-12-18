@@ -1,18 +1,22 @@
 #!/usr/bin/env node
 // Ole: release and update-feed checks (#26). Installed copies update from the newest release on solo-io/ole by
-// reading its latest-mac.yml; a release must be complete, match what was built, be signed by the same certificate as
-// the installed copies, point its feed at solo-io/ole, and be a higher version than the last one.
+// reading its latest-mac.yml; a release must be complete, match what was built, be signed so the installed copies
+// accept it (scripts/designated-requirement.cjs), point its feed at solo-io/ole, and be a higher version than the last one.
 //
 //   node scripts/release-check.mjs newer <version> [repo]        exit 1 unless <version> is above every published release
 //   node scripts/release-check.mjs verify <tag> <identity-sha1> [repo]   download a (draft) release and check everything
+//   node scripts/release-check.mjs accepted <app> [repo]           exit 1 unless the copies on the newest release and on
+//                                                                  the newest full release would take <app> as an update
 //   node scripts/release-check.mjs feed [repo]                     read-only health check of what installed copies see
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const REPO = 'solo-io/ole'
+const DR = createRequire(import.meta.url)('./designated-requirement.cjs')
 
 /** semver order, pre-releases included: 0.1.0-alpha.9 < 0.1.0-alpha.10 < 0.1.0 */
 export function compareVersions(a, b) {
@@ -72,9 +76,101 @@ const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8',
 const sha512 = (path) => createHash('sha512').update(readFileSync(path)).digest('base64')
 
 /** every release, drafts left out, newest version first */
-function releases(repo) {
+function releaseList(repo) {
   const list = JSON.parse(sh('gh', ['release', 'list', '--repo', repo, '--limit', '100', '--json', 'tagName,isDraft,isPrerelease']))
-  return list.filter(r => !r.isDraft).map(r => r.tagName).sort((a, b) => compareVersions(b, a))
+  return list.filter(r => !r.isDraft).sort((a, b) => compareVersions(b.tagName, a.tagName))
+}
+const releases = (repo) => releaseList(repo).map(r => r.tagName)
+
+/**
+ * The releases whose installed copies a new build must satisfy: the newest one (copies taking pre-releases) and the
+ * newest full release (everyone else); one tag when they are the same. Drafts are left out.
+ */
+export function updatingFrom(list) {
+  const published = list.filter(r => !r.isDraft).sort((a, b) => compareVersions(b.tagName, a.tagName))
+  const newest = published[0]?.tagName
+  const full = published.find(r => !r.isPrerelease)?.tagName
+  return [...new Set([newest, full].filter(Boolean))]
+}
+
+/**
+ * What's wrong with an app's signature for Ole's feed; [] when every installed copy that should take it would.
+ * s.designated: the app's designated requirement (codesign's canonical text); s.bridge: BRIDGE in that form (csreq -t);
+ * s.leaf: SHA-1 of the signing certificate; s.identity: the expected one; s.team: its TeamIdentifier; satisfiesBridge /
+ * satisfiesLegacy: codesign --verify -R against each; notarized / stapled: Gatekeeper and the stapled ticket (Developer ID).
+ */
+export function signatureProblems(s) {
+  const problems = []
+  const leaf = String(s.leaf ?? '').toLowerCase()
+  if (leaf !== String(s.identity ?? '').toLowerCase()) problems.push('the app is not signed by the expected certificate (installed copies would refuse the update)')
+  if (!s.designated) problems.push('the app has no designated requirement')
+  else if (/cdhash/.test(s.designated)) problems.push('the app has an ad-hoc signature (installed copies would refuse the update)')
+  else if (!DR.sameRequirement(s.designated, s.bridge)) problems.push(`the app's designated requirement is not the bridge one (scripts/designated-requirement.cjs): ${s.designated}`)
+  if (!s.satisfiesBridge) problems.push('the app does not satisfy the bridge requirement (copies on 0.1.8-rc.3 or later would refuse it)')
+  if (leaf === DR.OLE_LOCAL_LEAF) {
+    if (!s.satisfiesLegacy) problems.push('the app does not satisfy the "Ole Local" requirement (copies older than 0.1.8-rc.3 would refuse it)')
+  } else {
+    if (s.team !== DR.TEAM_ID) problems.push(`the app's team is ${s.team || 'none'}, not ${DR.TEAM_ID}`)
+    if (!s.notarized) problems.push('Gatekeeper does not accept the app as notarized Developer ID software (spctl)')
+    if (!s.stapled) problems.push('the app has no stapled notarization ticket (stapler validate)')
+  }
+  return problems
+}
+
+const ok = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0
+/** codesign's text for an app's signature: both streams, as codesign splits them */
+const codesignText = (args) => { const r = spawnSync('codesign', args, { encoding: 'utf8' }); return `${r.stdout ?? ''}${r.stderr ?? ''}` }
+
+/** read an app's signature for signatureProblems */
+export function readSignature(appPath, identity) {
+  const designated = DR.designatedOf(codesignText(['-d', '-r-', appPath]))
+  const certDir = mkdtempSync(join(tmpdir(), 'ole-cert-'))
+  let leaf = null
+  try {
+    spawnSync('codesign', ['-d', `--extract-certificates=${join(certDir, 'cert')}`, appPath], { encoding: 'utf8' })
+    try { leaf = createHash('sha1').update(readFileSync(join(certDir, 'cert0'))).digest('hex') } catch { /* unsigned: no certificate */ }
+  } finally { rmSync(certDir, { recursive: true, force: true }) }
+  const team = (codesignText(['-dv', appPath]).match(/^TeamIdentifier=(.+)$/m) ?? [])[1]?.trim()
+  const developerId = leaf !== DR.OLE_LOCAL_LEAF
+  return {
+    designated, leaf, identity, team: team === 'not set' ? undefined : team,
+    bridge: sh('csreq', ['-r', `=${DR.BRIDGE}`, '-t']).trim(),
+    satisfiesBridge: ok('codesign', ['--verify', '--deep', '--strict', `-R=${DR.BRIDGE}`, appPath]),
+    satisfiesLegacy: ok('codesign', ['--verify', '--deep', '--strict', `-R=${DR.LEGACY}`, appPath]),
+    notarized: developerId && ok('spctl', ['-a', '-t', 'exec', '-vv', appPath]),
+    stapled: developerId && ok('xcrun', ['stapler', 'validate', appPath]),
+  }
+}
+
+/** download a release's zip and return the designated requirement of the app in it (what its installed copies check) */
+function releasedRequirement(repo, tag) {
+  const dir = mkdtempSync(join(tmpdir(), 'ole-accepts-'))
+  try {
+    sh('gh', ['release', 'download', tag, '--repo', repo, '--pattern', '*.zip', '--dir', dir])
+    const zip = readdirSync(dir).find(n => n.endsWith('.zip'))
+    if (!zip) throw new Error(`${tag} has no .zip`)
+    sh('ditto', ['-x', '-k', join(dir, zip), join(dir, 'unzipped')])
+    const app = readdirSync(join(dir, 'unzipped')).find(n => n.endsWith('.app'))
+    if (!app) throw new Error(`${tag}'s zip has no .app`)
+    const req = DR.designatedOf(codesignText(['-d', '-r-', join(dir, 'unzipped', app)]))
+    if (!req) throw new Error(`${tag}'s app has no designated requirement`)
+    return req
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Whether the installed copies would take appPath as an update: Squirrel.Mac installs an update only when it satisfies
+ * the running copy's designated requirement, the same check as codesign --verify -R. Returns the problems found.
+ */
+export function acceptedBy(repo, appPath) {
+  const problems = []
+  for (const tag of updatingFrom(releaseList(repo))) {
+    const req = releasedRequirement(repo, tag)
+    if (!ok('codesign', ['--verify', '--deep', '--strict', `-R=${req}`, appPath])) problems.push(`copies on ${tag} would refuse it: it does not satisfy ${req}`)
+  }
+  return problems
 }
 
 function assetsOf(repo, tag) {
@@ -84,7 +180,7 @@ function assetsOf(repo, tag) {
 /** download the release into a temp folder and check it end to end; returns the problems found */
 export function verifyRelease(repo, tag, identitySha1) {
   // fail closed: the certificate check is the point, so a missing or malformed identity is an error, never "no constraint"
-  if (!/^[0-9a-f]{40}$/i.test(String(identitySha1 ?? ''))) throw new Error('verify needs the 40-character SHA-1 of the "Ole Local" signing identity')
+  if (!/^[0-9a-f]{40}$/i.test(String(identitySha1 ?? ''))) throw new Error('verify needs the 40-character SHA-1 of the signing identity ("Ole Local" or the Developer ID)')
   const dir = mkdtempSync(join(tmpdir(), 'ole-verify-'))
   try {
     sh('gh', ['release', 'download', tag, '--repo', repo, '--dir', dir])
@@ -103,11 +199,8 @@ export function verifyRelease(repo, tag, identitySha1) {
       else {
         const appPath = join(out, app)
         try { sh('codesign', ['--verify', '--deep', '--strict', appPath]) } catch (e) { problems.push(`codesign --verify failed: ${String(e.stderr || e.message).trim()}`) }
-        // the designated requirement pins the signing certificate (certificate leaf = H"<sha1>"); codesign splits it across stdout and stderr
-        const r = spawnSync('codesign', ['-d', '-r-', appPath], { encoding: 'utf8' })
-        const req = `${r.stdout ?? ''}${r.stderr ?? ''}`
-        if (/cdhash/.test(req) && !/certificate leaf/.test(req)) problems.push('the app has an ad-hoc signature (installed copies would refuse the update)')
-        if (!req.toLowerCase().includes(identitySha1.toLowerCase())) problems.push('the app is not signed by the expected certificate (installed copies would refuse the update)')
+        // the signing certificate, the bridge requirement, and what each generation of installed copies checks
+        problems.push(...signatureProblems(readSignature(appPath, identitySha1.toLowerCase())))
         const feed = readFileSync(join(appPath, 'Contents/Resources/app-update.yml'), 'utf8')
         if (!/^\s*owner:\s*['"]?solo-io['"]?\s*$/m.test(feed) || !/^\s*repo:\s*['"]?ole['"]?\s*$/m.test(feed) || /frigade|yogurt/i.test(feed)) problems.push('the app\'s update feed is not solo-io/ole')
         const v = sh('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', join(appPath, 'Contents/Info.plist')]).trim()
@@ -139,13 +232,18 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
   } else if (cmd === 'verify') {
     const problems = verifyRelease(c || REPO, a, b)
     if (problems.length) { console.error(`${a} failed verification:\n- ${problems.join('\n- ')}`); process.exit(1) }
-    console.log(`${a} verified: complete, matches its checksums, signed by the expected certificate, feed solo-io/ole`)
+    console.log(`${a} verified: complete, matches its checksums, signed by the expected certificate with the bridge requirement, feed solo-io/ole`)
+  } else if (cmd === 'accepted') {
+    if (!a) { console.error('usage: release-check.mjs accepted <app> [repo]'); process.exit(2) }
+    const problems = acceptedBy(b || REPO, a)
+    if (problems.length) { console.error(`${a} would not install as an update:\n- ${problems.join('\n- ')}`); process.exit(1) }
+    console.log(`${a} satisfies the designated requirement of the copies on ${updatingFrom(releaseList(b || REPO)).join(' and ')}`)
   } else if (cmd === 'feed') {
     const { tag, problems } = feedHealth(a || REPO)
     if (problems.length) { console.error(`update feed (${tag}) has problems:\n- ${problems.join('\n- ')}`); process.exit(1) }
     console.log(`update feed healthy: installed copies will update to ${tag}`)
   } else {
-    console.error('usage: release-check.mjs newer <version> | verify <tag> <identity-sha1> | feed')
+    console.error('usage: release-check.mjs newer <version> | verify <tag> <identity-sha1> | accepted <app> | feed')
     process.exit(2)
   }
 }
