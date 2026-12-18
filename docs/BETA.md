@@ -76,6 +76,22 @@
 </details>
 
 <details>
+<summary><b>Your own server or gateway (key from a command)</b></summary>
+
+If your models sit behind a gateway or server that only accepts short-lived keys:
+
+1. **At first run,** choose **Not now** on the OpenAI step. First run only asks for an OpenAI key; a Custom server is set up in Settings.
+2. **Settings › ¡ole! › Prepare › Runs on:** Custom server, and enter its address (ending in `/v1`).
+3. **Key:** choose **Get the key from a command**, and enter the program that prints a fresh key, for example `~/.local/bin/key-helper token`. It must print only the key.
+4. Click **Test command**. Ole shows whether it got a key, its length and, for a JWT, when it expires. The key itself is never shown or saved.
+5. Pick your **Model** and click **Test**.
+6. For **Live, Notes and Transcription**, choose **Same connection as Prepare** to use the same server and key.
+
+Ole runs the command again before the key expires (a JWT a minute early; other keys every 60 seconds, which you can change), and once more if the server refuses a key. The command runs without a shell, so pipes and `;` don't work; put anything complex in a script.
+
+</details>
+
+<details>
 <summary><b>Calendar</b></summary>
 
 **Google Calendar, one click:**
