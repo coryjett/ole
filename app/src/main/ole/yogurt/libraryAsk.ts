@@ -89,25 +89,46 @@ function queryOf(args: unknown): string | undefined {
   return s ? s.slice(0, 200) : undefined
 }
 
+/** how deep and how big a tool's arguments may be: past either, a call is refused (fail closed) */
+export const ARGS_DEPTH_MAX = 6
+export const ARGS_NODES_MAX = 200
+
+/**
+ * One walk over a tool's arguments, shared by every check: each object key and string leaf, and whether the value went
+ * past ARGS_DEPTH_MAX or ARGS_NODES_MAX. `map` (optional) rewrites each string leaf on the way, for scrubForDocs.
+ */
+export function walkArgs(args: unknown, map?: (s: string) => string): { value: unknown; keys: string[]; strings: string[]; overflow: boolean } {
+  const keys: string[] = [], strings: string[] = []
+  let nodes = 0, overflow = false
+  const walk = (v: unknown, depth: number): unknown => {
+    if (overflow) return undefined
+    if (++nodes > ARGS_NODES_MAX || depth > ARGS_DEPTH_MAX) { overflow = true; return undefined }
+    if (typeof v === 'string') { strings.push(v); return map ? map(v) : v }
+    if (Array.isArray(v)) return v.map(x => walk(x, depth + 1))
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => { keys.push(k); return [k, walk(x, depth + 1)] }))
+    return v
+  }
+  const value = walk(args, 0)
+  return { value, keys, strings, overflow }
+}
+
+/** whether an argument name carries a name: a word the question or the chat named, or a capitalized word that is not product-shaped */
+function keyNames(key: string, names: readonly string[], productTerms: ReadonlySet<string>): boolean {
+  const known = new Set(names.flatMap(n => n.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []))
+  return (key.match(/[\p{L}\p{N}]+/gu) ?? []).some(w => known.has(w.toLowerCase()) || (/^\p{Lu}\p{Ll}/u.test(w) && !productTerms.has(w.toLowerCase())))
+}
+
 /**
  * a docs or web tool's arguments with every name taken out (docsQuery), every string leaf of nested objects and arrays
- * included; null when any string leaf has nothing usable left, so the whole call is refused rather than sent half-named.
- * `names`: the names known from the question and the chat, taken out in any case
+ * included; null (the call is refused, never sent half-named) when any string leaf has nothing usable left, an argument
+ * name carries a name, or the arguments are too deep or too big. `names`: the names known from the question and the
+ * chat, taken out in any case
  */
 export function scrubForDocs(args: Record<string, unknown>, productTerms: ReadonlySet<string> = new Set(), names: readonly string[] = []): Record<string, unknown> | null {
   let empty = false
-  const walk = (v: unknown, depth: number): unknown => {
-    if (empty) return undefined
-    if (typeof v === 'string') { const q = docsQuery(v, names, productTerms); if (!q) empty = true; return q }
-    if (Array.isArray(v)) return v.map(x => walk(x, depth + 1))
-    if (v && typeof v === 'object') {
-      if (depth > 6) { empty = true; return undefined }
-      return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, walk(x, depth + 1)]))
-    }
-    return v
-  }
-  const out = walk(args, 0) as Record<string, unknown>
-  return empty ? null : out
+  const got = walkArgs(args, (v) => { const q = docsQuery(v, names, productTerms); if (!q) empty = true; return q })
+  if (empty || got.overflow || got.keys.some(k => keyNames(k, names, productTerms))) return null
+  return got.value as Record<string, unknown>
 }
 
 /**
@@ -124,33 +145,84 @@ export function namesIn(texts: readonly string[], productTerms: ReadonlySet<stri
   return [...out]
 }
 
-/** every string leaf of a value */
-const stringsOf = (v: unknown, depth = 0): string[] => typeof v === 'string' ? [v] : depth > 6 || !v || typeof v !== 'object' ? []
-  : (Array.isArray(v) ? v : Object.values(v as Record<string, unknown>)).flatMap(x => stringsOf(x, depth + 1))
-
 const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 
+/** shingles kept at most; past it the guard refuses every further lookup rather than stop guarding */
+export const SHINGLES_MAX = 500_000
+
 /**
- * why these arguments may not go to a server, or null: a string too long, all of them too long, or a run of
- * MEETING_RUN_WORDS words copied from meeting text read for this question (any server, not only public ones)
+ * What the exfiltration guard knows was read for a question: every run of MEETING_RUN_WORDS words of the meeting text,
+ * the chat's earlier answers and the context the follow-up rewrite read, as a set. It never stops guarding: past
+ * SHINGLES_MAX it is `full`, and every outbound lookup is refused from then on.
  */
-export function argumentProblem(args: Record<string, unknown>, meetingText: string): string | null {
-  const leaves = stringsOf(args)
-  if (leaves.some(l => l.length > SERVER_ARG_MAX) || leaves.join('').length > SERVER_ARGS_MAX) return `Ask a source with a short query: at most ${SERVER_ARG_MAX} characters, never meeting text.`
-  if (!meetingText) return null
-  const said = ` ${wordsOf(meetingText).join(' ')} `
-  for (const leaf of leaves) {
-    const w = wordsOf(leaf)
-    for (let i = 0; i + MEETING_RUN_WORDS <= w.length; i++) if (said.includes(` ${w.slice(i, i + MEETING_RUN_WORDS).join(' ')} `)) return 'Never send meeting content to a source: ask with a short query of your own words.'
+export function createReadGuard(max = SHINGLES_MAX) {
+  const shingles = new Set<string>()
+  let full = false
+  return {
+    add(text: string) {
+      if (full) return
+      const w = wordsOf(text)
+      for (let i = 0; i + MEETING_RUN_WORDS <= w.length; i++) {
+        shingles.add(w.slice(i, i + MEETING_RUN_WORDS).join(' '))
+        if (shingles.size > max) { full = true; shingles.clear(); return }
+      }
+    },
+    /** whether a text holds a run of read words */
+    holds(text: string): boolean {
+      const w = wordsOf(text)
+      for (let i = 0; i + MEETING_RUN_WORDS <= w.length; i++) if (shingles.has(w.slice(i, i + MEETING_RUN_WORDS).join(' '))) return true
+      return false
+    },
+    full: () => full,
   }
+}
+export type ReadGuard = ReturnType<typeof createReadGuard>
+
+/**
+ * why these arguments may not go to a server, or null: too deep or too big, a string too long, all of them too long,
+ * or a key or value holding a run of MEETING_RUN_WORDS words that was read for this question (any server, not only
+ * public ones). A full guard refuses everything (fail closed)
+ */
+export function argumentProblem(args: Record<string, unknown>, guard: ReadGuard | string): string | null {
+  const read = typeof guard === 'string' ? (() => { const g = createReadGuard(); g.add(guard); return g })() : guard
+  const { keys, strings, overflow } = walkArgs(args)
+  const all = [...keys, ...strings]
+  if (overflow || all.some(l => l.length > SERVER_ARG_MAX) || all.join('').length > SERVER_ARGS_MAX) return `Ask a source with a short query: at most ${SERVER_ARG_MAX} characters, never meeting text.`
+  if (read.full()) return 'Too much meeting text was read for this question to check what goes out: answer from what was found.'
+  if (all.some(l => read.holds(l))) return 'Never send meeting content to a source: ask with a short query of your own words.'
   return null
 }
 
-/** the text with only links Ole received kept: a markdown link keeps its label, a bare unknown address goes (#42, #107) */
+/** the address a markdown destination names: `<url>` or `url`, without a title */
+const destination = (raw: string) => { const t = raw.trim(); return (t.startsWith('<') ? t.slice(1, t.indexOf('>') > 0 ? t.indexOf('>') : undefined) : t.split(/\s+/)[0]) ?? '' }
+
+/**
+ * The text with only links Ole received (#42, #107), markdown-aware first: an image becomes its alt text (never loaded),
+ * a link keeps its label and, when received, its address without a title, a reference definition stays only when
+ * received, an autolink `<url>` stays bare only when received. Then every address left, whatever surrounds it, is
+ * checked, and anything not received goes.
+ */
 export function keepReceivedLinks(text: string, received: ReadonlySet<string>): string {
-  return text.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, label: string, url: string) => keepLink(url, received) ? m : label)
-    .replace(/(?<!\()https?:\/\/[^\s)\]]+/g, (url) => keepLink(url.replace(/[.,;:]+$/, ''), received) ? url : '')
-    .replace(/ {2,}/g, ' ').replace(/ +([.,;:!?])/g, '$1')
+  const ok = (url: string) => keepLink(url, received)
+  const defs = new Set<string>()
+  let out = text
+    // reference definitions: [ref]: url "title"
+    .replace(/^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(\S+).*$/gm, (_m, ref: string, url: string) => { const u = destination(url); if (ok(u)) { defs.add(ref.toLowerCase()); return `[${ref}]: ${u}` } return '' })
+    // images: ![alt](url "title") and ![alt][ref]
+    .replace(/!\[([^\]\n]*)\]\(([^)\n]*)\)/g, (_m, alt: string) => alt)
+    .replace(/!\[([^\]\n]*)\]\[[^\]\n]*\]/g, (_m, alt: string) => alt)
+    // links: [label](url "title") and [label](<url>)
+    .replace(/\[([^\]\n]+)\]\(([^)\n]*)\)/g, (_m, label: string, dest: string) => { const u = destination(dest); return ok(u) ? `[${label}](${u})` : label })
+    // reference links whose definition went
+    .replace(/\[([^\]\n]+)\]\[([^\]\n]*)\]/g, (m, label: string, ref: string) => defs.has((ref || label).toLowerCase()) ? m : label)
+    // autolinks
+    .replace(/<((?:https?|ftp|mailto|data|javascript|file):[^>\s]*)>/gi, (_m, url: string) => ok(url) ? url : '')
+  // every address left, wherever it stands: any scheme-like token not received goes
+  out = out.replace(/(?:https?|ftp|data|javascript|file|vbscript):\/*[^\s<>"'`]*/gi, (token) => {
+    const url = token.replace(/[.,;:!?)\]]+$/, '')
+    return ok(url) ? token : token.slice(url.length)
+  })
+  return out.replace(/\n{3,}/g, '\n\n').replace(/ {2,}/g, ' ').replace(/ +([.,;:!?])/g, '$1').replace(/\(\s*\)/g, '')
 }
 
 /** numbers as an answer writes them and a result holds them: digits only */
@@ -216,9 +288,13 @@ export function createLibraryAsk(d: LibraryAskDeps) {
     const lookups: Lookup[] = []
     // the names the question and the chat mention: never in a docs search
     const known = namesIn([question, ...(resolved ? [resolved] : []), ...turns.flatMap(t => [t.question, t.answer])], d.productTerms?.())
-    // the meeting text read for this question: a lookup's arguments may never carry it
-    let meetingText = ''
-    const read = (r: ToolResult) => { for (const i of r.items) if (meetingText.length < 200_000) meetingText += `\n${i.text}`; return r }
+    // what was read for this question: a lookup's arguments may never carry it
+    // seeded with the chat's earlier answers and the context the follow-up rewrite read; never stops guarding (ReadGuard)
+    const guard = createReadGuard()
+    for (const t of thread.turns) guard.add(t.answer)
+    for (const t of turns) guard.add(t.answer)
+    if (thread.digest) guard.add(thread.digest)
+    const read = (r: ToolResult) => { for (const i of r.items) guard.add(i.text); return r }
     const definitions: ChatModelFunctions = Object.fromEntries(offered.map(t => [t.name, { description: t.description, params: (t.parameters ?? { type: 'object', properties: {} }) as ChatModelFunctions[string]['params'] }]))
     const instructions = offered.length ? `${LIBRARY_SOURCE_RULES}\n${LIBRARY_ANSWER_SHAPE}` : LIBRARY_ANSWER_SHAPE
 
@@ -226,7 +302,7 @@ export function createLibraryAsk(d: LibraryAskDeps) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ReadArgumentError('Arguments must be an object')
       let args = raw as Record<string, unknown>
       // any server: short queries only, and never meeting text (an injected result can't make it exfiltrate)
-      const problem = argumentProblem(args, meetingText)
+      const problem = argumentProblem(args, guard)
       if (problem) throw new ReadArgumentError(problem)
       const step = (count: number): AgentStep => ({ kind: 'server', server: t.serverName, count, ...(queryOf(args) ? { query: queryOf(args) } : {}) })
       // a docs or web tool never gets a name (#86, #91)
