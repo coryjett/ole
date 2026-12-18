@@ -51,6 +51,8 @@ import { askFakeNotifications, chatMeetings, fakeAccess, fakeDownloadDeps, fakeH
 import { createPermissions } from './permissions'
 import { hookPreferences, onboardingShowing } from './preferences'
 import { hookOleSecrets, readSecret } from './ole/yogurt/secrets'
+import { providerKeysFor } from './ole/yogurt/providerKeys'
+import { isRemote, modelFor, resolveSection, type SectionId } from './ole/core/sections'
 import { hookOleProviders, providersOf } from './ole/yogurt/providers'
 import { createOpenAIModel } from './ole/yogurt/openaiModel'
 import { hookOle, testServer } from './ole/yogurt/session'
@@ -902,6 +904,9 @@ app.whenReady().then(() => {
   protect()
   hookOleServers({ file: settingsFile, test: testServer })
   const oleProviders = () => providersOf(loadSettings(settingsFile))
+  // Ole sections (0.1.6): each part's connection, model and key through one resolver and one key getter
+  const oleSection = (id: SectionId) => resolveSection(oleProviders().sections, id)
+  const oleKeys = () => providerKeysFor(settingsFile)
   const ole = hookOle({
     file: settingsFile,
     send: (s) => { win?.webContents.send('ole:state', s); sendWidgetTranscript('ole:state', s) },
@@ -1021,8 +1026,14 @@ app.whenReady().then(() => {
   onMeetingStart(() => queue.recordingChanged())
   hookTranscription({ store, modelPath: () => asrNow()?.path, smallerModels: () => setup.installed()?.smallerAsr ?? [],
     // Ole: OpenAI transcription when chosen (#85, #89); no plain copy of the mic beside audio sealed at rest (#204)
-    useOpenAI: () => oleProviders().transcription === 'openai',
-    openai: { key: () => readSecret(settingsFile, 'openai'), model: () => oleProviders().openaiTranscribeModel, streaming: () => oleProviders().openaiStreaming },
+    // Ole sections (0.1.6): Transcription's own connection or the one it shares, through the one key getter
+    useOpenAI: () => isRemote(oleSection('transcription').runsOn),
+    openai: {
+      key: () => oleKeys().peek('transcription'), chunkKey: () => oleKeys().key('transcription'),
+      model: () => modelFor(oleSection('transcription')), liveModel: () => modelFor(oleSection('transcription'), 'liveModel'),
+      baseUrl: () => oleSection('transcription').baseUrl, streaming: () => oleProviders().openaiStreaming,
+      refresh: () => oleKeys().auth('transcription').refresh(), report: (problem) => oleKeys().report('transcription', problem), renew: () => oleKeys().renew('transcription'),
+    },
     sealedAudio: () => !!filesKey(),
     beforeLoad: () => queue.beforeSpeech(),
     // Parakeet for the languages it covers, once it is downloaded and checked (whisper reads everything until then, and with the kill switch)
@@ -1129,21 +1140,25 @@ app.whenReady().then(() => {
   const smallMac = isFake() ? process.env.YOGURT_FAKE_SMALL_MAC === '1' : isSmallMac(os.totalmem())
   const memory = notesMemory(smallMac)
   const localModel = createNotesModel({ engine, modelPath: () => setup.notesPath(), onLoaded: path => setup.notesModelLoaded(path), contextSize: memory.contextSize, ...(memory.releaseSpeech ? { beforeLoad: releaseIdleSpeech } : {}) })
-  // Ole: the notes model is OpenAI or the local one, chosen per job so a Settings change applies to the next one
-  // OpenAI, or the person's OpenAI-compatible server (#17): key, address and model follow the Assistant choice per job
-  const custom = () => oleProviders().assistant === 'custom'
-  const openaiModel = createOpenAIModel({
-    key: () => custom() ? (readSecret(settingsFile, 'custom') ?? '') : readSecret(settingsFile, 'openai'),
-    model: () => custom() ? (oleProviders().customModel || 'default') : oleProviders().openaiChatModel,
-    baseUrl: () => custom() ? oleProviders().customBaseUrl : 'https://api.openai.com/v1',
+  // Ole: the notes model is a section's connection (Notes for the notes, titles and read-ahead; Live for Ask outside
+  // calls) or the local one, chosen per job so a Settings change applies to the next one. Address, model and key come
+  // through the section's one resolver and key getter (core/sections.ts, core/providerKeys.ts)
+  const sectionModel = (section: 'notes' | 'live') => createOpenAIModel({
+    key: () => null, auth: () => oleKeys().auth(section),
+    model: () => modelFor(oleSection(section)), baseUrl: () => oleSection(section).baseUrl,
   })
-  const onOpenAI = () => oleProviders().assistant !== 'local'
-  const model: typeof localModel = {
-    llm: (...a) => (onOpenAI() ? openaiModel : localModel).llm(...a),
+  const notesOpenAI = sectionModel('notes'), liveOpenAI = sectionModel('live')
+  const onOpenAI = () => isRemote(oleSection('notes').runsOn)
+  const remoteOr = (remote: () => boolean, openai: typeof localModel): typeof localModel => ({
+    llm: (...a) => (remote() ? openai : localModel).llm(...a),
     unload: () => localModel.unload(),
-    loaded: () => onOpenAI() ? openaiModel.loaded() : localModel.loaded(),
-    needsLoad: () => onOpenAI() ? false : localModel.needsLoad(),
-  }
+    loaded: () => remote() ? openai.loaded() : localModel.loaded(),
+    needsLoad: () => remote() ? false : localModel.needsLoad(),
+  })
+  const model = remoteOr(onOpenAI, notesOpenAI)
+  // Ask outside calls (library chat) follows Live when Live can run (OpenAI with a key, or a Custom server); otherwise,
+  // Live off or no OpenAI key yet (a new install), it runs on this computer, as it did before sections
+  const askModel = remoteOr(() => oleKeys().ready('live'), liveOpenAI)
   // first run: the notes model lands after recording already works; jobs wait in the queue for it
   // the embedding model (meaning search across meetings) runs in the same worker and is let go with the notes model
   const embedder = createEmbedder({ engine, modelPath: () => setup.installed()?.embed, id: bundledCatalog.embedding.id, dims: bundledCatalog.embedding.dims })
@@ -1383,7 +1398,7 @@ app.whenReady().then(() => {
     locale: () => localeTag(app.getSystemLocale()),
     // test mode's stand-in model makes no tool calls: it answers the one-shot way
     agentEnabled: () => !isFake() && agentEnabled(true, bundledCatalog.models.find(m => m.builds.some(b => basename(setup.notesPath() ?? '') === b.url.split('/').pop()))?.id),
-    store, library, indexer, embedder, queue, model, onProcessor: () => 'onProcessor' in engine && engine.onProcessor(),
+    store, library, indexer, embedder, queue, model: askModel, onProcessor: () => 'onProcessor' in engine && engine.onProcessor(),
     send: (v) => {
       win?.webContents.send('conversations:changed', v)
       if (v.chips.length === 1 && v.chips[0].kind === 'meeting') win?.webContents.send('chat:changed', { ...v, meetingId: v.chips[0].id })

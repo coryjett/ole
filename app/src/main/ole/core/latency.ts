@@ -61,6 +61,8 @@ export type LatencyRecorder = {
   lookup(event: 'made' | 'cached' | 'empty' | 'dropped'): void
   /** a proactive lookup event (#198 part 4); for 'shown', ms from the moment to the card; for 'rewrite' and 'verbatim', ms the rewrite took */
   proactive(event: ProactiveEvent, ms?: number): void
+  /** a card dropped before it showed (0.1.6): only a record's title, or only scheduling from another call; rc.8, only an email's reply plumbing */
+  dropped(kind: 'title' | 'logistics' | 'email'): void
   /** what was measured so far; undefined when nothing was */
   timing(): OleCallTiming | undefined
 }
@@ -81,6 +83,7 @@ export function createLatencyRecorder(): LatencyRecorder {
   const lookups = { made: 0, cacheHits: 0, empty: 0, dropped: 0 }
   const proactive = { moments: 0, lookups: 0, cacheHits: 0, shown: 0, quiet: 0, capped: 0, prefetched: 0, hinted: 0, rewritten: 0, verbatim: 0, stale: 0, full: 0, dropped: 0, rate: 0, duplicate: 0 }
   const toCard: number[] = [], rewrites: number[] = []
+  const dropped = { titles: 0, logistics: 0, emails: 0 }
   const proactiveKey: Record<ProactiveEvent, keyof typeof proactive> = { moment: 'moments', lookup: 'lookups', cache: 'cacheHits', shown: 'shown', quiet: 'quiet', capped: 'capped', prefetch: 'prefetched',
     hint: 'hinted', rewrite: 'rewritten', verbatim: 'verbatim', stale: 'stale', full: 'full', dropped: 'dropped', duplicate: 'duplicate' }
   return {
@@ -138,6 +141,7 @@ export function createLatencyRecorder(): LatencyRecorder {
       if (event === 'shown' && typeof ms === 'number') push(toCard, ms)
       if ((event === 'rewrite' || event === 'verbatim') && typeof ms === 'number') push(rewrites, ms)
     },
+    dropped(kind) { if (kind === 'title') dropped.titles++; else if (kind === 'logistics') dropped.logistics++; else if (kind === 'email') dropped.emails++ },
     timing() {
       const t: OleCallTiming = {}
       const c = stat(cards)
@@ -166,6 +170,7 @@ export function createLatencyRecorder(): LatencyRecorder {
         t.proactive = { ...rest, ...(tc ? { toCard: tc } : {}), ...(rw ? { rewrite: rw } : {}), ...(stale ? { stale } : {}), ...(full ? { full } : {}), ...(dropped ? { dropped } : {}),
           ...(rate ? { rate } : {}), ...(duplicate ? { duplicate } : {}) }
       }
+      if (dropped.titles || dropped.logistics || dropped.emails) t.dropped = { titles: dropped.titles, logistics: dropped.logistics, ...(dropped.emails ? { emails: dropped.emails } : {}) }
       return Object.keys(t).length ? t : undefined
     },
   }
@@ -236,6 +241,8 @@ export function savedTiming(v: unknown): OleCallTiming | undefined {
       ...(num(pr.stale) ? { stale: num(pr.stale)! } : {}), ...(num(pr.full) ? { full: num(pr.full)! } : {}), ...(num(pr.dropped) ? { dropped: num(pr.dropped)! } : {}),
       ...(num(pr.rate) ? { rate: num(pr.rate)! } : {}), ...(num(pr.duplicate) ? { duplicate: num(pr.duplicate)! } : {}) }
   }
+  const dr = o.dropped && typeof o.dropped === 'object' && !Array.isArray(o.dropped) ? o.dropped as Record<string, unknown> : null
+  if (dr && (num(dr.titles) || num(dr.logistics) || num(dr.emails))) t.dropped = { titles: num(dr.titles) ?? 0, logistics: num(dr.logistics) ?? 0, ...(num(dr.emails) ? { emails: num(dr.emails)! } : {}) }
   return Object.keys(t).length ? t : undefined
 }
 
@@ -286,5 +293,7 @@ export function timingLine(t: OleCallTiming | undefined): string {
     parts.push(`proactive ${p.moments} moments, ${p.lookups} lookups, ${p.cacheHits} reused, ${p.shown} shown, ${p.quiet} quiet, ${p.capped} capped${why.length ? ` (${why.join(', ')})` : ''}, ${p.prefetched} ahead${p.toCard ? `, to card p50 ${secs(p.toCard.p50Ms)}` : ''}`
       + `${p.hinted ? `, ${p.hinted} from the bullets reply` : ''}${p.rewritten || p.verbatim ? `, ${p.rewritten ?? 0} rewritten, ${p.verbatim ?? 0} kept as found` : ''}${p.rewrite ? `, rewrite p50 ${secs(p.rewrite.p50Ms)}` : ''}`)
   }
+  // cards that stated no fact (0.1.6): a record's title alone, or scheduling from another call
+  if (t.dropped) parts.push(`cards dropped ${t.dropped.titles} title, ${t.dropped.logistics} logistics${t.dropped.emails ? `, ${t.dropped.emails} email` : ''}`)
   return `ole timing: ${parts.join('; ') || 'nothing measured'}`
 }

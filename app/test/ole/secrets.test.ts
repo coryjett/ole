@@ -25,6 +25,8 @@ let file = ''
 beforeEach(() => { keychain.available = true; dir = mkdtempSync(join(tmpdir(), 'ole-secrets-')); file = join(dir, 'settings.json'); hookOleSecrets({ file }) })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); handlers.clear() })
 
+/** every section key's name, unset (core/secrets.ts SECTION_SECRET_NAMES) */
+const UNSET = Object.fromEntries(['openai', 'custom', 'openai:live', 'custom:live', 'openai:notes', 'custom:notes', 'openai:transcription', 'custom:transcription'].map(n => [n, { set: false, masked: '' }]))
 const set = (name: unknown, value: unknown) => handlers.get('ole:secret:set')!(null, name, value)
 const status = (names?: unknown) => handlers.get('ole:secret:status')!(null, names)
 
@@ -48,7 +50,7 @@ it('readSecret returns the plain key in the main process', () => {
 
 it('status is masked and never holds the key', () => {
   const after = set('openai', 'sk-test-123456')
-  expect(after).toEqual({ openai: { set: true, masked: 'sk-…3456' } })
+  expect(after).toEqual({ ...UNSET, openai: { set: true, masked: 'sk-…3456' } })
   expect(status()).toEqual(after)
   expect(status(['openai', 'mcp:crm'])).toEqual({ openai: { set: true, masked: 'sk-…3456' }, 'mcp:crm': { set: false, masked: '' } })
   expect(JSON.stringify(status())).not.toContain('sk-test-123456')
@@ -100,14 +102,19 @@ it('rejects unknown names and non-string values', () => {
 it('status names from IPC are validated', () => {
   expect(() => status(['openai', 'mcp:Bad'])).toThrow('Invalid secret')
   expect(() => status('openai')).toThrow('Invalid secret')
-  expect(() => status(Array.from({ length: 21 }, (_, i) => `mcp:s${i}`))).toThrow('Invalid secret')
+  expect(() => status(Array.from({ length: 41 }, (_, i) => `mcp:s${i}`))).toThrow('Invalid secret')
+  // a section's own key is a name; any other section or provider is not
+  expect(isSecretName('openai:live')).toBe(true)
+  expect(isSecretName('custom:transcription')).toBe(true)
+  expect(isSecretName('openai:prepare')).toBe(false)
+  expect(isSecretName('anthropic:live')).toBe(false)
   expect(() => secretStatus(file, ['nope' as never])).toThrow('Invalid secret')
 })
 
 it('the default status covers the OpenAI key and every configured server', () => {
   updateSettings(file, { oleMcpServers: [{ id: 'crm', name: 'CRM', url: 'https://crm.example/mcp', enabled: true }, { id: 'docs', name: 'Docs', url: 'https://docs.example/mcp', enabled: false }] })
   set('mcp:crm', 'crm-key-123456789')
-  expect(status()).toEqual({ openai: { set: false, masked: '' }, 'mcp:crm': { set: true, masked: 'crm…6789' }, 'mcp:docs': { set: false, masked: '' } })
+  expect(status()).toEqual({ ...UNSET, 'mcp:crm': { set: true, masked: 'crm…6789' }, 'mcp:docs': { set: false, masked: '' } })
   expect(JSON.stringify(status())).not.toContain('crm-key')
 })
 

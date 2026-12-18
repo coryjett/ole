@@ -113,12 +113,18 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   olePrepareModel?: string
   oleCustomBaseUrl?: string
   oleCustomModel?: string
+  /** Ole: the Custom server's key from a command (ole/core/keyCommand.ts): the source, the command (never a key), seconds between runs */
+  oleCustomKeySource?: 'key' | 'command'
+  oleCustomKeyCommand?: string
+  oleCustomKeyRefreshSec?: number
   olePrepareOn?: 'assistant' | 'local'
   /** Ole: the person picked these providers themselves; the OpenAI key never changes them (#10) */
   oleTranscriptionChosen?: boolean
   oleAssistantChosen?: boolean
   /** Ole: providers the OpenAI key switched to OpenAI, so Undo and removing the key put back only those */
-  oleAutoSwitched?: Array<'transcription' | 'assistant'>
+  oleAutoSwitched?: Array<'transcription' | 'assistant' | 'notes'>
+  /** Ole: where each section (Prepare, Live, Notes, Transcription) runs, its connection and model (ole/core/sections.ts); the fields above are read for one release when it is absent */
+  oleSections?: Partial<Record<import('./ole/core/sections').SectionId, Partial<import('./ole/core/sections').SectionConfig>>>
   /** Ole: the person's own instructions for the pre-call warm-up (ole/core/providers.ts); at most 8000 characters */
   oleWarmupInstructions?: string
   /** Ole: the MCP servers the person added (ole/core/servers.ts); each key is the secret `mcp:<id>` */

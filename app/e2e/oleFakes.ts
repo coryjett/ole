@@ -27,11 +27,20 @@ export type FakeServer = {
   port: number
   /** the https address Ole is given; the app's fetch is pointed at this server instead (pointFetchAt) */
   base: string
-  /** every request, in order: method, path and parsed JSON body */
-  requests: Array<{ method: string; path: string; body: unknown }>
+  /** every request, in order: method, path, parsed JSON body and the Authorization header it carried */
+  requests: Array<{ method: string; path: string; body: unknown; auth?: string }>
   googleEvents: GoogleEvent[]
+  /**
+   * with `manyCards`, how many bullets turns answer at once (0.1.6: a spec scrolls between them); a later turn's reply
+   * waits until releaseCards(). Unlimited unless set
+   */
+  cardTurns: number
+  releaseCards(): void
   close(): Promise<void>
 }
+
+/** with `nutshell`, the Live tab's running record and topics the fake model gives (0.1.6) */
+export const NUTSHELL = { topic: 'Launch timing', later: 'Pilot teams', decision: 'Launch moves to Tuesday', question: 'Which regions go first?', statement: 'Site goes live Tuesday' }
 
 const json = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
@@ -56,7 +65,17 @@ export const MORE_CARDS = [
 ]
 
 /** the model: Prepare (no stream), live cards (JSON object), notes after a call (streamed text) */
-function chatReply(res: ServerResponse, body: Chat, o: { manyCards?: boolean; turn: number }) {
+function chatReply(res: ServerResponse, body: Chat, o: { manyCards?: boolean; turn: number; nutshell?: boolean; released?: boolean }) {
+  const sys = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content as string : ''
+  const reply = (content: string) => json(res, 200, { id: 'c3', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] })
+  if (o.nutshell && body.response_format?.type === 'json_object' && sys.startsWith('You keep a running record of a live call')) {
+    return reply(JSON.stringify({ summary: 'Launch plan for Tuesday.', openQuestions: [{ text: NUTSHELL.question, at: '0:05' }], answeredQuestions: [],
+      decisions: [{ text: NUTSHELL.decision, at: '0:06' }], commitments: [], keyStatements: [{ who: 'Them', what: NUTSHELL.statement, at: '0:04' }] }))
+  }
+  if (o.nutshell && body.response_format?.type === 'json_object' && sys.startsWith('You keep the list of the main topics')) {
+    // a second topic once held cards were released, so a spec sees a topic arrive with them
+    return reply(JSON.stringify({ topics: [{ title: NUTSHELL.topic, since: '0:04', bullets: [] }, ...(o.released ? [{ title: NUTSHELL.later, since: '0:12', bullets: [] }] : [])] }))
+  }
   if (body.response_format?.type === 'json_object') {
     // manyCards: the first turn gives the usual card and two more, each later turn three more, until the list runs out
     const texts = !o.manyCards ? [CARD_TEXT] : o.turn === 0 ? [CARD_TEXT, ...MORE_CARDS.slice(0, 2)] : MORE_CARDS.slice(2 + (o.turn - 1) * 3, 5 + (o.turn - 1) * 3)
@@ -92,22 +111,27 @@ function mcpReply(res: ServerResponse, msg: { id?: number; method?: string; para
 }
 
 /** the fake model, MCP and Google Calendar server on 127.0.0.1, on a port of its own */
-export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCards?: boolean } = {}): Promise<FakeServer> {
+export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCards?: boolean; nutshell?: boolean; models?: string[] } = {}): Promise<FakeServer> {
   const requests: FakeServer['requests'] = []
   let turn = 0
-  const self = { googleEvents: o.googleEvents ?? [] }
+  /** bullets turns waiting for releaseCards() */
+  const held: Array<() => void> = []
+  let released = false
+  const self = { googleEvents: o.googleEvents ?? [], cardTurns: Number.POSITIVE_INFINITY,
+    releaseCards: () => { released = true; self.cardTurns = Number.POSITIVE_INFINITY; for (const go of held.splice(0)) go() } }
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     const raw = await readBody(req)
     let body: unknown = null
     try { body = raw ? JSON.parse(raw) : null } catch { body = raw }
-    requests.push({ method: req.method ?? 'GET', path: url.pathname, body })
-    if (url.pathname === '/v1/models') return json(res, 200, { object: 'list', data: [{ id: 'fake-model', object: 'model' }] })
+    requests.push({ method: req.method ?? 'GET', path: url.pathname, body, ...(req.headers.authorization ? { auth: req.headers.authorization } : {}) })
+    if (url.pathname === '/v1/models') return json(res, 200, { object: 'list', data: ['fake-model', ...(o.models ?? [])].map(id => ({ id, object: 'model' })) })
     if (url.pathname === '/v1/chat/completions') {
       const chat = (body ?? {}) as Chat
       const sys0 = chat.messages?.[0]?.content
       const bulletsTurn = typeof sys0 === 'string' && sys0.includes('surfacing short context bullets')
-      const reply = chatReply(res, chat, { manyCards: o.manyCards && bulletsTurn, turn })
+      if (o.manyCards && bulletsTurn && turn >= self.cardTurns) await new Promise<void>((go) => held.push(go))
+      const reply = chatReply(res, chat, { manyCards: o.manyCards && bulletsTurn, turn, nutshell: o.nutshell, released })
       // a bullets turn (its system prompt) moves on to the next cards
       const sys = chat.messages?.[0]?.content
       if (chat.response_format?.type === 'json_object' && typeof sys === 'string' && sys.includes('surfacing short context bullets')) turn++
@@ -129,7 +153,7 @@ export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCar
   const port = (server.address() as AddressInfo).port
   return Object.assign(self, {
     port, base: `https://127.0.0.1:${port}`, requests,
-    close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()) }),
+    close: () => new Promise<void>((resolve) => { self.releaseCards(); server.closeAllConnections(); server.close(() => resolve()) }),
   })
 }
 

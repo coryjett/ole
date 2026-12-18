@@ -528,3 +528,22 @@ describe('pipeline, quiet sounds that are not speech', () => {
     expect(await run('Thank you.', tone(1))).toEqual(['them: Thank you.'])
   })
 })
+
+describe('pipeline chunk length (Ole)', () => {
+  const lengths = async (maxChunkMs?: number) => {
+    const asked: number[] = []
+    const p = createPipeline({ meetingId: 'm1', holdMs: 10, maxChunkMs, transcribe: async (c) => { asked.push(c.samples.length / 16); return [] }, save: () => {}, emit: () => {} })
+    const all = Float32Array.from([...tone(30), ...quiet(1.5)])
+    for (let i = 0; i < all.length; i += 1600) p.push('them', i / 16, all.subarray(i, i + 1600))
+    await p.finish()
+    return asked
+  }
+  it('cuts at 15 s by default (local and chunked transcription), and at the cap it is given (8 s while streaming)', async () => {
+    const def = await lengths()
+    expect(Math.max(...def)).toBeGreaterThan(13_000)
+    expect(Math.max(...def)).toBeLessThanOrEqual(15_000)
+    const short = await lengths(8000)
+    expect(short.length).toBeGreaterThan(def.length)
+    expect(Math.max(...short)).toBeLessThanOrEqual(8000)
+  })
+})

@@ -4,13 +4,14 @@ import { createContext, useContext, useEffect, useRef, useState, type KeyboardEv
 import { t } from '../../../shared/i18n'
 import type { OleBullet } from '../../../main/ole/core/types'
 import { httpsHref, shownSource } from '../../../main/ole/core/links'
+import { NEW_FADE_MS } from './oleNewTracker'
 
 export type OlePrepared = { meetingTitle: string | null; focus: string | null }
 
 /** bullets shown before the rest fold away */
 export const BULLETS_OPEN = 4
-/** how long a new bullet stays highlighted */
-export const NEW_MS = 8000
+/** how long a new bullet stays highlighted: as long as a new item's wash takes to fade, so the two agree */
+export const NEW_MS = NEW_FADE_MS
 
 /**
  * The source, as a link when Ole has a verified one (#42); links open in the browser. The label is cleaned and capped

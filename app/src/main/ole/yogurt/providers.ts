@@ -4,6 +4,7 @@ import type { OleProviders } from '../core/types'
 import { adoptOpenAI as adopt, PROVIDER_DEFAULTS, providersOf, revertOpenAI as revert } from '../core/providers'
 import { providerHandlers } from '../core/settingsHandlers'
 import { fileSecrets, fileSettings } from './settingsFile'
+import { providerKeysFor } from './providerKeys'
 
 export { PROVIDER_DEFAULTS, providersOf }
 
@@ -31,7 +32,7 @@ export function onOleProductTermsChanged(fn: () => void, now: OleProviders): voi
   termsSeen = termsKey(now)
 }
 
-const handlers = (file: string) => providerHandlers({ settings: fileSettings(file), secrets: fileSecrets(file), onChange: p => {
+const handlers = (file: string) => providerHandlers({ settings: fileSettings(file), secrets: fileSecrets(file), keys: providerKeysFor(file), onChange: p => {
   changed?.(p)
   if (p.prefetchRetentionDays !== retentionSeen) { retentionSeen = p.prefetchRetentionDays; retentionChanged?.() }
   if (termsKey(p) !== termsSeen) { termsSeen = termsKey(p); termsChanged?.() }
@@ -50,6 +51,9 @@ export function hookOleProviders(d: { file: string; onChange?: (p: OleProviders)
   ipcMain.handle('ole:openai:adopt', () => h.openaiAdopt())
   ipcMain.handle('ole:openai:revert', (_e, undo: unknown) => h.openaiRevert(undo))
   ipcMain.handle('ole:openai:models', () => h.openaiModels())
-  ipcMain.handle('ole:custom:models', () => h.customModels())
-  ipcMain.handle('ole:custom:test', () => h.customTest())
+  // each section's models, Test, and key command Test and status (0.1.6 sections); the section is checked in the handlers
+  ipcMain.handle('ole:section:models', (_e, section: unknown) => h.sectionModels(section))
+  ipcMain.handle('ole:section:test', (_e, section: unknown) => h.sectionTest(section))
+  ipcMain.handle('ole:section:key-test', (_e, section: unknown) => h.sectionKeyTest(section))
+  ipcMain.handle('ole:section:key-status', (_e, section: unknown) => h.sectionKeyStatus(section))
 }

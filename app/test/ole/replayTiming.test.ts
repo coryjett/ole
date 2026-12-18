@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { compareRuns, parseReplayArgs, replayCall, STUB_LATENCY_MS, summarise, stubChat, virtualClock, type ReplayFixture } from '../../src/main/ole/core/replay'
+import { compareRuns, parseReplayArgs, replayCall, STUB_LATENCY_MS, summarise, stubChat, virtualClock, type ReplayFixture, type ReplayTrace } from '../../src/main/ole/core/replay'
 import { FAST_EARLY_MIN_MS, FAST_MIN_MS, STALE_LINE_MS } from '../../src/main/ole/core/bullets'
 import { timingLine } from '../../src/main/ole/core/latency'
 
@@ -79,14 +79,32 @@ describe('card timing in the replay (#198)', () => {
   })
 
   it('one call with several staleMs, side by side', async () => {
+    // waited, stale 0: a final counts as reaching Ole with its first early line (card tail), so the statement read at
+    // the 45 s turn waited from 12000, not from its final at 16000
     const runs = await Promise.all([0, 2_000, 4_000].map(async staleMs => ({ label: `stale ${staleMs}`, report: await replayCall(call(), { stub: {}, settings: { staleMs } }) })))
     expect(compareRuns(runs)).toBe([
       'early-lines-call: card timing, stub model',
       '              cards  p50   p95    within 5s  arrival p50  arrival p95  fast p50  turn p50  turns  fast  waited p50',
-      '  stale 0     2      2.5s  27.5s  1/2        1.5s         24.5s        1: 2.5s   1: 27.5s  3      1     15.0s',
+      '  stale 0     2      2.5s  27.5s  1/2        1.5s         24.5s        1: 2.5s   1: 27.5s  3      1     19.0s',
       '  stale 2000  3      5.5s  6.5s   1/3        3.5s         3.5s         3: 5.5s   -         4      3     0.0s',
       '  stale 4000  3      7.5s  8.5s   1/3        5.5s         5.5s         3: 7.5s   -         4      3     0.0s',
     ].join('\n'))
+  })
+
+  it('the trace (--breakdown): each turn, and each Right now card with its line and how its time split', async () => {
+    const events: ReplayTrace[] = []
+    const r = await replayCall(call({ staleMs: 4_000 }), { stub: {}, trace: e => events.push(e) })
+    const turns = events.filter(e => e.kind === 'turn'), cards = events.filter(e => e.kind === 'card')
+    expect(turns.map(t => [t.startMs, t.endMs, t.fast])).toEqual([[1_000, 2_500, false], [16_000, 17_500, true], [31_000, 32_500, true], [57_000, 58_500, true]])
+    // one per Right now card the timing line counts; each about the line it heard, its turn's start, the model's 1.5 s
+    expect(cards).toHaveLength(r.timing!.cards!.count)
+    expect(cards.map(c => c.kind === 'card' && [c.path, c.shownMs, c.about.startMs, c.about.arrivalMs, c.about.early, c.startMs, c.lookupMs, c.modelMs])).toEqual([
+      ['fast', 17_500, 10_000, 12_000, true, 16_000, 0, 1_500],
+      ['fast', 32_500, 30_000, 31_000, true, 31_000, 0, 1_500],
+      ['fast', 58_500, 50_000, 53_000, false, 57_000, 0, 1_500],
+    ])
+    // numbers only: never a line's or a card's text
+    expect(JSON.stringify(events)).not.toMatch(/[a-z]{4,} [a-z]{4,}/i)
   })
 
   it('an old fixture with no early lines or arrival times replays as before: each line arrives at its start', async () => {
@@ -104,13 +122,16 @@ describe('card timing in the replay (#198)', () => {
 
   it('the command line', () => {
     // the lookup flags' defaults (#198): no profile, seed 1, the proactive path on, no grid, no comparison
-    const rest = { latency: [], profiles: {}, seed: 1, hit: null, proactive: true, rewriteMs: null, storeHit: null, grid: null, gridTop: 15, compare: null }
+    const rest = { latency: [], profiles: {}, seed: 1, hit: null, proactive: true, rewriteMs: null, storeHit: null, grid: null, gridTop: 15, compare: null, breakdown: false, stubOwn: false }
     expect(parseReplayArgs(['--stub', '--stale', '0,2000,4000', 'a.json'])).toEqual({ json: false, live: false, stub: 1_500, stale: [0, 2_000, 4_000], settings: {}, files: ['a.json'], ...rest })
     expect(parseReplayArgs(['--stub-latency=2500', '--fast-min', '2000', '--fast-early-min=1000', '--min-interval', '30000', '--json', 'a.json', 'b.json']))
       .toEqual({ json: true, live: false, stub: 2_500, stale: null, settings: { fastMinMs: 2_000, fastEarlyMinMs: 1_000, minIntervalMs: 30_000 }, files: ['a.json', 'b.json'], ...rest })
     expect(parseReplayArgs(['--live', '--stub', 'a.json'])).toEqual({ error: '--live and --stub: pick one' })
     expect(parseReplayArgs(['--stale', '0,x', 'a.json'])).toHaveProperty('error')
     expect(parseReplayArgs(['--bogus', 'a.json'])).toEqual({ error: 'unknown flag --bogus' })
+    // the card tail (#198): --breakdown, and --stub-own (the stub, with the cards about the user's own lines too)
+    expect(parseReplayArgs(['--stub', '--breakdown', 'a.json'])).toMatchObject({ breakdown: true, stub: 1_500, stubOwn: false })
+    expect(parseReplayArgs(['--stub-own', 'a.json'])).toMatchObject({ breakdown: false, stub: 1_500, stubOwn: true })
     expect(parseReplayArgs(['--stub'])).toEqual({ error: 'no fixture given' })
   })
 })

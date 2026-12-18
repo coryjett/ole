@@ -10,7 +10,7 @@ import type { Line } from '../../src/main/asr/transcribe'
 import { createEarlyLines, EARLY_STABLE_MS, type LiveReading } from '../../src/main/ole/core/earlyLines'
 import { createProactive, STALE_MAX_MS, STALE_MS } from '../../src/main/ole/core/proactive'
 import type { Found } from '../../src/main/ole/core/finder'
-import { createBulletsEngine, type ChatFn, type TranscriptLine } from '../../src/main/ole/core/bullets'
+import { createBulletsEngine, STALE_LINE_MS, type ChatFn, type TranscriptLine } from '../../src/main/ole/core/bullets'
 import { virtualClock } from '../../src/main/ole/core/replay'
 import { createLatencyRecorder, savedTiming, timingLine } from '../../src/main/ole/core/latency'
 
@@ -244,6 +244,28 @@ describe('moments and fast turns from early lines fire once (#198)', () => {
     await advance(clock, 30_000)
     // no fast turn for the final, and at the usual rhythm there is nothing new to read
     expect(prompts).toHaveLength(2)
+  })
+
+  it('a final waits for a trigger from when its first early line came, not staleMs again from the final (card tail)', async () => {
+    const clock = virtualClock()
+    const starts: number[] = []
+    const chat: ChatFn = async () => { starts.push(clock.now()); return { content: JSON.stringify({ bullets: [] }) } }
+    const engine = createBulletsEngine({ chat, tools: () => [], callTool: async () => '', context: () => null, onBullets: () => {}, log: () => {}, now: clock.now, timers: clock.timers,
+      minIntervalMs: 45_000, staleMs: STALE_LINE_MS })
+    engine.push({ speaker: 'Them', text: 'hello there', startMs: 0 })
+    await advance(clock, 1)
+    // an early line of a long statement: no trigger, so its turn comes when it has waited staleMs
+    await clock.advanceTo(10_000, settle)
+    const e: TranscriptLine = { speaker: 'Them', text: 'we run four clusters', startMs: 10_000 }
+    engine.push(e, { early: true })
+    await advance(clock, 10_000)
+    expect(starts).toEqual([0, 10_000 + STALE_LINE_MS])
+    // its final comes 16 s after the statement started and says much more: read at once, its words have waited already
+    await clock.advanceTo(26_000, settle)
+    engine.replace([e], { speaker: 'Them', text: 'we run four clusters in prod and two more in staging on older versions', startMs: 10_000 })
+    await advance(clock, 10_000)
+    engine.stop()
+    expect(starts).toEqual([0, 10_000 + STALE_LINE_MS, 26_000])
   })
 
   it('a final with more than its early lines said is read by the next turn', async () => {

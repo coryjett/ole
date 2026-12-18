@@ -90,7 +90,7 @@ DMG=dist/Ole-mac-arm64.dmg
 verify_identity "$DMG"
 if [ "$LOCAL" = 1 ]; then
   # Ole ships its locally signed builds: the feed must be Ole's own, never Yogurt's
-  grep -q 'repo: ole$' "$APP/Contents/Resources/app-update.yml" && ! grep -qi 'frigade\|yogurt' "$APP/Contents/Resources/app-update.yml" || { echo 'The release feed must be coryjett/ole' >&2; exit 1; }
+  grep -q 'repo: ole$' "$APP/Contents/Resources/app-update.yml" && ! grep -qi 'frigade\|yogurt' "$APP/Contents/Resources/app-update.yml" || { echo 'The release feed must be solo-io/ole' >&2; exit 1; }
   [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = net.cjett.ole ] || exit 1
 
 fi

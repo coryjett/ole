@@ -86,8 +86,15 @@ export function toWholeEnd(s: string, o: { sentenceMin?: number; clauseMin?: num
   if (at > 0) return t.slice(0, at + 1)
   let clause = -1
   for (const m of t.matchAll(CLAUSE)) if (m.index! >= t.length * (o.clauseMin ?? 0.45)) clause = m.index!
-  const kept = trimDangling(clause > 0 ? t.slice(0, clause) : t)
+  const kept = trimDangling(openBracket(clause > 0 ? t.slice(0, clause) : t))
   return kept ? `${kept}${ELLIPSIS}` : t
+}
+
+/** a cut that leaves a bracket open ("named (e.g., Acme"): the text before the bracket, when that keeps most of it (0.1.6) */
+function openBracket(t: string): string {
+  const open = Math.max(t.lastIndexOf('('), t.lastIndexOf('['))
+  const close = Math.max(t.lastIndexOf(')'), t.lastIndexOf(']'))
+  return open > close && open >= t.length * 0.3 ? t.slice(0, open).replace(/[\s,;:–—-]+$/u, '') : t
 }
 
 /** a piece of a result made to read whole: a mid-sentence start or a dangling end fixed, anything else as it was */
@@ -96,4 +103,31 @@ export function wholePiece(s: string): string {
   if (startsMidSentence(t)) t = fromWholeStart(t)
   if (endsDangling(t)) t = toWholeEnd(t)
   return t
+}
+
+const CUT = /^(?:\.{3}|…)\s*|\s*(?:\.{3}|…)$/gu
+
+/**
+ * A card's line or excerpt as a model wrote it, made to read whole (0.1.6). A model often copies a search result's
+ * excerpt with the server's cut marks ("...additional orgs were named (e.g., Acme..."). An ellipsis around an otherwise
+ * complete sentence goes; a cut start begins at a sentence start, or at a clause start after "…"; a cut end stops at a
+ * sentence end, or at a clause or word boundary with "…", never on a dangling word or inside an open bracket. A line
+ * with no cut mark is left as it is, unless it ends on a dangling word.
+ */
+export function wholeLine(s: string): string {
+  const t = s.replace(/\s+/g, ' ').trim()
+  const cutStart = /^(?:\.{3}|…)/u.test(t), cutEnd = /(?:\.{3}|…)$/u.test(t)
+  const core = t.replace(CUT, '').trim()
+  if (!core) return t
+  // capital or digit first and a sentence end last: whole, whatever the marks around it said
+  if (/^["“(]?[\p{Lu}\p{N}]/u.test(core) && /[.!?]["”)]?$/u.test(core)) return core
+  let out = core
+  // a capital after the cut reads as a start, kept after its ellipsis; a lower-case start moves to a whole one
+  // (a model's own line may start in lower case: only a cut mark says its start was cut)
+  if (cutStart) out = /^["“(]?[\p{Lu}\p{N}]/u.test(out) ? `${ELLIPSIS}${out}` : fromWholeStart(out)
+  if (cutEnd || endsDangling(out)) {
+    const lead = out.startsWith(ELLIPSIS) ? ELLIPSIS : ''
+    out = `${lead}${toWholeEnd(out.slice(lead.length))}`
+  }
+  return out
 }

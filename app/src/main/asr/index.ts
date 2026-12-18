@@ -23,6 +23,7 @@ import { hasVoice, type Chunk } from './chunker'
 import { MicInput } from './micInput'
 import { createOpenAITranscriber } from '../ole/yogurt/openaiTranscribe'
 import { createOpenAIStreaming, type Streaming, type WsFactory } from '../ole/yogurt/openaiStream'
+import { realtimeUrlOf } from '../ole/core/sections'
 
 /**
  * Live transcription of the meeting being recorded: the capture's audio goes through a pipeline (chunks, whisper-server,
@@ -264,7 +265,12 @@ export function hookTranscription(p: {
   modelPath: () => string | undefined
   /** Ole: transcribe through OpenAI instead of the local model (read when a meeting opens); no local model needed then */
   useOpenAI?: () => boolean
-  openai?: { key: () => string | null; model: () => string; fetch?: typeof fetch; streaming?: () => boolean; ws?: WsFactory }
+  openai?: {
+    /** the key now: sync for the Realtime socket (a command's key while fresh), and awaited per chunk */
+    key: () => string | null; chunkKey?: () => Promise<string | null>; model: () => string; fetch?: typeof fetch; streaming?: () => boolean; ws?: WsFactory
+    /** Ole sections (0.1.6): OpenAI or a Custom server's base URL, the live (streaming) model, and the key's refresh and report */
+    baseUrl?: () => string; liveModel?: () => string; refresh?: () => Promise<string | null>; report?: (problem: string | null) => void; renew?: () => void
+  }
   /** On a small Mac, let the notes models go before loading speech; capture keeps feeding the pipeline. */
   beforeLoad?: () => Promise<void> | undefined
   /** smaller speech models already on disk, best first: one takes over when the processor is too slow for the model (#156) */
@@ -362,9 +368,17 @@ export function hookTranscription(p: {
     // (the fixtures are in English, so with Parakeet there it reads them in either mode)
     else if (isFake()) transcribe = async (c, o) => (await import('./fake')).fakeTranscribe(c, o, promptOf(), whisperLanguage(spokenNow()), engineFor({ parakeet: !!p.parakeet?.(), language: 'en' }).engine)
     else if (p.useOpenAI?.() && p.openai) {
-      const chunked = createOpenAITranscriber(p.openai)
+      const o = p.openai
+      // Ole sections: where it runs is decided once per recording (OpenAI or a Custom server)
+      const base = o.baseUrl?.()
+      const chunked = createOpenAITranscriber({ key: o.chunkKey ?? o.key, model: o.model, fetch: o.fetch, ...(base ? { baseUrl: base } : {}), refresh: o.refresh, report: o.report })
       // a live recording streams (#85), falling back to chunks; a saved one has no live view to hurry
-      if (!later && p.openai.streaming?.()) { stream = createOpenAIStreaming({ key: p.openai.key, fallback: chunked, ws: p.openai.ws }); transcribe = stream.transcribe }
+      if (!later && o.streaming?.()) {
+        stream = createOpenAIStreaming({ key: o.key, fallback: chunked, ws: o.ws, prompt: promptOf, renew: o.renew,
+          ...(base ? { url: realtimeUrlOf(base) } : {}), ...(o.liveModel ? { model: o.liveModel() } : {}) }); transcribe = stream.transcribe
+        // Ole: decided once per recording, so the stream's and the pipeline's chunks agree even after a fallback to chunks
+        console.info('ASR', `streamed transcription: chunks of up to ${stream.maxChunkMs / 1000} s for this recording`)
+      }
       else transcribe = chunked
     }
     else {
@@ -517,7 +531,7 @@ export function hookTranscription(p: {
       }, emitReading: options?.save || !p.sendReading ? undefined : r => p.sendReading?.(r), holdMs: p.holdMs, extraWaitMs: p.extraWaitMs, onWarn: warnOnce,
         nameOf: (a, b) => p.store.meeting?.(id)?.source === 'audio-file' ? AUDIO_SPEAKER : options?.nameOf?.(a, b) ?? p.nameOf?.(id, a, b) ?? previousSpeaker(priorSegments,'them',a,b),
         respell: (t) => { const m = p.store.meeting?.(id); return m ? respell(t, meetingWords(m)) : t },
-        cleanMic: cleanMic && ((ms, x) => cleanMic.push(ms, x)) }) : null,
+        cleanMic: cleanMic && ((ms, x) => cleanMic.push(ms, x)), maxChunkMs: stream?.maxChunkMs }) : null,
     }
     if (s.speech) s.pipeline?.setQuickReads(false)
     // the speed check found no speech model that keeps up live here: the meeting is recorded, and the saved recording

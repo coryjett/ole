@@ -1,35 +1,29 @@
 // Ole: shared types for the Ole additions to Yogurt.
 
-export type SecretName = 'openai' | 'custom' | `mcp:${string}`;
+import type { OleSections, SectionId } from './sections'
+
+/** the keychain's names: the OpenAI and Custom server keys (Prepare's, and a section's own), and each MCP server's */
+export type SecretName = 'openai' | 'custom' | `openai:${SectionId}` | `custom:${SectionId}` | `mcp:${string}`;
 
 export type ProviderChoice = 'local' | 'openai';
 
-/** who writes: on the Mac, OpenAI, or any OpenAI-compatible server the person runs (#17) */
+/** who writes, as it was chosen before sections (0.1.5 and earlier): on the Mac, OpenAI, or a Custom server (#17) */
 export type AssistantChoice = ProviderChoice | 'custom';
 
 /** a retiring transcription model Ole replaced: what it was, what it is now, and the shutdown date (YYYY-MM-DD) */
 export type TranscribeModelSwitch = { from: string; to: string; retires: string };
 
 export type OleProviders = {
-  transcription: ProviderChoice;
-  assistant: AssistantChoice;
-  openaiTranscribeModel: string;
+  /** where Prepare, Live, Notes and Transcription run, each with its connection and model (sections.ts) */
+  sections: OleSections;
+  /** the Custom server address saved before sections, which the key named `custom` belongs to (sections.secretCandidates) */
+  legacyCustomUrl: string;
   /** the saved transcription model was a retiring one and Ole moved it to the successor (#89); null once dismissed */
   transcribeModelSwitched: TranscribeModelSwitch | null;
-  /** OpenAI transcription streams live calls over the Realtime API, falling back to chunks (#85); on unless turned off */
+  /** transcription on OpenAI or a Custom server streams live calls over the Realtime API, falling back to chunks (#85); on unless turned off */
   openaiStreaming: boolean;
-  /** live bullets and summaries: fast */
-  openaiChatModel: string;
-  /** the pre-call briefing: picks tools and writes, so a larger model */
-  openaiPrepareModel: string;
   /** the person's own instructions for the pre-call warm-up (which tools, what matters, the format); '' for none */
   warmupInstructions: string;
-  /** the Custom server's OpenAI-compatible base URL (https, ends at /v1); '' until set (#17) */
-  customBaseUrl: string;
-  /** the model asked of the Custom server for Prepare, bullets and summaries */
-  customModel: string;
-  /** where Prepare runs: with the Assistant (OpenAI or Custom server), or on the Mac's own model (#5); live bullets never run locally */
-  prepareOn: 'assistant' | 'local';
   /** keep Ole's windows out of screen sharing and screenshots while a call records (#51, #61); off unless turned on */
   hideWhileSharing: boolean;
   /** prepare by itself shortly before calendar meetings (#52) */
@@ -182,6 +176,12 @@ export type OleCallTiming = {
      * minute. rate and duplicate are absent on calls saved before alpha.55
      */
     stale?: number; full?: number; dropped?: number; rate?: number; duplicate?: number }
+  /**
+   * cards dropped before they showed (0.1.6): titles, only a record's title or name; logistics, only scheduling and
+   * availability from another call; emails (rc.8), only an email's reply header, a quoted line or an address, left
+   * out when none was. Absent when no card was dropped, and on calls saved before
+   */
+  dropped?: { titles: number; logistics: number; emails?: number }
 };
 
 /** a tool offered to the model: name is the OpenAI function name (`<serverId>__<tool>`, [A-Za-z0-9_-], max 64) */
@@ -239,10 +239,12 @@ export type OleLiveState = {
   corrections?: OleCorrection[]
   /** the call's main topics, newest last (#184); [] (or absent) until the first refresh, and when the assistant can't make them */
   topics?: OleTopic[]
-  /** why Prepare and live context are off (Assistant on Local, or no OpenAI key); null when they can run */
+  /** why Prepare (before a call) or live context (during one) can't run: off in Settings, or no key or address; null when they can */
   blocked: string | null
   /** enabled MCP servers Ole couldn't use for this briefing or call, and why (#33) */
   unavailable: Array<{ name: string; reason: string }>
+  /** a section's key isn't working: its command failed, or the server refused the key or the audio (providerKeys.ts); absent on older states */
+  keyProblem?: string | null
   /** the briefing has a matched record (#126); absent from a state sent before it existed */
   matched?: boolean
   /** who the matched briefing is for: the matched record, else the focus or meeting title it was prepared for (#138) */

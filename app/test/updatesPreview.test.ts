@@ -77,8 +77,11 @@ it('a running pre-release keeps checking for pre-releases with the setting off, 
     updater.removeAllListeners()
     const { hookUpdates } = await import('../src/main/updates')
     const file = join(mkdtempSync(join(tmpdir(), 'yogurt-updates-')), 'settings.json')
-    await hookUpdates({ file, available: true, recording: () => false })
+    // Ole: no newer full release (0.1.2 is the latest); one newer is in updatesRelease.test.ts
+    await hookUpdates({ file, available: true, recording: () => false, latestFull: async () => '0.1.2' })
+    updater.allowPrerelease = false
     handlers.get('updates:check')!(own)
+    await vi.advanceTimersByTimeAsync(0)
     expect(updater.allowPrerelease).toBe(true)
     expect(updater.allowDowngrade).toBe(false)
   } finally { version = '0.1.1'; vi.clearAllTimers(); vi.useRealTimers() }

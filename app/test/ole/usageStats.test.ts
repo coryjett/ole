@@ -12,7 +12,7 @@ import {
   USAGE_SCHEMA, RECENT_MAX, type SentEvent, type UsageEvent,
 } from '../../src/main/ole/core/usage'
 import type { OleSettings } from '../../src/main/ole/core/host'
-import { PROVIDER_DEFAULTS } from '../../src/main/ole/core/providers'
+import { providersOf } from '../../src/main/ole/core/providers'
 import type { OleBullet, OleProviders } from '../../src/main/ole/core/types'
 import { OleUsageStats, UsageOptIn, USAGE_LABEL } from '../../src/renderer/src/ole/OleUsageStats'
 import { stepOutcome, usageStepOf } from '../../src/renderer/src/ole/oleUsageSteps'
@@ -37,7 +37,8 @@ function setup(o: { key?: string | null; host?: string; settings?: OleSettings; 
 }
 
 const started = () => appStarted({ osVersion: '15.2.0', arch: 'arm64', previewBuilds: true })
-const providers = (p: Partial<OleProviders> = {}): OleProviders => ({ ...PROVIDER_DEFAULTS, ...p })
+/** Ole's settings as a settings file holds them (before sections, so the migration is part of what is measured) */
+const providers = (s: OleSettings = {}): OleProviders => providersOf(s)
 const bullet = (rating?: 'up' | 'down'): OleBullet => ({ id: Math.random().toString(36), text: 'secret card text', source: 'crm', at: 0, ...(rating ? { rating } : {}) })
 
 describe('usage stats: nothing is sent unless the person opted in', () => {
@@ -279,14 +280,19 @@ describe('usage stats: the allowlist', () => {
       app_started: ['os_version', 'arch', 'preview_builds'],
       call_ended: ['duration_bucket', 'card_count', 'card_p50_ms', 'card_p95_ms', 'right_now_count', 'model_p50_ms', 'model_p95_ms', 'lookup_p50_ms', 'lookup_p95_ms',
         'first_card_ms', 'helpful_count', 'not_helpful_count', 'pin_count', 'go_deeper_count', 'ask_count', 'lookup_timeouts', 'mcp_servers', 'mcp_tools', 'briefing_status',
-        'assistant_mode', 'chat_model', 'prepare_model', 'transcription_mode', 'transcribe_model'],
+        'title_cards_dropped', 'logistics_cards_dropped', 'email_cards_dropped', 'assistant_mode', 'chat_model', 'prepare_model', 'transcription_mode', 'transcribe_model',
+        'notes_mode', 'notes_model'],
       onboarding_step: ['step', 'outcome'],
       error: ['source', 'error_class', 'message'],
     })
     expect(USAGE_SCHEMA.call_ended.first_card_ms).toBe('int?')
     expect(USAGE_SCHEMA.call_ended.briefing_status).toEqual(['ready', 'none', 'auto_picked', 'chosen', 'held_internal'])
+    // sections (0.1.6): Notes' own mode and model; Transcription may run on a Custom server
+    expect(USAGE_SCHEMA.call_ended.notes_mode).toEqual(['local', 'openai', 'custom'])
+    expect(USAGE_SCHEMA.call_ended.notes_model).toBe('text')
+    expect(USAGE_SCHEMA.call_ended.transcription_mode).toEqual(['local', 'openai', 'custom'])
     expect(BRIEFING_STATUSES).toEqual(['ready', 'none', 'auto_picked', 'chosen', 'held_internal'])
-    for (const k of ['model_p50_ms', 'model_p95_ms', 'lookup_p50_ms', 'lookup_p95_ms', 'pin_count', 'go_deeper_count', 'ask_count'] as const) expect(USAGE_SCHEMA.call_ended[k]).toBe('int')
+    for (const k of ['model_p50_ms', 'model_p95_ms', 'lookup_p50_ms', 'lookup_p95_ms', 'pin_count', 'go_deeper_count', 'ask_count', 'title_cards_dropped', 'logistics_cards_dropped', 'email_cards_dropped'] as const) expect(USAGE_SCHEMA.call_ended[k]).toBe('int')
   })
 
   it('an unknown field, a missing field, a wrong type or an unknown event fails', () => {
@@ -316,7 +322,7 @@ describe('usage stats: the allowlist', () => {
           model: { count: 5, p50Ms: 2200.4, p95Ms: 3900, maxMs: 4000 }, lookups: { count: 2, p50Ms: 800, p95Ms: 2100, maxMs: 2500 } },
         mcp: [{ server: 'Acme CRM', tool: 'search_accounts', calls: 4, p50Ms: 900, p95Ms: 3000, timeouts: 2, errors: 0, cacheHits: 0, storeHits: 0 },
           { server: 'Docs', tool: 'search_docs', calls: 1, p50Ms: 100, p95Ms: 100, timeouts: 1, errors: 0, cacheHits: 0, storeHits: 0 }] },
-      servers: 2, tools: 11, providers: providers({ assistant: 'openai', openaiChatModel: 'gpt-5-mini', openaiPrepareModel: 'gpt-5', transcription: 'openai', openaiTranscribeModel: 'gpt-4o-transcribe' }),
+      servers: 2, tools: 11, providers: providers({ oleAssistant: 'openai', oleChatModel: 'gpt-5-mini', olePrepareModel: 'gpt-5', oleTranscription: 'openai', oleTranscribeModel: 'gpt-transcribe' }),
       firstCardMs: 41_250.6, goDeeper: 2, asks: 3, briefing: 'auto_picked',
     })
     expect(() => validateUsage(e as never)).not.toThrow()
@@ -324,7 +330,8 @@ describe('usage stats: the allowlist', () => {
       duration_bucket: '15_30m', card_count: 5, card_p50_ms: 2100, card_p95_ms: 4800, right_now_count: 3,
       model_p50_ms: 2200, model_p95_ms: 3900, lookup_p50_ms: 800, lookup_p95_ms: 2100, first_card_ms: 41_251,
       helpful_count: 2, not_helpful_count: 1, pin_count: 2, go_deeper_count: 2, ask_count: 3, briefing_status: 'auto_picked',
-      lookup_timeouts: 3, mcp_servers: 2, mcp_tools: 11, assistant_mode: 'openai', chat_model: 'gpt-5-mini', prepare_model: 'gpt-5', transcription_mode: 'openai', transcribe_model: 'gpt-4o-transcribe',
+      lookup_timeouts: 3, mcp_servers: 2, mcp_tools: 11, title_cards_dropped: 0, logistics_cards_dropped: 0, email_cards_dropped: 0, assistant_mode: 'openai', chat_model: 'gpt-5-mini', prepare_model: 'gpt-5', transcription_mode: 'openai', transcribe_model: 'gpt-transcribe',
+      notes_mode: 'openai', notes_model: 'gpt-5-mini',
     })
     const json = JSON.stringify(e)
     for (const leak of ['secret card text', 'Acme', 'search_accounts', 'crm']) expect(json).not.toContain(leak)
@@ -332,12 +339,15 @@ describe('usage stats: the allowlist', () => {
 
   it('call_ended with nothing measured, local and custom models', () => {
     const none = { firstCardMs: null, goDeeper: 0, asks: 0, briefing: 'none' as const }
-    const local = callEnded({ durationMs: 60_000, bullets: [], timing: undefined, servers: 0, tools: 0, providers: providers({ assistant: 'local', transcription: 'local' }), ...none })
+    const local = callEnded({ durationMs: 60_000, bullets: [], timing: undefined, servers: 0, tools: 0, providers: providers({ oleAssistant: 'local', oleTranscription: 'local' }), ...none })
     expect(local.properties).toMatchObject({ duration_bucket: 'under_5m', card_count: 0, card_p50_ms: 0, right_now_count: 0, lookup_timeouts: 0,
-      model_p50_ms: 0, model_p95_ms: 0, lookup_p50_ms: 0, lookup_p95_ms: 0, first_card_ms: null, pin_count: 0, go_deeper_count: 0, ask_count: 0, briefing_status: 'none', chat_model: 'local', prepare_model: 'local', transcribe_model: 'local' })
-    const custom = callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 1, tools: 3, providers: providers({ assistant: 'custom', customModel: '', prepareOn: 'local' }), ...none })
-    expect(custom.properties).toMatchObject({ assistant_mode: 'custom', chat_model: 'default', prepare_model: 'local' })
-    expect(callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 0, tools: 0, providers: providers({ assistant: 'custom', customModel: 'my model/with spaces' }), ...none }).properties.chat_model).toBe('other')
+      model_p50_ms: 0, model_p95_ms: 0, lookup_p50_ms: 0, lookup_p95_ms: 0, first_card_ms: null, pin_count: 0, go_deeper_count: 0, ask_count: 0, briefing_status: 'none', chat_model: 'local', prepare_model: 'off', transcribe_model: 'local', notes_mode: 'local', notes_model: 'local' })
+    const custom = callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 1, tools: 3, providers: providers({ oleAssistant: 'custom', oleCustomBaseUrl: 'https://agw.example.com/v1', oleCustomKeySource: 'command', oleCustomKeyCommand: '~/bin/helper token', olePrepareOn: 'local' }), ...none })
+    expect(custom.properties).toMatchObject({ assistant_mode: 'custom', chat_model: 'default', prepare_model: 'local', notes_mode: 'custom', notes_model: 'default' })
+    // never an address or a command
+    expect(JSON.stringify(custom)).not.toMatch(/agw|example|helper/)
+    const odd = providers({ oleAssistant: 'custom' })
+    expect(callEnded({ durationMs: 0, bullets: [], timing: undefined, servers: 0, tools: 0, providers: { ...odd, sections: { ...odd.sections, live: { ...odd.sections.live, model: 'my model/with spaces' } } }, ...none }).properties.chat_model).toBe('other')
     expect(() => validateUsage(custom as never)).not.toThrow()
     expect(() => validateUsage(local as never)).not.toThrow()
     // first_card_ms takes a count or null, nothing else; briefing_status only its labels

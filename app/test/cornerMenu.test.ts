@@ -60,8 +60,8 @@ it('uses the approved rows (Ole: six, no Discord) and appends the downloaded ver
   expect(nodes(tree).filter(n => n.type === 'kbd').map(n => n.props.children)).toEqual(['⌘/', '⌘,', '⌘3'])
   expect(links.map(n => n.props.href)).toEqual([
     // Ole: its own releases, repository and issues, and no Discord
-    'https://github.com/coryjett/ole/releases', 'https://github.com/coryjett/ole',
-    'https://github.com/coryjett/ole/issues/new',
+    'https://github.com/solo-io/ole/releases', 'https://github.com/solo-io/ole',
+    'https://github.com/solo-io/ole/issues/new',
   ])
   expect(props('settings-open')!['aria-current']).toBe('page')
   const focus = vi.fn()

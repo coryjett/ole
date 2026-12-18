@@ -5,6 +5,7 @@
 // file path or a meeting id. The client batches, sends with a short timeout, and drops on any failure. "See what's sent"
 // lists a batch only once PostHog accepted it (a 2xx); a refusal or a network error leaves one log line with the status.
 import type { OleBullet, OleCallTiming, OleProviders } from './types'
+import { isRemote, modelFor, resolveSection, type ResolvedSection, type SectionId } from './sections'
 import type { SettingsStore } from './host'
 
 /** where PostHog lives unless the build says otherwise */
@@ -35,7 +36,9 @@ export const USAGE_SCHEMA = {
     model_p50_ms: 'int', model_p95_ms: 'int', lookup_p50_ms: 'int', lookup_p95_ms: 'int', first_card_ms: 'int?',
     helpful_count: 'int', not_helpful_count: 'int', pin_count: 'int', go_deeper_count: 'int', ask_count: 'int',
     lookup_timeouts: 'int', mcp_servers: 'int', mcp_tools: 'int', briefing_status: BRIEFING_STATUSES,
-    assistant_mode: ['local', 'openai', 'custom'], chat_model: 'text', prepare_model: 'text', transcription_mode: ['local', 'openai'], transcribe_model: 'text',
+    title_cards_dropped: 'int', logistics_cards_dropped: 'int', email_cards_dropped: 'int',
+    assistant_mode: ['local', 'openai', 'custom'], chat_model: 'text', prepare_model: 'text', transcription_mode: ['local', 'openai', 'custom'], transcribe_model: 'text',
+    notes_mode: ['local', 'openai', 'custom'], notes_model: 'text',
   },
   onboarding_step: { step: ONBOARDING_STEPS, outcome: ['done', 'skipped'] },
   error: { source: ERROR_SOURCES, error_class: 'text', message: 'text' },
@@ -88,12 +91,21 @@ export function durationBucket(ms: number): (typeof DURATION_BUCKETS)[number] {
   return min < 5 ? 'under_5m' : min < 15 ? '5_15m' : min < 30 ? '15_30m' : min < 60 ? '30_60m' : 'over_60m'
 }
 
-/** the models Ole's own settings use, by mode: 'local' for this computer's models */
+/**
+ * the modes and models of Ole's sections (sections.ts): assistant_mode and chat_model are Live's, prepare_model
+ * Prepare's, notes_mode and notes_model Notes', transcription_mode and transcribe_model Transcription's (the saved
+ * model). 'local' for this computer's models, and for Live off as Local was before sections; 'off' for Prepare off.
+ * Only a model name's short token, never an address or a command
+ */
 function models(p: OleProviders) {
-  const remote = (m: string) => p.assistant === 'openai' ? token(m) : p.assistant === 'custom' ? token(p.customModel, 'default') : 'local'
+  const r = (id: SectionId) => resolveSection(p.sections, id)
+  const mode = (x: ResolvedSection): 'local' | 'openai' | 'custom' => isRemote(x.runsOn) ? x.runsOn : 'local'
+  const model = (x: ResolvedSection) => x.runsOn === 'openai' ? token(modelFor(x)) : x.runsOn === 'custom' ? token(x.model, 'default') : x.runsOn === 'off' ? 'off' : 'local'
+  const live = r('live'), prepare = r('prepare'), notes = r('notes'), transcription = r('transcription')
   return {
-    assistant_mode: p.assistant, chat_model: remote(p.openaiChatModel), prepare_model: p.prepareOn === 'local' ? 'local' : remote(p.openaiPrepareModel),
-    transcription_mode: p.transcription, transcribe_model: p.transcription === 'openai' ? token(p.openaiTranscribeModel) : 'local',
+    assistant_mode: mode(live), chat_model: live.runsOn === 'off' ? 'local' : model(live), prepare_model: model(prepare),
+    transcription_mode: mode(transcription), transcribe_model: model(transcription),
+    notes_mode: mode(notes), notes_model: model(notes),
   }
 }
 
@@ -102,7 +114,9 @@ function models(p: OleProviders) {
  * p95 (from the line being said to the card on screen), lookups that timed out, and the bullets turns that make the
  * cards split in two: model, a turn's time less its lookups, and lookup, the time a turn spent on lookups (turns that
  * made any). Plus counts of the call's cards, ratings, pins, Go deeper and chat questions, the MCP servers and tools in
- * use, the call time to the first Right now card (null with none), and how the briefing stood at the end.
+ * use, the call time to the first Right now card (null with none), how the briefing stood at the end, and the cards
+ * dropped before they showed for stating no fact (a record's title alone, scheduling from another call; 0.1.6; an
+ * email's reply header, quoted line or address, rc.8).
  */
 export function callEnded(o: {
   durationMs: number; bullets: readonly OleBullet[]; timing: OleCallTiming | undefined; servers: number; tools: number; providers: OleProviders
@@ -119,6 +133,7 @@ export function callEnded(o: {
       pin_count: o.bullets.filter(b => b.pinned).length, go_deeper_count: count(o.goDeeper), ask_count: count(o.asks),
       lookup_timeouts: (o.timing?.mcp ?? []).reduce((n, m) => n + count(m.timeouts), 0), mcp_servers: count(o.servers), mcp_tools: count(o.tools),
       briefing_status: (BRIEFING_STATUSES as readonly string[]).includes(o.briefing) ? o.briefing : 'none',
+      title_cards_dropped: count(o.timing?.dropped?.titles), logistics_cards_dropped: count(o.timing?.dropped?.logistics), email_cards_dropped: count(o.timing?.dropped?.emails),
       ...models(o.providers),
     },
   }

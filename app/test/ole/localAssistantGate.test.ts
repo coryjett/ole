@@ -24,7 +24,7 @@ describe('Assistant on Local turns Prepare and live context off (#11)', () => {
     const fetch = vi.spyOn(globalThis, 'fetch')
     hookOle({ file, send: () => {} })
     const s = await handlers.get('ole:prepare')!({}, {}) as { blocked: string | null; prepared: unknown; preparing: boolean }
-    expect(s.blocked).toContain('Set Assistant to OpenAI')
+    expect(s.blocked).toContain('Prepare is off')
     expect(s.prepared).toBeNull()
     expect(openaiChat).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()

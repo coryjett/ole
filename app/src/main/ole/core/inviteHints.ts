@@ -5,6 +5,7 @@
 // stripped and never sent. The invite's own text stays in the main process and is never logged.
 // See OLE.md "Meetings come from your calendars".
 import { attendeeDomains } from './meetingSource'
+import { decodeEntities } from './emailText'
 
 /** what the host hands Ole about an event's invite: its cleaned text and the email domains named in it */
 export type MeetingInvite = {
@@ -46,10 +47,6 @@ const digits = (s: string) => (s.match(/\d/g) ?? []).length
 /** words around which an opportunity is named */
 const DEAL_WORD = /^\W*(?:poc|pilot|trial|renewal|renew|deal|evaluation|eval|expansion|upsell)s?\W*$/i
 const PROOF = /^\W*proof of concept\b/i
-
-const decodeEntities = (s: string) => s
-  .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
-  .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
 
 /**
  * An invite's text made safe to keep: HTML reduced to text, lines about joining by phone or with a code dropped,

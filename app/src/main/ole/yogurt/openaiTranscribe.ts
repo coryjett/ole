@@ -1,6 +1,8 @@
 import type { Chunk } from '../../asr/chunker'
 import { wavBytes, type Line, type Transcribe } from '../../asr/transcribe'
 import { TRANSCRIBE_FALLBACK, TRANSCRIBE_SUCCESSOR } from '../core/transcribeModels'
+import { modelUnsupported } from '../core/sectionTest'
+import { KEY_REFUSED_401, KEY_REFUSED_403, OLE_USER_AGENT, OPENAI_BASE_URL } from '../core/openai'
 
 /** 0.3 s at 16 kHz */
 const MIN_SAMPLES = 4800
@@ -15,39 +17,30 @@ const MIN_SAMPLES = 4800
  * again, and this transcriber (one recording) keeps using it. Any other 400 or 404, a rejected key, a rate limit or a
  * server error is not a model problem and never triggers it. One log line, with the status only.
  */
-/** error codes that say the model or a parameter isn't supported (#111) */
-const UNSUPPORTED_CODE = /^(?:model_not_found|unsupported_[a-z_]*)$/
-/** the parameters whose rejection means the model, not the request, is the problem (#111) */
-const MODEL_PARAMS = new Set(['model', 'response_format'])
-
-/**
- * Whether a 400 or 404 body from /audio/transcriptions says the model or a parameter isn't supported (#111): an
- * OpenAI error with code model_not_found or unsupported_*, or one naming the model or response_format parameter.
- * Anything else, including a body that isn't JSON, is not.
- */
-export function modelUnsupported(body: string): boolean {
-  let parsed: unknown
-  try { parsed = JSON.parse(body) } catch { return false }
-  const error = (parsed as { error?: unknown } | null)?.error
-  if (!error || typeof error !== 'object') return false
-  const { code, param } = error as { code?: unknown; param?: unknown }
-  return (typeof code === 'string' && UNSUPPORTED_CODE.test(code)) || (typeof param === 'string' && MODEL_PARAMS.has(param))
-}
+export { modelUnsupported }
 
 /** a refused response's body, read so the connection is freed; '' when it can't be read */
 const drain = async (res: Response): Promise<string> => { try { return await res.text() } catch { return '' } }
 
 export function createOpenAITranscriber(o: {
-  key: () => string | null
+  /** the key for this chunk: OpenAI's saved key, or the section's (saved, or from a command, core/providerKeys.ts) */
+  key: () => string | null | Promise<string | null>
   model: () => string
   fetch?: typeof fetch
+  /** OpenAI's by default; a Custom server's base URL when Transcription runs there (0.1.6 sections) */
   baseUrl?: string
+  /** after a 401 or 403: a fresh key from the command for one retry, or null when there is nothing fresher */
+  refresh?: () => Promise<string | null>
+  /** how the server took the audio, for Home and Settings: KEY_REFUSED_403 and the like, null after a success */
+  report?: (problem: string | null) => void
   /** the one line written when the fallback starts (default console.warn) */
   log?: (line: string) => void
 }): Transcribe {
-  const base = (o.baseUrl ?? 'https://api.openai.com/v1').replace(/\/+$/, '')
+  const base = (o.baseUrl ?? OPENAI_BASE_URL).replace(/\/+$/, '')
+  const custom = base !== OPENAI_BASE_URL
   const fetchFn = o.fetch ?? fetch
   const log = o.log ?? ((l: string) => console.warn(l))
+  const noKey = custom ? 'Add the key for transcription in Settings' : 'Add an OpenAI key to transcribe with OpenAI'
   /** gpt-transcribe was refused once: the rest of this recording uses the fallback */
   let fellBack = false
 
@@ -59,11 +52,18 @@ export function createOpenAITranscriber(o: {
     return fetchFn(`${base}/audio/transcriptions`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${key}`
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
+        'User-Agent': OLE_USER_AGENT,
       },
       body: form,
       signal: AbortSignal.timeout(60_000)
     })
+  }
+  const keyNow = async (): Promise<string> => {
+    const key = await o.key()
+    // a Custom server may run without a key; OpenAI never does
+    if (!key && !custom) throw new Error(noKey)
+    return key ?? ''
   }
 
   return async function transcribe(c: Chunk, opts?: { partial?: boolean }): Promise<Line[]> {
@@ -71,27 +71,35 @@ export function createOpenAITranscriber(o: {
     // under 0.3 s at 16 kHz: too short to hold a word, and a paid request for nothing
     if (c.samples.length < MIN_SAMPLES) return []
 
-    const key = o.key()
-    if (!key) throw new Error('Add an OpenAI key to transcribe with OpenAI')
+    let key = await keyNow()
 
     const chosen = o.model()
     const isSuccessor = chosen.trim().toLowerCase() === TRANSCRIBE_SUCCESSOR
-    let res = await post(key, c.samples, isSuccessor && fellBack ? TRANSCRIBE_FALLBACK : chosen)
+    let model = isSuccessor && fellBack ? TRANSCRIBE_FALLBACK : chosen
+    let res = await post(key, c.samples, model)
+    // a key from a command may have expired: one fresh key and one retry
+    if ((res.status === 401 || res.status === 403) && o.refresh) {
+      const fresh = await o.refresh().catch(() => null)
+      if (fresh !== null) { await res.body?.cancel().catch(() => undefined); key = fresh; res = await post(key, c.samples, model) }
+    }
     if (isSuccessor && !fellBack && (res.status === 400 || res.status === 404)) {
       const status = res.status
       // the refused body is read (and then dropped) either way: it decides the fallback and frees the connection
-      if (!modelUnsupported(await drain(res))) throw new Error(`OpenAI transcription answered ${status}`)
+      if (!modelUnsupported(await drain(res))) throw new Error(`${custom ? 'The server' : 'OpenAI'} transcription answered ${status}`)
       fellBack = true
       log(`ole: ${TRANSCRIBE_SUCCESSOR} transcription answered ${status}; ${TRANSCRIBE_FALLBACK} for the rest of this recording`)
       // the key may have been changed or removed while the first request ran
-      const again = o.key()
-      if (!again) throw new Error('Add an OpenAI key to transcribe with OpenAI')
-      res = await post(again, c.samples, TRANSCRIBE_FALLBACK)
+      key = await keyNow()
+      model = TRANSCRIBE_FALLBACK
+      res = await post(key, c.samples, model)
     }
 
     if (!res.ok) await res.body?.cancel().catch(() => undefined)
-    if (res.status === 401) throw new Error('OpenAI rejected the API key')
-    if (!res.ok) throw new Error(`OpenAI transcription answered ${res.status}`)
+    if (res.status === 401) { o.report?.(custom ? KEY_REFUSED_401 : 'OpenAI rejected the API key'); throw new Error(custom ? KEY_REFUSED_401 : 'OpenAI rejected the API key') }
+    // a gateway that allows chat but not audio answers 403: said on Home and in Settings, never dropped silently
+    if (res.status === 403) { const why = custom ? KEY_REFUSED_403 : 'OpenAI refused the transcription (403)'; o.report?.(why); throw new Error(why) }
+    if (!res.ok) throw new Error(`${custom ? 'The server' : 'OpenAI'} transcription answered ${res.status}`)
+    o.report?.(null)
 
     const body = await res.json() as { text?: string }
     const text = (body.text ?? '').replace(/\s+/g, ' ').trim()

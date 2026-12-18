@@ -6,6 +6,7 @@ import type { OleHost } from '../core/host'
 import type { Meeting } from '../core/meetingSource'
 import type { RecordedCall } from '../core/turnRecorder'
 import type { ExportSegment } from '../core/replayExport'
+import { providerKeysFor } from './providerKeys'
 import { createOleSession, type OleSession } from '../core/session'
 import { errorForLog } from '../core/logSafe'
 import { dirname, join } from 'node:path'
@@ -77,6 +78,8 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
   const host: OleHost = {
     settings: fileSettings(d.file),
     secrets: fileSecrets(d.file),
+    // the Custom server's key, saved or from a command, shared with Settings and the notes model
+    keys: providerKeysFor(d.file),
     send: d.send,
     notify: d.notify,
     notes: { read: d.notes, append: d.appendNotes },
@@ -107,7 +110,9 @@ export function hookOle(d: Deps): Omit<OleSession, 'handlers'> {
     usage: captureUsage,
     contextDb: d.contextFile === null ? undefined : createContextDb({ file: d.contextFile ?? join(dirname(d.file), 'ole-context.db'), open: (file) => openSiblingDatabase(file, { cache: true }), memory: () => openDb(':memory:') }),
   }
-  const { handlers: h, ...session } = createOleSession(host, { checkEveryMs: d.checkEveryMs, summaryEveryMs: d.summaryEveryMs, autoEveryMs: d.autoEveryMs })
+  // test mode only (0.1.6): the fake call is 15 s, under the 30 s the record and the topics wait, so a spec can shorten both
+  const fakeEvery = process.env.YOGURT_FAKE === '1' && Number(process.env.OLE_FAKE_RECORD_EVERY_MS) > 0 ? Number(process.env.OLE_FAKE_RECORD_EVERY_MS) : undefined
+  const { handlers: h, ...session } = createOleSession(host, { checkEveryMs: d.checkEveryMs, summaryEveryMs: d.summaryEveryMs ?? fakeEvery, autoEveryMs: d.autoEveryMs, topicsEveryMs: fakeEvery })
   // a shorter "Keep account data for" in Settings applies on save, not at the next daily tidy
   onOleRetentionChanged(() => session.applyRetention(), providersOf(host.settings.get()))
   // new product terms in Settings rebuild the docs index for them shortly after, not at the next daily tidy

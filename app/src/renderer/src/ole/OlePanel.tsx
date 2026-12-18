@@ -53,6 +53,8 @@ export function OlePanelHeader({ state }: { state: OleLiveState }) {
       ⚠ Couldn't use {state.unavailable.map(u => `${u.name} (${u.reason})`).join(', ')}. {state.prepared || state.meetingId ? 'Context from it is missing.' : ''}{' '}
       <button data-testid="ole-retry-servers" className="text-action" onClick={() => void window.yogurt.ole.retryServers()}>Retry</button></p>}
     {state.blocked && <p data-testid="ole-blocked" role="status" className="settings-description">{state.blocked}</p>}
+    {/* the Custom server's key isn't working (core/providerKeys.ts): its command failed, or the server refused the key */}
+    {state.keyProblem && <p data-testid="ole-key-problem" role="alert" className="settings-description" style={{ color: '#e5a50a' }}>⚠ {state.keyProblem}. <span>Check it in Settings.</span></p>}
     {state.error && <p data-testid="ole-error" role="status" className="settings-description" style={{ color: 'var(--color-danger, #d33)' }}>{state.error}</p>}
     {state.meetingId && <OleSubject state={state} />}
   </>

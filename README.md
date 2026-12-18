@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/BETA.md"><b>Try the beta</b></a> · <a href="https://github.com/coryjett/ole/releases/latest">Download for Mac</a>
+  <a href="docs/BETA.md"><b>Try the beta</b></a> · <a href="https://github.com/solo-io/ole/releases/latest">Download for Mac</a>
 </p>
 
 <p align="center">
