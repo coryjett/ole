@@ -60,6 +60,8 @@ type Request = {
   auth?: KeyAuth
   model: string; baseUrl?: string; fetch?: typeof fetch; signal?: AbortSignal
   messages: OpenAIMessage[]; stream: boolean; maxTokens?: number; temperature?: number; tools?: unknown[]; response_format?: unknown
+  /** with tools (0.1.8, library Ask's agent): 'required' makes the model call one; a server that refuses it is asked again without */
+  toolChoice?: 'auto' | 'required'
   /** false: leave reasoning_effort out (a model that does not take it, see postSampled) */
   reasoning?: boolean
   /**
@@ -87,6 +89,7 @@ async function post(r: Request, retried = false): Promise<Response> {
     body.tools = r.tools
     // gpt-5.6 and later refuse function tools on Chat Completions unless reasoning is off (#3)
     if (r.reasoning !== false) body.reasoning_effort = 'none'
+    if (r.toolChoice) body.tool_choice = r.toolChoice
   } else if (r.fast && r.reasoning !== false && !refusesEffort.has(effortKey(r))) body.reasoning_effort = 'none'
   if (r.response_format !== undefined) body.response_format = r.response_format
   const res = await (r.fetch ?? fetch)(`${(r.baseUrl ?? OPENAI_BASE_URL).replace(/\/+$/, '')}/chat/completions`, {
@@ -114,6 +117,7 @@ async function postSampled(r: Request): Promise<Response> {
   try { return await post(r) } catch (e) {
     if (!(e instanceof OpenAIError) || e.status !== 400) throw e
     if (r.temperature !== undefined && /temperature/i.test(e.message)) return postSampled({ ...r, temperature: undefined })
+    if (r.toolChoice && /tool_choice/i.test(e.message)) return postSampled({ ...r, toolChoice: undefined })
     if (r.tools?.length && r.reasoning !== false && /reasoning_effort/i.test(e.message) && !/tools/i.test(e.message)) return postSampled({ ...r, reasoning: false })
     if (!r.tools?.length && r.fast && r.reasoning !== false && /reasoning_effort/i.test(e.message)) { refusesEffort.add(effortKey(r)); return postSampled({ ...r, reasoning: false }) }
     throw e
@@ -170,11 +174,28 @@ export async function openaiText(o: {
   return readStream(res, onToken, o.signal)
 }
 
+/**
+ * A reply as openaiChat gives it: the message, and (0.1.8, library Ask's agent) why the model stopped and the tokens it
+ * read and wrote, when the server says so
+ */
+export type OpenAIReply = OpenAIMessage & { finish_reason?: string; usage?: { prompt_tokens?: number; completion_tokens?: number } }
+
+/** the token counts a server reported, when they are numbers */
+const usageOf = (u: unknown): OpenAIReply['usage'] | undefined => {
+  const v = (u ?? {}) as { prompt_tokens?: unknown; completion_tokens?: unknown }
+  return typeof v.prompt_tokens === 'number' || typeof v.completion_tokens === 'number'
+    ? { ...(typeof v.prompt_tokens === 'number' ? { prompt_tokens: v.prompt_tokens } : {}), ...(typeof v.completion_tokens === 'number' ? { completion_tokens: v.completion_tokens } : {}) }
+    : undefined
+}
+
 /** the first choice's message of a non-streamed answer */
-async function messageOf(res: Response): Promise<OpenAIMessage> {
-  const message = (await res.json())?.choices?.[0]?.message
+async function messageOf(res: Response): Promise<OpenAIReply> {
+  const body = await res.json()
+  const choice = body?.choices?.[0]
+  const message = choice?.message
   if (!message) throw new OpenAIError('OpenAI returned no answer')
-  return message as OpenAIMessage
+  const usage = usageOf(body?.usage)
+  return { ...(message as OpenAIMessage), ...(typeof choice.finish_reason === 'string' ? { finish_reason: choice.finish_reason } : {}), ...(usage ? { usage } : {}) }
 }
 
 /**
@@ -183,23 +204,24 @@ async function messageOf(res: Response): Promise<OpenAIMessage> {
  * the answer). Throws when the stream breaks, carries an error or ends without saying it is done; null when it held
  * no events at all.
  */
-async function readMessageStream(res: Response, onDelta: (text: string) => void, signal?: AbortSignal): Promise<OpenAIMessage | null> {
+async function readMessageStream(res: Response, onDelta: (text: string) => void, signal?: AbortSignal): Promise<OpenAIReply | null> {
   if (!res.body) return null
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
-  let buffer = '', content = '', events = 0, finished = false, calling = false
+  let buffer = '', content = '', events = 0, finished = false, calling = false, finish: string | undefined, usage: OpenAIReply['usage']
   const calls: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> = []
   const line = (l: string) => {
     const s = l.trim()
     if (!s.startsWith('data:')) return
     const data = s.slice(5).trim()
     if (data === '[DONE]') { finished = true; return }
-    let event: { error?: unknown; choices?: Array<{ delta?: { content?: unknown; tool_calls?: unknown }; finish_reason?: unknown }> }
+    let event: { error?: unknown; usage?: unknown; choices?: Array<{ delta?: { content?: unknown; tool_calls?: unknown }; finish_reason?: unknown }> }
     try { event = JSON.parse(data) } catch { return /* a keep-alive or a malformed event: skipped */ }
     if (event?.error) throw new OpenAIError('OpenAI stopped the answer')
     events++
+    usage = usageOf(event?.usage) ?? usage
     const choice = event?.choices?.[0]
-    if (choice?.finish_reason) finished = true
+    if (choice?.finish_reason) { finished = true; if (typeof choice.finish_reason === 'string') finish = choice.finish_reason }
     const delta = choice?.delta
     if (Array.isArray(delta?.tool_calls)) for (const raw of delta.tool_calls as Array<Record<string, unknown>>) {
       calling = true
@@ -232,7 +254,7 @@ async function readMessageStream(res: Response, onDelta: (text: string) => void,
   if (!events) return null
   if (!finished) throw new OpenAIError('OpenAI stopped the answer')
   const toolCalls = calls.filter(Boolean)
-  return { role: 'assistant', content: content || (toolCalls.length ? null : ''), ...(toolCalls.length ? { tool_calls: toolCalls } : {}) }
+  return { role: 'assistant', content: content || (toolCalls.length ? null : ''), ...(toolCalls.length ? { tool_calls: toolCalls } : {}), ...(finish ? { finish_reason: finish } : {}), ...(usage ? { usage } : {}) }
 }
 
 /**
@@ -252,7 +274,9 @@ export async function openaiChat(o: {
   onDelta?: (text: string) => void
   /** a short live request (#198): reasoning_effort 'none' even without tools, see Request.fast */
   fast?: boolean
-}): Promise<OpenAIMessage> {
+  /** with tools (0.1.8): 'required' makes the model call one, see Request.toolChoice */
+  toolChoice?: 'auto' | 'required'
+}): Promise<OpenAIReply> {
   const { onDelta, ...rest } = o
   const key = o.auth ? '' : needKey(o.key, o.baseUrl)
   if (onDelta) {

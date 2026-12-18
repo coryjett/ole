@@ -67,7 +67,8 @@ describe('openaiChat streaming (#84)', () => {
     const fetch = vi.fn(async () => sse([delta('{"bullets":'), delta('[]}'), { choices: [{ delta: {}, finish_reason: 'stop' }] }]))
     const pieces: string[] = []
     const m = await openaiChat({ ...req(t => pieces.push(t)), fetch: fetch as never })
-    expect(m).toEqual({ role: 'assistant', content: '{"bullets":[]}' })
+    // why it stopped comes with it (0.1.8, library Ask's agent)
+    expect(m).toEqual({ role: 'assistant', content: '{"bullets":[]}', finish_reason: 'stop' })
     expect(pieces).toEqual(['{"bullets":', '[]}'])
     expect(JSON.parse(String((fetch.mock.calls[0] as unknown[])[1] && ((fetch.mock.calls[0] as unknown[])[1] as RequestInit).body)).stream).toBe(true)
     expect(fetch).toHaveBeenCalledTimes(1)

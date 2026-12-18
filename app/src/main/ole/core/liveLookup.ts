@@ -24,6 +24,8 @@ export const LIVE_TIMEOUT_MAX_MS = 10_000
  * timeouts and more sourced cards at 2 s, with card timing unchanged
  */
 export const QUICK_TIMEOUT_MS = 2_000
+/** how long a server has to answer a lookup for Ask outside calls (0.1.8): no call is waiting, but the agent's budget is a minute */
+export const LIBRARY_LOOKUP_MS = 8_000
 /** how long a request that timed out may keep running for its late result */
 export const LATE_TIMEOUT_MS = 15_000
 /** a call's cached lookups stay this long */

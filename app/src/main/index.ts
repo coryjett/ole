@@ -56,6 +56,7 @@ import { isRemote, modelFor, resolveSection, type SectionId } from './ole/core/s
 import { hookOleProviders, providersOf } from './ole/yogurt/providers'
 import { createOpenAIModel } from './ole/yogurt/openaiModel'
 import { hookOle, testServer } from './ole/yogurt/session'
+import { createLibraryAsk } from './ole/yogurt/libraryAsk'
 import { hookChatShortcut } from './ole/yogurt/chatShortcutHook'
 import { attendeeDomains } from './ole/core/meetingSource'
 import { readInvite } from './ole/core/inviteHints'
@@ -1392,14 +1393,20 @@ app.whenReady().then(() => {
     onMeetingStart(changed)
     onMeetingStop(changed)
   }
+  // Ole (0.1.8): library Ask on a remote model reaches the MCP servers too (ole/yogurt/libraryAsk.ts)
+  const oleLibraryAsk = createLibraryAsk(ole.library)
   // Both Ask surfaces share saved conversations and the same recording-first model queue.
   const conversations = hookConversations({
     betaEnabled: () => true,
     locale: () => localeTag(app.getSystemLocale()),
     // test mode's stand-in model makes no tool calls: it answers the one-shot way
-    // Ole: the tool-calling agent runs only on the notes model on this computer; when Ask follows Live to OpenAI or a
-    // Custom server (askModel above), the remote model has no agent, so Ask answers the one-shot way (0.1.8-rc.2)
-    agentEnabled: () => !isFake() && !oleKeys().ready('live') && agentEnabled(true, bundledCatalog.models.find(m => m.builds.some(b => basename(setup.notesPath() ?? '') === b.url.split('/').pop()))?.id),
+    // Ole: when Ask follows Live to OpenAI or a Custom server (askModel above), the tool-calling agent runs there too,
+    // through Chat Completions function calling (ole/core/openaiAgent.ts, 0.1.8); on this computer only with the notes
+    // models the agent supports, as before
+    agentEnabled: () => oleKeys().ready('live') || (!isFake() && agentEnabled(true, bundledCatalog.models.find(m => m.builds.some(b => basename(setup.notesPath() ?? '') === b.url.split('/').pop()))?.id)),
+    // Ole (0.1.8): on a remote model, the follow-up rewrite and rework from the chat and the person's own sources (MCP
+    // servers) beside the meetings search (ole/core/libraryAsk.ts); null on this computer, which runs as before
+    askExtras: (question, history, signal) => oleKeys().ready('live') ? oleLibraryAsk(question, history, signal) : Promise.resolve(null),
     store, library, indexer, embedder, queue, model: askModel, onProcessor: () => 'onProcessor' in engine && engine.onProcessor(),
     send: (v) => {
       win?.webContents.send('conversations:changed', v)

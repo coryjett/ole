@@ -4,9 +4,14 @@ import { t, language } from './i18n'
 // Keep awaiting approval, dismissed and applied (with Undo) distinct; a proposed change is never a completed step.
 export type AgentMeeting = { meetingId: string; title: string; startedAt: number }
 export type AgentCallState = { id: string; name: string; status: 'running' | 'done' | 'error' | 'cancelled'; startedAt: number; durationMs?: number; query?: string; needsApproval: false }
-export type AgentStep = ({ kind: 'found'; count: number } | { kind: 'summary' | 'transcript'; title: string } | { kind: 'words' | 'meaning'; query: string; count: number } | { kind: 'limit' | 'failed' | 'shortened' }) & { period?: { from: number; to: number }; runDurationMs?: number; call?: AgentCallState; meetings?: AgentMeeting[] }
+export type AgentStep = ({ kind: 'found'; count: number } | { kind: 'summary' | 'transcript'; title: string } | { kind: 'words' | 'meaning'; query: string; count: number } | { kind: 'limit' | 'failed' | 'shortened' }
+  /** Ole (0.1.8): a lookup in one of the person's own sources (an MCP server), named as Settings names it */
+  | { kind: 'server'; server: string; query?: string; count: number }) & { period?: { from: number; to: number }; runDurationMs?: number; call?: AgentCallState; meetings?: AgentMeeting[] }
 export function agentStepText(step: AgentStep): string {
   if (step.call?.status === 'cancelled') return t('Stopped')
+  // Ole's own lines are English, like the rest of Ole's text (OLE.md)
+  if (step.kind === 'server') return step.call?.status === 'error' ? `Couldn't reach ${step.server}.`
+    : step.call?.status === 'running' ? `Looking up ${step.server}…` : `Looked up ${step.server}.`
   if (step.call?.status === 'error') return t('That search could not finish.')
   if (step.call?.status === 'running') return step.kind === 'summary' || step.kind === 'transcript'
     ? t('Reading {title}…', { title: step.title || t('Untitled meeting') }) : t('Searching your meetings…')

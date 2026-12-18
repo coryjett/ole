@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { CARD_TEXT, CHAT, docsServerSettings, fakeServerSettings, launchOle, NUTSHELL, record, startFakeServer, SUMMARY_TEXT } from './oleFakes'
+import { CARD_TEXT, CHAT, DEAL, docsServerSettings, fakeServerSettings, launchOle, NUTSHELL, record, startFakeServer, SUMMARY_TEXT } from './oleFakes'
 
 // Ole (#180, #198): during a call the chat panel's Right now shows the cards the model returns for the fake call's
 // lines (src/main/asr/fake.ts); after the call the notes come from the same fake model.
@@ -172,5 +172,38 @@ test('@everywhere a follow-up in the chat carries the conversation: its docs sea
     expect(String(second.messages?.[2]?.content)).toContain(CHAT.firstAnswer)
     expect(String(second.messages?.[3]?.content)).toContain(`Question: ${CHAT.second}`)
     expect(String(second.messages?.[3]?.content)).toContain(CHAT.docs)
+  } finally { await app.close(); await server.close() }
+})
+
+// Ole (0.1.8): Ask outside calls follows Live to the Custom server and runs the tool-calling agent there, with the
+// MCP servers beside the meetings: a deal size the meetings never mention comes from the fake CRM, with its source
+test('@everywhere Ask outside calls looks up the MCP server: the deal size comes back with the amount and its source', async () => {
+  const server = await startFakeServer({ deal: true })
+  const { app, page } = await launchOle({ settings: fakeServerSettings(server), server })
+  try {
+    await page.getByTestId('nav-chat').click()
+    const input = page.getByTestId('chat-page-input')
+    await input.fill(DEAL.question)
+    await input.press('Enter')
+    const turn = page.getByTestId('chat-page-turn')
+    await expect(turn).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
+    const answer = page.getByTestId('chat-page-answer')
+    await expect(answer).toContainText(DEAL.amount)
+    await expect(answer).toContainText('Source: get opportunities from Fake CRM')
+    await expect(answer).toContainText(DEAL.link)
+    await expect(answer).not.toContainText("couldn't find")
+    await expect(answer).not.toContainText('[S1]')
+    // the footer says what was searched: the meetings and the server that answered
+    await expect(page.getByTestId('chat-answer-scope')).toHaveText('Searched meetings and Fake CRM')
+    // the CRM was asked through MCP, for the account the agent named
+    const calls = server.requests.filter((r) => r.path === '/mcp').map((r) => r.body as Sent).filter((b) => b?.method === 'tools/call' && b.params?.name === 'get_opportunities')
+    expect(calls).toHaveLength(1)
+    expect(calls[0].params?.arguments).toEqual({ account: 'Example Corp' })
+    // the agent's requests offered the meetings search and the CRM together, with reasoning off as with any tools
+    const agent = server.requests.filter((r) => r.path === '/v1/chat/completions').map((r) => r.body as { tools?: Array<{ function: { name: string } }>; reasoning_effort?: string; messages?: Array<{ content?: unknown }> })
+      .filter((b) => String(b.messages?.[0]?.content ?? '').includes('server_result'))
+    expect(agent.length).toBeGreaterThanOrEqual(2)
+    expect(agent[0].tools?.map((t) => t.function.name)).toEqual(expect.arrayContaining(['search_words', DEAL.tool]))
+    expect(agent[0].reasoning_effort).toBe('none')
   } finally { await app.close(); await server.close() }
 })

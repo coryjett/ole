@@ -5,7 +5,8 @@ import type { ContextTarget } from '../../../shared/askContext'
 import { DEFAULT_FOLDER_APPEARANCE } from '../../../shared/folderAppearance'
 import { FolderGlyph } from './FolderAppearance'
 import { compactCount, tx } from '../i18n'
-import { moreItems, t } from '../../../shared/i18n'
+import { language, moreItems, t } from '../../../shared/i18n'
+import type { AgentStep } from '../../../shared/askAgent'
 
 export const chipTitle = (c: ContextTarget) => c.title.trim() || (c.kind === 'meeting' ? t('Untitled meeting') : t('Folder'))
 export const scopeLabel = (chips: ContextTarget[]) => ({
@@ -27,13 +28,21 @@ export function AskContext({ chips }: { chips: ContextTarget[] }) {
 }
 
 
-export function AnswerScope({ chips }: { chips: ContextTarget[] }) {
+/** Ole (0.1.8): the person's own sources (MCP servers) an answer looked up and heard back from, each once */
+export const searchedServers = (steps: AgentStep[] | undefined): string[] =>
+  [...new Set((steps ?? []).flatMap(s => s.kind === 'server' && s.call?.status === 'done' && s.server ? [s.server] : []))]
+
+export function AnswerScope({ chips, servers = [] }: { chips: ContextTarget[]; servers?: string[] }) {
   const label = scopeLabel(chips)
+  // Ole (0.1.8): what was actually searched: the meetings, and the sources that answered ("Searched meetings and Example CRM");
+  // Ole's words are English, like the rest of Ole's text
+  const sources = servers.length ? new Intl.ListFormat(language(), { type: 'conjunction' }).format(servers) : ''
   return <>
     <span aria-hidden="true">·</span>
-    <span className="chat-answer-scope" title={chips.length ? chips.map(chipTitle).join('\n') : label.name}>
-      {chips.length ? tx('Searched {name}', { name: <span className="ask-scope-label"><bdi className="ask-scope-name">{label.name}</bdi>
-        {label.others && <span className="ask-scope-others">{` ${label.others}`}</span>}</span> }) : <span className="ask-scope-name">{t('Searched all meetings')}</span>}
+    <span className="chat-answer-scope" data-testid="chat-answer-scope" title={[...(chips.length ? chips.map(chipTitle) : [label.name]), ...servers].join('\n')}>
+      {chips.length ? <>{tx('Searched {name}', { name: <span className="ask-scope-label"><bdi className="ask-scope-name">{label.name}</bdi>
+        {label.others && <span className="ask-scope-others">{` ${label.others}`}</span>}</span> })}{sources && <> and <bdi className="ask-scope-sources">{sources}</bdi></>}</>
+        : sources ? <span className="ask-scope-name">Searched meetings and <bdi>{sources}</bdi></span> : <span className="ask-scope-name">{t('Searched all meetings')}</span>}
     </span>
   </>
 }

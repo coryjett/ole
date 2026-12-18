@@ -41,6 +41,7 @@ export const USAGE_SCHEMA = {
     notes_mode: ['local', 'openai', 'custom'], notes_model: 'text',
     ask_followups_rewritten: 'int', ask_thread_turns: 'int', ask_reworks: 'int',
   },
+  library_ask: { library_ask_server_lookups: 'int' },
   onboarding_step: { step: ONBOARDING_STEPS, outcome: ['done', 'skipped'] },
   error: { source: ERROR_SOURCES, error_class: 'text', message: 'text' },
 } as const satisfies Record<string, Record<string, FieldType>>
@@ -142,6 +143,14 @@ export function callEnded(o: {
       ask_followups_rewritten: count(o.followupsRewritten), ask_thread_turns: count(o.threadTurns), ask_reworks: count(o.reworks),
     },
   }
+}
+
+/**
+ * One question to Ask outside calls on OpenAI or a Custom server (0.1.8, libraryAsk.ts): how many lookups it made in the
+ * person's own sources (MCP servers). A count only: never the question, a server, a tool or what it returned.
+ */
+export function libraryAsked(o: { serverLookups: number }): UsageEventOf<'library_ask'> {
+  return { event: 'library_ask', properties: { library_ask_server_lookups: count(o.serverLookups) } }
 }
 
 export function onboardingStep(step: unknown, outcome: unknown): UsageEventOf<'onboarding_step'> | null {

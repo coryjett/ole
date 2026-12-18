@@ -52,6 +52,17 @@ export const CHAT = {
   docs: 'Gateway docs: budgets and spend limits per API key and per team, alerts at a threshold, request logs.',
 }
 
+/**
+ * with `deal` (0.1.8): Ask outside calls on the Custom server reaches the fake CRM. Its opportunities tool holds the
+ * amount, the fake model's agent calls it once and answers with it, citing the result by its ref
+ */
+export const DEAL = {
+  question: "What is Example Corp's deal size?",
+  amount: '$250,000',
+  link: 'https://crm.example.com/opportunities/42',
+  tool: 'fake-crm__get_opportunities',
+}
+
 /** with `nutshell`, the Live tab's running record and topics the fake model gives (0.1.6) */
 export const NUTSHELL = { topic: 'Launch timing', later: 'Pilot teams', decision: 'Launch moves to Tuesday', question: 'Which regions go first?', statement: 'Site goes live Tuesday' }
 
@@ -78,9 +89,19 @@ export const MORE_CARDS = [
 ]
 
 /** the model: Prepare (no stream), live cards (JSON object), notes after a call (streamed text) */
-function chatReply(res: ServerResponse, body: Chat, o: { manyCards?: boolean; turn: number; nutshell?: boolean; released?: boolean; chat?: boolean }) {
+function chatReply(res: ServerResponse, body: Chat, o: { manyCards?: boolean; turn: number; nutshell?: boolean; released?: boolean; chat?: boolean; deal?: boolean }) {
   const sys = typeof body.messages?.[0]?.content === 'string' ? body.messages[0].content as string : ''
   const reply = (content: string) => json(res, 200, { id: 'c3', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] })
+  // with `deal`: library Ask's agent (its instructions name server_result) calls the CRM once, then answers from it
+  if (o.deal && sys.includes('server_result')) {
+    const looked = (body.messages ?? []).some((m) => m.role === 'tool' && typeof m.content === 'string' && m.content.includes(DEAL.amount))
+    const offered = (body.tools ?? []).some((t) => (t as { function?: { name?: string } }).function?.name === DEAL.tool)
+    if (!looked && offered) {
+      return json(res, 200, { id: 'c4', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: null,
+        tool_calls: [{ id: 'call_deal', type: 'function', function: { name: DEAL.tool, arguments: JSON.stringify({ account: 'Example Corp' }) } }] }, finish_reason: 'tool_calls' }] })
+    }
+    return reply(looked ? `Example Corp's deal size is ${DEAL.amount}. [S1]` : "I couldn't find anything about it in your meetings.")
+  }
   if (o.chat && sys.startsWith('You rewrite the latest question')) return reply(CHAT.rewritten)
   if (o.chat && sys.startsWith('You answer a question the user typed')) {
     const last = body.messages?.at(-1)?.content
@@ -119,8 +140,14 @@ const DOCS_TOOL = {
   inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }, annotations: { readOnlyHint: true, openWorldHint: true },
 }
 
+/** with `deal`, the fake CRM's opportunities tool (0.1.8): what library Ask looks up for a deal size */
+const DEAL_TOOL = {
+  name: 'get_opportunities', description: 'The open opportunities of an account: amount, stage, owner',
+  inputSchema: { type: 'object', properties: { account: { type: 'string' } }, required: ['account'] }, annotations: { readOnlyHint: true, openWorldHint: false },
+}
+
 /** a Streamable HTTP MCP server with one read-only tool, the meeting-context fast path Prepare asks first */
-function mcpReply(res: ServerResponse, msg: { id?: number; method?: string; params?: { name?: string } }, o: { docs?: boolean } = {}) {
+function mcpReply(res: ServerResponse, msg: { id?: number; method?: string; params?: { name?: string } }, o: { docs?: boolean; deal?: boolean } = {}) {
   if (msg.id === undefined) return res.writeHead(202).end()
   const ok = (result: unknown) => json(res, 200, { jsonrpc: '2.0', id: msg.id, result })
   switch (msg.method) {
@@ -128,16 +155,17 @@ function mcpReply(res: ServerResponse, msg: { id?: number; method?: string; para
     case 'tools/list': return ok({ tools: o.docs ? [DOCS_TOOL] : [{
       name: 'get_meeting_context', description: 'The account and record for a meeting on the calendar',
       inputSchema: { type: 'object', properties: { meeting_title: { type: 'string' }, focus: { type: 'string' } } }, annotations: { readOnlyHint: true },
-    }] })
+    }, ...(o.deal ? [DEAL_TOOL] : [])] })
     case 'tools/call':
       if (msg.params?.name === 'search_docs') return ok({ content: [{ type: 'text', text: CHAT.docs }] })
+      if (msg.params?.name === 'get_opportunities') return ok({ content: [{ type: 'text', text: JSON.stringify({ account: 'Example Corp', amount: DEAL.amount, stage: 'Proposal', url: DEAL.link }) }] })
       return ok({ content: [{ type: 'text', text: JSON.stringify({ matchedBy: 'title', account: 'Acme', facts: [CRM_FACT] }) }] })
     default: return json(res, 200, { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } })
   }
 }
 
 /** the fake model, MCP and Google Calendar server on 127.0.0.1, on a port of its own */
-export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCards?: boolean; nutshell?: boolean; models?: string[]; chat?: boolean } = {}): Promise<FakeServer> {
+export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCards?: boolean; nutshell?: boolean; models?: string[]; chat?: boolean; deal?: boolean } = {}): Promise<FakeServer> {
   const requests: FakeServer['requests'] = []
   let turn = 0
   /** bullets turns waiting for releaseCards() */
@@ -157,13 +185,13 @@ export async function startFakeServer(o: { googleEvents?: GoogleEvent[]; manyCar
       const sys0 = chat.messages?.[0]?.content
       const bulletsTurn = typeof sys0 === 'string' && sys0.includes('surfacing short context bullets')
       if (o.manyCards && bulletsTurn && turn >= self.cardTurns) await new Promise<void>((go) => held.push(go))
-      const reply = chatReply(res, chat, { manyCards: o.manyCards && bulletsTurn, turn, nutshell: o.nutshell, released, chat: o.chat })
+      const reply = chatReply(res, chat, { manyCards: o.manyCards && bulletsTurn, turn, nutshell: o.nutshell, released, chat: o.chat, deal: o.deal })
       // a bullets turn (its system prompt) moves on to the next cards
       const sys = chat.messages?.[0]?.content
       if (chat.response_format?.type === 'json_object' && typeof sys === 'string' && sys.includes('surfacing short context bullets')) turn++
       return reply
     }
-    if (url.pathname === '/mcp') return mcpReply(res, (body ?? {}) as Parameters<typeof mcpReply>[1])
+    if (url.pathname === '/mcp') return mcpReply(res, (body ?? {}) as Parameters<typeof mcpReply>[1], { deal: o.deal })
     if (o.chat && url.pathname === '/docs-mcp') return mcpReply(res, (body ?? {}) as Parameters<typeof mcpReply>[1], { docs: true })
     // a sign-in (the code from the browser) gets a refresh token too, as Google gives one
     if (url.pathname === '/oauth2/token') return json(res, 200, { access_token: 'fake-access', expires_in: 3600, token_type: 'Bearer', ...(raw.includes('grant_type=authorization_code') && { refresh_token: 'fake-refresh-token' }) })

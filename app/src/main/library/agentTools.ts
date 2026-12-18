@@ -32,7 +32,12 @@ export const titleMatch = (question: string, title: string): boolean => {
 type Deps = { store: Pick<Store, 'meeting' | 'notes' | 'segments' | 'segmentHits' | 'search' | 'folders' | 'folderMeetingIds'>; library: Library; indexer: Pick<Indexer, 'ensure' | 'vectors'>; embedder: Pick<Embedder, 'ready' | 'query'> }
 export class ReadArgumentError extends Error {}
 export type ReadSelection = { selection: 'explicit' | 'inherited' | 'scope' | 'library'; effectiveMeetingIds: string[]; effectiveMeetingCount: number; selectionCut: boolean }
-export type ToolResult = { period?: { from: number; to: number; recap: boolean }; target?: AgentMeeting; people?: string[]; clarification?: { title: string; dates: number[] } | { unresolved: true }; unavailable?: boolean; searchIds?: string[]; scoped?: boolean; followed?: boolean; needsTranscript?: boolean; items: Item[]; meetings?: Array<{ id: string; title: string; date: string; people: string[] }>; note?: string; step: AgentStep }
+/**
+ * Ole (0.1.8): a lookup in one of the person's own sources (an MCP server) rather than the meetings. `ref` is how the
+ * answer cites it ([S1]); `failed` says the source could not answer (unreachable or too slow)
+ */
+export type ServerResult = { ref: string; source: string; server: string; text: string; failed?: 'unreachable' | 'slow' }
+export type ToolResult = { server?: ServerResult; period?: { from: number; to: number; recap: boolean }; target?: AgentMeeting; people?: string[]; clarification?: { title: string; dates: number[] } | { unresolved: true }; unavailable?: boolean; searchIds?: string[]; scoped?: boolean; followed?: boolean; needsTranscript?: boolean; items: Item[]; meetings?: Array<{ id: string; title: string; date: string; people: string[] }>; note?: string; step: AgentStep }
 
 export function createAskTools(d: Deps, o: { now: number; scope?: string[]; locale?: string }) {
   const available = () => d.library.finished(!!o.scope).filter(m => (!o.scope || o.scope.includes(m.id)) && !d.store.meeting(m.id)?.transcriptionDeferred)
@@ -43,6 +48,8 @@ export function createAskTools(d: Deps, o: { now: number; scope?: string[]; loca
     return text ? [{ meetingId: id, title: m.title, startedAt: m.startedAt, atMs: null, text: respell(text, meetingWords(m)) }] : []
   }
   return {
+    /** the tool definitions the model is offered (Ole adds the person's own sources here, ole/core/libraryAsk.ts) */
+    definitions: askTools as ChatModelFunctions,
     headStart(question: string, follow?: string[], previousQuestion?: string): ToolResult {
       let meetings = available()
       const who = people(), names = (m: typeof meetings[number]) => [...m.attendees, ...(who.get(m.id) ?? [])]
@@ -190,4 +197,11 @@ export function createAskTools(d: Deps, o: { now: number; scope?: string[]; loca
     },
   }
 }
-export type AskTools = ReturnType<typeof createAskTools>
+export type AskTools = Omit<ReturnType<typeof createAskTools>, 'definitions'> & {
+  /** the tools offered to the model; askTools when left out */
+  definitions?: ChatModelFunctions
+  /** Ole (0.1.8): rules added to the agent's instructions for the extra tools */
+  instructions?: string
+  /** Ole (0.1.8): the activity step shown while an extra tool runs */
+  pendingStep?(name: string, args: unknown): AgentStep | undefined
+}

@@ -76,8 +76,9 @@ it('Ask uses tool calls for everyone: no Beta switch for it, and settings saved 
   const source = readFileSync(new URL('../src/main/index.ts', import.meta.url), 'utf8')
   expect(source).toContain('betaEnabled: () => true,')
   // the stand-in model of test mode makes no tool calls, so tests ask the one-shot way it can answer
-  // Ole: and only when Ask runs on this computer; Ask on OpenAI or a Custom server answers the one-shot way (0.1.8-rc.2)
-  expect(source).toContain("agentEnabled: () => !isFake() && !oleKeys().ready('live') && agentEnabled(")
+  // Ole: Ask on OpenAI or a Custom server runs the agent there too, test mode included (0.1.8: its model is the fake
+  // server's, which can call tools); on this computer only with the notes models the agent supports
+  expect(source).toContain("agentEnabled: () => oleKeys().ready('live') || (!isFake() && agentEnabled(")
   expect(source).not.toContain("'askAgent'")
   expect(source).not.toContain('YOGURT_ASK_AGENT')
 })

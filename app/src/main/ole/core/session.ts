@@ -29,13 +29,13 @@ import { callMemoryText, createCallSummarizer, EMPTY_MEMORY, fromOleNotes, isEmp
 import { createTopicTracker, type TopicTracker } from './topics'
 import { buildReplayFixture, exportFileName } from './replayExport'
 import { cleanOrg, matchedOrg, titleWithOrg } from './orgTitle'
-import { createLiveLookup, liveTimeoutOf } from './liveLookup'
+import { createLiveLookup, LIBRARY_LOOKUP_MS, liveTimeoutOf } from './liveLookup'
 import { createToolBench, searchGroup } from './toolBench'
 import { createSpeedTally, saveCallSpeed, type SpeedTally } from './serverSpeed'
 import { createEarlyLines, type LiveReading } from './earlyLines'
 import { buildLocalStore, capturing, usable } from './prefetch'
 import { createLatencyRecorder, timingLine, type LatencyRecorder } from './latency'
-import { callEnded, type BriefingStatus } from './usage'
+import { callEnded, type BriefingStatus, type UsageEvent } from './usage'
 import { createAccountStore, freshMsOf, retentionDaysOf, type StoredEntry } from './accountStore'
 import { inviteHints, type InviteHints } from './inviteHints'
 import { createDocsIndex, indexRequests, INDEX_DOCS_MAX, type IndexDoc } from './docsIndex'
@@ -88,6 +88,23 @@ const ID = /^[0-9a-f-]{36}$/i
  * The live call companion, host-agnostic: the host tells it about meetings and transcript lines and maps its own
  * requests (IPC in Yogurt) to `handlers`; everything else it needs comes through OleHost.
  */
+/** what Ask outside calls on a remote model uses (0.1.8): the yogurt layer runs it (yogurt/libraryAsk.ts) */
+export type LibrarySources = {
+  /** Live runs on OpenAI or a Custom server and can run: the only time library Ask looks anything up on a server */
+  enabled(): boolean
+  /** Live's chat: the follow-up rewrite and the rework */
+  chat: ChatFn
+  /** the enabled servers' lookup tools now (loaded again when stale) and the servers that could not be listed */
+  sources(): Promise<{ tools: readonly OleTool[]; unavailable: readonly Unavailable[] }>
+  /** one lookup through its own live lookup layer: SLOW_RESULT when the server is slow, `error: ...` text when it failed */
+  call: CallToolFn
+  /** the curated product vocabulary: the only capitalized words a docs search may keep */
+  productTerms?: () => ReadonlySet<string>
+  /** anonymous usage stats, when the person opted in: counts only */
+  usage?: (e: UsageEvent) => void
+  log?: (line: string) => void
+}
+
 export type OleSession = {
   meetingStarted(m: { id: string; title: string }): void
   /** the recording was renamed (calendar match or the person): a briefing from a default title is prepared again once (#44) */
@@ -113,6 +130,11 @@ export type OleSession = {
    */
   reading(r: LiveReading): void
   bulletsOf(id: string): OleBullet[]
+  /**
+   * what Ask outside calls (library chat) on OpenAI or a Custom server uses (0.1.8, yogurt/libraryAsk.ts): Live's chat
+   * for the follow-up rewrite and the rework, and the servers' read-only tools with their own live lookup
+   */
+  library: LibrarySources
   /** hands over the host's own model for Prepare once it exists (#5; Yogurt: its notes queue) */
   setLocal(run: LocalRun): void
   /** check the MCP servers now (at startup, on a timer, on wake), so a broken one is found before the call (#33) */
@@ -465,6 +487,34 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     recorder: () => latency,
     onEvent: (name, event, ms) => { bench.outcome(name, event); speed?.event(tools.find(t => t.name === name)?.serverId ?? '', event, ms); recorder?.lookup(name, event, ms) },
   })
+  /**
+   * Ask outside calls (0.1.8, libraryAsk.ts): its own live lookup, so the call's caches, record and per-minute count are
+   * never touched. No local store and no account cache (the question names whom it is about), a longer timeout (no
+   * call waits on it). Only while Live runs on OpenAI or a Custom server; every lookup's tools are read-only
+   */
+  const libraryLive = createLiveLookup({
+    call: (name, argsJson, opts) => call(name, argsJson, opts),
+    tools: () => tools,
+    store: () => null,
+    account: () => null,
+    now: () => host.clock.now(),
+    after: (ms, fn) => host.clock.after(ms, fn),
+    timeoutMs: () => LIBRARY_LOOKUP_MS,
+  })
+  const library: LibrarySources = {
+    enabled: () => !liveBlocked() && isRemote(section('live').r.runsOn),
+    chat,
+    sources: async () => {
+      if (!serversOf(host.settings.get()).some(s => s.enabled)) return { tools: [], unavailable: [] }
+      if (!toolsLoadedAt || host.clock.now() - toolsLoadedAt > TOOLS_FRESH_MS) {
+        try { await loadTools() } catch (e) { host.log.warn('loading the MCP tools failed', e) }
+      }
+      return { tools: tools.filter(isLiveTool), unavailable }
+    },
+    call: libraryLive.call,
+    productTerms: () => productTermsOf(host.settings.get()),
+    ...(host.usage ? { usage: (e: UsageEvent) => { try { host.usage?.(e) } catch { /* stats never get in the way */ } } } : {}),
+  }
   /** the one lookup entry point by kind (#198, finder.ts): Go deeper today, proactive lookups later */
   /** names Ole knows for this call: never in a docs search, never looked up as someone new */
   const callNames = () => [...(prepared?.records ?? []), ...speakers, ...(prepared?.focus ? [prepared.focus] : []), ...(prepared?.meetingTitle ? [prepared.meetingTitle] : [])]
@@ -1535,6 +1585,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       return titleWithOrg(title, org)
     },
     setLocal(run) { local = run; send() },
+    library,
     checkServers,
     autoPrepare,
     refreshNext,

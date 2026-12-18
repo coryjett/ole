@@ -282,10 +282,13 @@ describe('usage stats: the allowlist', () => {
         'first_card_ms', 'helpful_count', 'not_helpful_count', 'pin_count', 'go_deeper_count', 'ask_count', 'lookup_timeouts', 'mcp_servers', 'mcp_tools', 'briefing_status',
         'title_cards_dropped', 'logistics_cards_dropped', 'email_cards_dropped', 'assistant_mode', 'chat_model', 'prepare_model', 'transcription_mode', 'transcribe_model',
         'notes_mode', 'notes_model', 'ask_followups_rewritten', 'ask_thread_turns', 'ask_reworks'],
+      // Ask outside calls on a remote model (0.1.8): lookups in the person's own sources, a count only
+      library_ask: ['library_ask_server_lookups'],
       onboarding_step: ['step', 'outcome'],
       error: ['source', 'error_class', 'message'],
     })
     expect(USAGE_SCHEMA.call_ended.first_card_ms).toBe('int?')
+    expect(USAGE_SCHEMA.library_ask.library_ask_server_lookups).toBe('int')
     // the first run's screens (0.1.8-rc.2: own_server, the OpenAI screen left on "Use my own server instead")
     expect(USAGE_SCHEMA.onboarding_step.step).toEqual(['welcome', 'openai', 'own_server', 'servers', 'calendar', 'record', 'notifications', 'accessibility'])
     expect(USAGE_SCHEMA.call_ended.briefing_status).toEqual(['ready', 'none', 'auto_picked', 'chosen', 'held_internal'])

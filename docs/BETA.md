@@ -18,7 +18,7 @@
 
 - **Records your calls.** Your voice and the call audio, transcribed as people talk, with a summary afterwards.
 - **Briefs you and helps live.** A briefing before each calendar meeting, and Right now cards during the call.
-- **Uses your MCP servers for context.** It can look up anything your MCP servers' read-only tools cover (docs, tickets, code, a CRM, a wiki), for briefings, cards and chat answers.
+- **Uses your MCP servers for context.** It can look up anything your MCP servers' read-only tools cover (docs, tickets, code, a CRM, a wiki), for briefings, cards and chat answers. Ask outside calls (the Chat page) uses them too when Live runs on OpenAI or your own server: "what is Example Corp's deal size?" comes back with the amount and the source it came from.
 - **Keeps everything encrypted on your Mac.** Database, recordings and saved keys are encrypted at rest.
 
 </details>

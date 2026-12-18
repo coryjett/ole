@@ -46,8 +46,25 @@ type Deps = {
   onAgentRead?: (trace: import('./agent').AgentReadTrace) => void
   betaEnabled?: () => boolean
   agentEnabled?: () => boolean
+  /**
+   * (0.1.8) what a remote Ask adds around the agent (ole/core/libraryAsk.ts): a follow-up rewritten from the chat,
+   * a rework answered from it with nothing looked up, the person's own sources as extra tools, and the answer's last lines
+   */
+  askExtras?: (question: string, history: History, signal: AbortSignal) => Promise<AskExtras | null>
   locale?: () => string | undefined
   now?: () => number
+}
+
+/** (0.1.8) see Deps.askExtras */
+export type AskExtras = {
+  /** the last answer reworked from the chat: the answer, with nothing looked up */
+  rework?: string
+  /** the question rewritten to stand alone, for the meetings search and the lookups */
+  question?: string
+  /** the tools with the person's own sources added */
+  tools?: (tools: import('./agentTools').AskTools) => import('./agentTools').AskTools
+  /** the answer with its source lines and any source that could not answer */
+  finish?: (answer: string) => string
 }
 
 /**
@@ -183,17 +200,25 @@ export function hookConversations(p: Deps) {
           turn.steps = []; turn.step = { kind: 'thinking' }
           agentStarted = turn.startedAt
           later()
+          // (0.1.8) a rework is answered from the chat alone, keeping the last answer's sources
+          const extras = await p.askExtras?.(question, history, signal) ?? null
+          if (extras?.rework !== undefined) {
+            turn.sources = [...(done.at(-1)?.sources ?? [])]
+            written = extras.rework; turn.answer = extras.rework; completed = extras.rework; later()
+            return
+          }
+          const tools = createAskTools(p, { now: now(), scope, locale: p.locale?.() })
           const got = await runAgent({
-            tools: createAskTools(p, { now: now(), scope, locale: p.locale?.() }),
+            tools: extras?.tools ? extras.tools(tools) : tools,
             model: { contextSize: llm.contextSize, count: llm.count, turn: llm.agent },
-            question, history, follow: followOn(done.at(-1)), now: now(), signal, ...(p.onProcessor?.() ? { budgetMs: AGENT_CPU_MS } : {}),
+            question: extras?.question ?? question, history, follow: followOn(done.at(-1)), now: now(), signal, ...(p.onProcessor?.() ? { budgetMs: AGENT_CPU_MS } : {}),
             onRead: p.onAgentRead,
             onStep: step => { if (!over) { turn.steps = recordAgentStep(turn.steps ?? [], step); flush() } },
             onSources: sources => { turn.sources = sources; later() },
             onReset: () => { written = ''; turn.answer = ''; later() },
             onToken: text => { written += text; turn.answer = withoutPreamble(written, { streaming: true }); later() },
           })
-          completed = got.answer
+          completed = extras?.finish ? extras.finish(got.answer) : got.answer
           if (got.timedOut) ac.abort()
           return
         }
