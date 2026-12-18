@@ -84,19 +84,59 @@ OLE_E2E_ALL=1 npx playwright test           # Yogurt's specs too
 ## Releasing
 
 1. Bump `version` in `app/package.json` (a pre-release like `0.1.0-alpha.2` publishes as a GitHub pre-release).
-2. `sh app/scripts/ole-release.sh` builds, signs with the "Ole Local" certificate, and publishes to `solo-io/ole`.
+2. `sh app/scripts/ole-release.sh` builds, signs with the "Ole Local" certificate, and publishes to `solo-io/ole`. `OLE_SIGN=devid sh app/scripts/ole-release.sh` signs with the Developer ID instead, notarizes and staples (see "Two identities and the bridge" below; not before the bridge is out as a full release).
 
-Updates install only when the new build is signed by the same certificate as the installed one, so keep the "Ole Local" identity (login keychain) safe. Losing it means everyone reinstalls by hand.
+Updates install only when the new build satisfies the installed copy's designated requirement, so keep both identities (login keychain) safe. Losing the one installed copies trust means everyone reinstalls by hand.
 
 ## Releases and updates
 
-`sh app/scripts/ole-release.sh` is the only way to publish. It refuses a version that isn't above the newest release, creates the release as a **draft**, downloads it again and verifies it (checksums against `latest-mac.yml`, signed by the "Ole Local" certificate, update feed `solo-io/ole`, version), and only then publishes. A draft that fails is deleted, so a half-made release is never public.
+`sh app/scripts/ole-release.sh` is the only way to publish. It refuses a version that isn't above the newest release, refuses a build the installed copies would not accept (`release-check.mjs accepted`), creates the release as a **draft**, downloads it again and verifies it (checksums against `latest-mac.yml`, the signing certificate and the bridge requirement, update feed `solo-io/ole`, version), and only then publishes. A draft that fails is deleted, so a half-made release is never public.
 
 `sh app/scripts/ole-update-check.sh` checks what installed copies see right now (add `--full` to download and verify the newest release too). Run it after any change on the Releases page.
 
 **Pre-releases and the release after them:** a copy on a pre-release (`0.1.6-rc.9`) checks for the next pre-release on its own channel (`rc`), and before each check it reads the latest full release's feed (`latest-mac.yml` from GitHub's latest release). When that version is newer (`0.1.6`, `0.1.7`), the check leaves pre-releases out, so the copy moves to the full release (`prereleaseFor` in `main/updates.ts`). If the feed can't be read within 5 s, the check runs as before. electron-updater alone never offers a full release to a copy on an `rc` pre-release: it only takes entries on the same channel. Copies on 0.1.6-rc.9 or earlier don't have this yet; they receive it through the next `rc` pre-release.
 
 **A bad release:** never delete or edit the newest release; installed copies would have nothing valid to update to. Fix forward: bump the version and release again. Copies that took the bad one update to the fix on their next check.
+
+### Two identities and the bridge (0.1.8-rc.3)
+
+Ole is signed with one of two identities in the login keychain:
+
+- **"Ole Local"**, self-signed (SHA-1 `67687C22...80B2`, below). Every release up to 0.1.8-rc.2 used it.
+- **Developer ID Application, team `HMW8588H8U`**, Apple-issued, with notarization. Gatekeeper opens it without a warning.
+
+**Why a bridge:** Squirrel.Mac (under electron-updater) installs an update only when the new app satisfies the designated requirement of the copy that is running. Copies up to 0.1.8-rc.2 carry codesign's default for "Ole Local", `identifier "net.cjett.ole" and certificate leaf = H"6768..."`, so they refuse a Developer ID build.
+
+**The bridge:** from 0.1.8-rc.3 every build is signed with an explicit requirement, `BRIDGE` in `app/scripts/designated-requirement.cjs`:
+
+- the "Ole Local" leaf, **or** a Developer ID of team `HMW8588H8U` on Apple's own terms (Apple anchor, the Developer ID intermediate and leaf markers, the team in the leaf's OU);
+- it goes on the app bundle only (`scripts/sign.cjs`); nested helpers keep their own identifiers and codesign's default;
+- an "Ole Local" build still satisfies the old requirement, so every existing copy takes it;
+- a copy on rc.3 or later takes an update signed with either identity, both ways, so going back to "Ole Local" stays possible.
+
+**Order:**
+
+1. Release the bridge signed with "Ole Local": `sh app/scripts/ole-release.sh` (0.1.8-rc.3, then at least one **full** release the same way, since copies off the preview channel only see full releases).
+2. Once the newest release and the newest full release both carry the bridge, release with `OLE_SIGN=devid`.
+
+`ole-release.sh` enforces the order: before uploading it runs `release-check.mjs accepted`, which downloads the newest release and the newest full release and checks the new app against each one's designated requirement (Squirrel's own check, `codesign --verify -R`). A Developer ID build fails it until both carry the bridge. Copies still on 0.1.8-rc.2 or older when the Developer ID release lands cannot update; they reinstall from the DMG.
+
+**What each release is checked for** (`release-mac.sh` while building, `release-check.mjs verify` on the draft):
+
+- the pinned certificate signed it (`verify` compares the SHA-1 of the signing certificate);
+- the designated requirement is exactly `BRIDGE` (compared in `csreq -t` form) and the app satisfies it;
+- "Ole Local": the app also satisfies the old requirement;
+- Developer ID: team `HMW8588H8U`, `spctl -a -t exec` accepts it, `stapler validate` finds the ticket.
+
+**Developer ID releases need:**
+
+- the Developer ID Application identity of team `HMW8588H8U` and Apple's Developer ID G2 intermediate in the login keychain;
+- the App Store Connect API key at `~/.appstoreconnect/private_keys/AuthKey_WFZBB7MTVV.p8` (key id `WFZBB7MTVV`; `OLE_NOTARY_KEY` and `OLE_NOTARY_KEY_ID` override them);
+- the issuer id in the keychain item `ole-notary-issuer` (account `ole`): `security add-generic-password -s ole-notary-issuer -a ole -w`. `release-mac.sh` reads it at run time and never prints it.
+
+`OLE_SIGN=devid YOGURT_NOTARIZE=0 sh app/scripts/release-mac.sh` builds a signed Developer ID copy without sending anything to Apple, to try on this Mac; `ole-release.sh` refuses to publish one. `OLE_SIGN=devid sh app/scripts/ole-update-check.sh --full` verifies a published Developer ID release.
+
+**The keychain prompt:** the data key and API keys are sealed with Electron's safeStorage, whose key is the login keychain item **Ole Safe Storage**. An "Ole Local" app has no team ID, so macOS ties that item to the exact build (partition `cdhash:...`): every "Ole Local" update, the bridge included, asks once for the login keychain password ("Always Allow"). The first Developer ID build asks the same way once (it is a different signer); after "Always Allow" the item carries `teamid:HMW8588H8U`, and later Developer ID updates open it without asking. Deny was not tested; it should leave the item as it was, with Ole saying the keychain refused to open (the locked-database message) and asking again at the next start. No silent migration exists: changing an item's partition list needs the keychain password.
 
 ### The signing certificate
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error a plain .mjs script, checked by its tests
-import { compareVersions, feedProblems, parseLatestYml } from '../../scripts/release-check.mjs'
+import { compareVersions, feedProblems, parseLatestYml, signatureProblems, updatingFrom } from '../../scripts/release-check.mjs'
 
 const yml = `version: 0.1.0-alpha.11
 files:
@@ -47,5 +47,37 @@ describe('verify fails closed (#26)', () => {
     const { verifyRelease } = await import('../../scripts/release-check.mjs')
     expect(() => verifyRelease('solo-io/ole', 'v0.1.0', '')).toThrow(/signing identity/)
     expect(() => verifyRelease('solo-io/ole', 'v0.1.0', 'abc')).toThrow(/signing identity/)
+  })
+})
+
+describe('installed copies accept the build (signing bridge)', () => {
+  const bridge = 'identifier "net.cjett.ole" and (certificate leaf = H"67687c2215d46786f3c86cb788fafe925f1480b2" or anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = HMW8588H8U)'
+  const local = { designated: bridge, bridge, leaf: '67687c2215d46786f3c86cb788fafe925f1480b2', identity: '67687c2215d46786f3c86cb788fafe925f1480b2', satisfiesBridge: true, satisfiesLegacy: true }
+  const devid = { designated: bridge, bridge, leaf: '55c631329c1ee8e069f43af6dc436a821d5c927b', identity: '55c631329c1ee8e069f43af6dc436a821d5c927b', team: 'HMW8588H8U', satisfiesBridge: true, satisfiesLegacy: false, notarized: true, stapled: true }
+  it('an "Ole Local" bridge build passes; it must also satisfy the requirement of older copies', () => {
+    expect(signatureProblems(local)).toEqual([])
+    expect(signatureProblems({ ...local, satisfiesLegacy: false })[0]).toMatch(/older than 0.1.8-rc.3/)
+  })
+  it('a notarized Developer ID build passes without the "Ole Local" requirement', () => {
+    expect(signatureProblems(devid)).toEqual([])
+    expect(signatureProblems({ ...devid, notarized: false, stapled: false })).toHaveLength(2)
+    expect(signatureProblems({ ...devid, team: 'OTHERTEAM1' })[0]).toMatch(/team is OTHERTEAM1/)
+  })
+  it('catches the wrong certificate, the old requirement and an ad-hoc signature', () => {
+    expect(signatureProblems({ ...local, identity: '55c631329c1ee8e069f43af6dc436a821d5c927b' })[0]).toMatch(/expected certificate/)
+    expect(signatureProblems({ ...local, designated: 'identifier "net.cjett.ole" and certificate leaf = H"67687c2215d46786f3c86cb788fafe925f1480b2"' })[0]).toMatch(/not the bridge one/)
+    expect(signatureProblems({ ...local, designated: 'cdhash H"abc"' })[0]).toMatch(/ad-hoc/)
+    expect(signatureProblems({ ...local, designated: null })[0]).toMatch(/no designated requirement/)
+  })
+  it('checks against the newest release and the newest full release', () => {
+    const list = [
+      { tagName: 'v0.1.8-rc.1', isDraft: false, isPrerelease: true },
+      { tagName: 'v0.1.7', isDraft: false, isPrerelease: false },
+      { tagName: 'v0.1.9', isDraft: true, isPrerelease: false },
+      { tagName: 'v0.1.6', isDraft: false, isPrerelease: false },
+    ]
+    expect(updatingFrom(list)).toEqual(['v0.1.8-rc.1', 'v0.1.7'])
+    expect(updatingFrom(list.filter(r => r.isPrerelease === false))).toEqual(['v0.1.7'])
+    expect(updatingFrom([])).toEqual([])
   })
 })

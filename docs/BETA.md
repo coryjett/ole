@@ -33,7 +33,8 @@
 3. **First launch is blocked** because the app is not notarized. Open Ole once, then go to **System Settings › Privacy & Security** and click **Open Anyway**.
    - **Older macOS:** Control-click Ole in Applications, choose **Open**, then **Open** again.
 4. **Keychain prompt:** if macOS asks about **"Ole Safe Storage"**, choose **Always Allow**. That keychain entry holds the key to your encrypted data.
-5. **Updates install themselves** after that. Each release is signed with the same certificate, so new versions download in the background and install when you quit.
+5. **Updates install themselves** after that. Each release is signed so your copy accepts it, so new versions download in the background and install when you quit.
+   - **Keychain prompt after an update:** macOS may ask about **"Ole Safe Storage"** again. Enter your login password and choose **Always Allow**. Once releases are signed with an Apple Developer ID, it asks one last time, then stops.
    - **Restart sooner:** Settings › Updates › **Restart ¡ole!**, or **Check for updates** in the menu bar menu.
    - **Preview builds:** Settings › Updates › **Get preview builds** installs release candidates too. They may have bugs and going back needs a reinstall, so export a backup first. Turning it off keeps the preview until the next release replaces it.
 

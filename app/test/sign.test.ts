@@ -69,3 +69,28 @@ it('local signing disables timestamps for every file; release signing keeps its 
     expect(release.optionsForFile('/x/Yogurt.app')).toMatchObject({ timestamp: 'release-server', hardenedRuntime: true })
   } finally { signed.mockRestore(); vi.unstubAllEnvs() }
 })
+
+// Ole: the bridge designated requirement goes on the app bundle only, and only on Ole's own release builds
+it('an Ole release signs the app with the bridge requirement; nested code and other builds keep the default', async () => {
+  const require = createRequire(import.meta.url)
+  const osx = require('@electron/osx-sign')
+  const sign = require('../scripts/sign.cjs')
+  const { BRIDGE } = require('../scripts/designated-requirement.cjs')
+  const signed = vi.spyOn(osx, 'signAsync').mockResolvedValue(undefined)
+  const app = '/x/Ole.app'
+  const options = { identity: 'certificate', app, optionsForFile: (_file: string) => ({ hardenedRuntime: true }) }
+  try {
+    for (const mode of ['local', 'devid']) {
+      vi.stubEnv('OLE_SIGN', mode)
+      await sign(options)
+      const o = signed.mock.calls.at(-1)![0] as typeof options
+      expect(o.optionsForFile(app)).toMatchObject({ requirements: `=designated => ${BRIDGE}`, hardenedRuntime: true })
+      expect(o.optionsForFile(`${app}/Contents/Frameworks/Ole Helper.app`)).not.toHaveProperty('requirements')
+      expect(o.optionsForFile(`${app}/Contents/Resources/bin/whisper-server`)).not.toHaveProperty('requirements')
+    }
+    vi.stubEnv('OLE_SIGN', '')
+    await sign(options)
+    expect((signed.mock.calls.at(-1)![0] as typeof options).optionsForFile(app)).not.toHaveProperty('requirements')
+    expect(sign.oleSigning({ OLE_SIGN: 'other' })).toBe(false)
+  } finally { signed.mockRestore(); vi.unstubAllEnvs() }
+})
