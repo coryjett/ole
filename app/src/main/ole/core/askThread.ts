@@ -11,6 +11,7 @@ import type { ChatFn, ChatMessage } from './bullets'
 import type { OleAnswer, OleLooked } from './types'
 import { usable } from './prefetch'
 import { SLOW_RESULT } from './liveLookup'
+import { withoutLinks } from './links'
 
 /** characters of whole turns (questions and answers) sent with a new question, about 2k tokens */
 export const THREAD_CHARS = 8_000
@@ -242,7 +243,8 @@ export async function reworkAnswer(o: { chat: ChatFn; instruction: string; threa
   let parsed: { answer?: unknown } = {}
   try { parsed = JSON.parse((reply.content ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) } catch { /* plain text: taken as it is below */ }
   const text = typeof parsed.answer === 'string' ? parsed.answer : (reply.content ?? '').trim().startsWith('{') ? '' : reply.content ?? ''
-  return text.split('\n').map(l => l.trim()).filter(Boolean).join('\n').slice(0, REWORK_MAX)
+  // structured links only (0.1.9): a rework's text carries no address; the answer it reworks keeps its checked link
+  return withoutLinks(text).split('\n').map(l => l.trim()).filter(Boolean).join('\n').slice(0, REWORK_MAX)
 }
 
 /** a lookup as the session saw it: the tool, its server, the arguments it was asked with and what it answered */

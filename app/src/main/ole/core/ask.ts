@@ -8,7 +8,7 @@ import { toOpenAiTools } from './tools'
 import type { CallToolFn, ChatFn, ChatMessage, TranscriptLine } from './bullets'
 import { anonymityFor, callKey, contextMaterial, hasMatchedRecord, latestNotes, localPart, noRecordRule, readableSource, SOURCE_ANONYMITY } from './bullets'
 import { anonymizeSourceLink } from './anonymize'
-import { linkAndLabel, receivedUrls } from './links'
+import { linkAndLabel, receivedUrls, withoutLinks } from './links'
 import { threadMessages, type AskThread } from './askThread'
 
 /** lookup rounds before the model must answer */
@@ -153,7 +153,9 @@ export async function answerQuestion(o: {
   o.signal?.throwIfAborted()
   let parsed: { answer?: unknown; gap?: unknown; source?: unknown; url?: unknown } = {}
   try { parsed = JSON.parse((reply.content ?? '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) } catch { /* plain text or nothing: no answer */ }
-  const said = typeof parsed.answer === 'string' && parsed.answer.trim() ? parsed.answer.split('\n').map(l => l.trim()).filter(Boolean).join('\n').slice(0, ANSWER_MAX) : ''
+  // structured links only (0.1.9): the answer's text carries no address; the link is the checked `url` field below
+  const answered = typeof parsed.answer === 'string' ? withoutLinks(parsed.answer) : ''
+  const said = answered ? answered.split('\n').map(l => l.trim()).filter(Boolean).join('\n').slice(0, ANSWER_MAX) : ''
   // the call-ready shape (0.1.8): the direct answer, then a "Don't promise:" line only when the model marked a gap
   const gap = said ? gapLine(parsed.gap) : ''
   const text = gap && !said.toLowerCase().includes(GAP_LABEL.toLowerCase()) ? `${said}\n${gap}` : said

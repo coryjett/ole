@@ -98,3 +98,43 @@ export function shownSource(source: string): string {
   const t = source.trim()
   return /^https?:\/\/\S+$/i.test(t) ? sourceLabel(t) : cleanLabel(t)
 }
+
+/**
+ * Structured links only (0.1.9): model-written text never carries an address. Markdown images keep their alt text,
+ * links their label, reference definitions and autolinks go, and so does every address-shaped token: anything with
+ * a scheme (`https:`, `mailto:`, any RFC 3986 `name:` followed by more than a space), `//host` and `www.`. A link
+ * reaches an answer only from a lookup's own fields, rendered by Ole (linkFromResult).
+ */
+export function withoutLinks(text: string): string {
+  return text
+    .replace(/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*\S.*$/gm, '')
+    .replace(/!\[([^\]\n]*)\](?:\([^)\n]*\)|\[[^\]\n]*\])/g, '$1')
+    .replace(/\[([^\]\n]+)\](?:\([^)\n]*\)|\[[^\]\n]*\])/g, '$1')
+    .replace(/<[a-z][a-z0-9+.-]*:[^>\s]*>/gi, '')
+    .replace(/(?<![\p{L}\p{N}])(?:[a-z][a-z0-9+.-]*:(?=[^\s<>"'`])|\/\/(?=[\p{L}\p{N}])|www\.)[^\s<>"'`)\]]*/giu, '')
+    .replace(/\(\s*\)|\[\s*\]/g, '').replace(/[ \t]{2,}/g, ' ').replace(/ +([.,;:!?])/g, '$1').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+/** field names that hold a record's own address */
+const LINK_FIELD = /^(?:url|link|href|permalink|web_?url|html_?url|record_?url)$/i
+
+/**
+ * The one address a lookup's result gives as a field of its own (`url`, `link`, `href` and the like, at any depth of
+ * its JSON), when it gives exactly one that keepLink accepts; undefined otherwise. Never an address from free text,
+ * which a source's content could choose.
+ */
+export function linkFromResult(result: string): string | undefined {
+  let v: unknown
+  try { v = JSON.parse(result) } catch { return undefined }
+  const found = new Set<string>()
+  const walk = (x: unknown, depth: number) => {
+    if (depth > 6 || !x || typeof x !== 'object') return
+    for (const [k, y] of Object.entries(x as Record<string, unknown>)) {
+      if (typeof y === 'string' && LINK_FIELD.test(k)) found.add(y.trim())
+      else walk(y, depth + 1)
+    }
+  }
+  walk(v, 0)
+  const urls = [...found].filter(u => keepLink(u, found))
+  return urls.length === 1 && found.size === 1 ? urls[0] : undefined
+}

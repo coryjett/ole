@@ -27,7 +27,7 @@ import { SLOW_RESULT } from '../core/liveLookup'
 import { usable } from '../core/prefetch'
 import { mayGetNames } from '../core/enrich'
 import { docsQuery } from '../core/finder'
-import { keepLink, receivedUrls } from '../core/links'
+import { linkFromResult, withoutLinks } from '../core/links'
 import { libraryAsked, type UsageEvent } from '../core/usage'
 import { UNTRUSTED_RULE, untrustedEnvelope } from '../core/untrusted'
 
@@ -209,39 +209,6 @@ export function argumentProblem(args: Record<string, unknown>, guard: ReadGuard 
   return null
 }
 
-/** the address a markdown destination names: `<url>` or `url`, without a title */
-const destination = (raw: string) => { const t = raw.trim(); return (t.startsWith('<') ? t.slice(1, t.indexOf('>') > 0 ? t.indexOf('>') : undefined) : t.split(/\s+/)[0]) ?? '' }
-
-/**
- * The text with only links Ole received (#42, #107), markdown-aware first: an image becomes its alt text (never loaded),
- * a link keeps its label and, when received, its address without a title, a reference definition stays only when
- * received, an autolink `<url>` stays bare only when received. Then every address left, whatever surrounds it, is
- * checked, and anything not received goes.
- */
-export function keepReceivedLinks(text: string, received: ReadonlySet<string>): string {
-  const ok = (url: string) => keepLink(url, received)
-  const defs = new Set<string>()
-  let out = text
-    // reference definitions: [ref]: url "title"
-    .replace(/^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(\S+).*$/gm, (_m, ref: string, url: string) => { const u = destination(url); if (ok(u)) { defs.add(ref.toLowerCase()); return `[${ref}]: ${u}` } return '' })
-    // images: ![alt](url "title") and ![alt][ref]
-    .replace(/!\[([^\]\n]*)\]\(([^)\n]*)\)/g, (_m, alt: string) => alt)
-    .replace(/!\[([^\]\n]*)\]\[[^\]\n]*\]/g, (_m, alt: string) => alt)
-    // links: [label](url "title") and [label](<url>)
-    .replace(/\[([^\]\n]+)\]\(([^)\n]*)\)/g, (_m, label: string, dest: string) => { const u = destination(dest); return ok(u) ? `[${label}](${u})` : label })
-    // reference links whose definition went
-    .replace(/\[([^\]\n]+)\]\[([^\]\n]*)\]/g, (m, label: string, ref: string) => defs.has((ref || label).toLowerCase()) ? m : label)
-    // autolinks, any scheme
-    .replace(/<([a-z][a-z0-9+.-]*:[^>\s]*)>/gi, (_m, url: string) => ok(url) ? url : '')
-  // every address left, wherever it stands and whatever its scheme (RFC 3986: a letter, then letters, digits, + . -,
-  // then a colon and something), and the //host and www. forms: anything keepLink doesn't accept goes
-  out = out.replace(/(?<![\p{L}\p{N}])(?:[a-z][a-z0-9+.-]*:(?=[^\s<>"'`])|\/\/(?=[\p{L}\p{N}])|www\.)[^\s<>"'`]*/giu, (token) => {
-    const url = token.replace(/[.,;:!?)\]]+$/, '')
-    return ok(url) ? token : token.slice(url.length)
-  })
-  return out.replace(/\n{3,}/g, '\n\n').replace(/ {2,}/g, ' ').replace(/ +([.,;:!?])/g, '$1').replace(/\(\s*\)/g, '')
-}
-
 /** numbers as an answer writes them and a result holds them: digits only */
 const digitsOf = (s: string) => (s.match(/\d[\d,.]*\d|\d/g) ?? []).map(n => n.replace(/[,.]/g, '')).filter(n => n.length >= 2)
 
@@ -284,8 +251,8 @@ export function createLibraryAsk(d: LibraryAskDeps) {
       signal.throwIfAborted()
       if (text) {
         const last = history.at(-1)?.answer ?? ''
-        // only links the last answer already carried (they came from a source): a rework adds none
-        text = keepReceivedLinks(text, receivedUrls(last))
+        // structured links only: the rework's own text carries none; the last answer's source lines keep theirs
+        text = withoutLinks(text)
         const tail = splitTail(last).tail.filter(l => l.startsWith(SOURCE_LABEL))
         log(`ole library ask: reworked the last answer, ${text.length} chars, nothing looked up`)
         d.usage?.(libraryAsked({ serverLookups: 0 }))
@@ -382,17 +349,17 @@ export function createLibraryAsk(d: LibraryAskDeps) {
         return ''
       }).replace(/ +([.,;:!?])/g, '$1')
       const answered = lookups.filter(l => !l.failed && usable(l.result))
-      // a link stays in the answer only when a source gave that exact address (#42, #107)
-      const received = receivedUrls(answered.map(l => l.result).join('\n'))
-      body = keepReceivedLinks(body, received)
+      // structured links only (0.1.9): the model's text carries no address; a link shows only in a Source line
+      body = withoutLinks(body)
       // where the cited facts came from; with no ref cited, the lookups whose results the answer repeats
       const used = answered.filter(l => cited.has(l.ref))
       const named = used.length ? used : answered.filter(l => supports(body, l.result))
       const tail: string[] = []
       const seen = new Set<string>()
       for (const l of named) {
-        const urls = [...receivedUrls(l.result)].filter(u => keepLink(u, received))
-        const line = `${SOURCE_LABEL} ${l.tool.tool.replace(/_/g, ' ')} from ${l.tool.serverName}${urls.length === 1 ? `, ${urls[0]}` : ''}`
+        // the record's own address field, when the result gives exactly one; never one from its free text
+        const url = linkFromResult(l.result.trim())
+        const line = `${SOURCE_LABEL} ${l.tool.tool.replace(/_/g, ' ')} from ${l.tool.serverName}${url ? `, ${url}` : ''}`
         if (!seen.has(line)) { seen.add(line); tail.push(line) }
       }
       // a source that could not answer is named, once, unless another of its lookups answered
