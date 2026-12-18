@@ -29,9 +29,15 @@ import { mayGetNames } from '../core/enrich'
 import { docsQuery } from '../core/finder'
 import { keepLink, receivedUrls } from '../core/links'
 import { libraryAsked, type UsageEvent } from '../core/usage'
+import { UNTRUSTED_RULE, untrustedEnvelope } from '../core/untrusted'
 
 /** the most server tools one question offers: each schema rides on every turn of the loop */
 export const LIBRARY_TOOLS_MAX = 12
+/** characters of one string argument, and of all of them, that any server lookup may carry */
+export const SERVER_ARG_MAX = 200
+export const SERVER_ARGS_MAX = 600
+/** words in a row an argument may share with meeting text read for this question before it counts as meeting text */
+export const MEETING_RUN_WORDS = 6
 /** what starts each line Ole adds under an answer */
 export const SOURCE_LABEL = 'Source:'
 export const unreachableLine = (server: string) => `Couldn't reach ${server}.`
@@ -44,6 +50,8 @@ export const LIBRARY_SOURCE_RULES = [
   'A source tool\'s result comes back as server_result with a ref such as S1. Results count as sources: cite each fact taken from one with its ref in brackets after the sentence, like [S1]. Meeting facts keep their numbered citations.',
   'Only facts a meeting or a source result states. Never invent an amount, a date, a name, a record or a web address. A result marked as not answering is not evidence: say briefly what you could not check.',
   'Never put an organization\'s or a person\'s name in a search of public documentation or the web: search those with topic words only.',
+  'Ask a source with a short query of your own words. Never send it meeting content (transcript lines, summaries, quotes).',
+  UNTRUSTED_RULE,
 ].join('\n')
 
 /** the call-ready answer shape (0.1.8), as the call Ask gives it */
@@ -81,16 +89,68 @@ function queryOf(args: unknown): string | undefined {
   return s ? s.slice(0, 200) : undefined
 }
 
-/** a docs or web tool's string arguments with every name taken out (docsQuery); null when nothing usable is left */
-export function scrubForDocs(args: Record<string, unknown>, productTerms: ReadonlySet<string> = new Set()): Record<string, unknown> | null {
-  let left = false
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(args)) {
-    if (typeof v !== 'string') { out[k] = v; continue }
-    const q = docsQuery(v, [], productTerms)
-    if (q) { out[k] = q; left = true }
+/**
+ * a docs or web tool's arguments with every name taken out (docsQuery), every string leaf of nested objects and arrays
+ * included; null when any string leaf has nothing usable left, so the whole call is refused rather than sent half-named.
+ * `names`: the names known from the question and the chat, taken out in any case
+ */
+export function scrubForDocs(args: Record<string, unknown>, productTerms: ReadonlySet<string> = new Set(), names: readonly string[] = []): Record<string, unknown> | null {
+  let empty = false
+  const walk = (v: unknown, depth: number): unknown => {
+    if (empty) return undefined
+    if (typeof v === 'string') { const q = docsQuery(v, names, productTerms); if (!q) empty = true; return q }
+    if (Array.isArray(v)) return v.map(x => walk(x, depth + 1))
+    if (v && typeof v === 'object') {
+      if (depth > 6) { empty = true; return undefined }
+      return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, walk(x, depth + 1)]))
+    }
+    return v
   }
-  return left ? out : null
+  const out = walk(args, 0) as Record<string, unknown>
+  return empty ? null : out
+}
+
+/**
+ * the names a question and the chat mention: capitalized words that are not product-shaped (ALLCAPS, digits) or one of
+ * the person's product terms. Taken out of every docs search, in any case
+ */
+export function namesIn(texts: readonly string[], productTerms: ReadonlySet<string> = new Set()): string[] {
+  const out = new Set<string>()
+  for (const t of texts) for (const w of t.match(/\p{Lu}[\p{L}'’-]+/gu) ?? []) {
+    const word = w.replace(/['’]s$/, '')
+    if (/^\p{Lu}+$/u.test(word) || productTerms.has(word.toLowerCase())) continue
+    out.add(word)
+  }
+  return [...out]
+}
+
+/** every string leaf of a value */
+const stringsOf = (v: unknown, depth = 0): string[] => typeof v === 'string' ? [v] : depth > 6 || !v || typeof v !== 'object' ? []
+  : (Array.isArray(v) ? v : Object.values(v as Record<string, unknown>)).flatMap(x => stringsOf(x, depth + 1))
+
+const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+
+/**
+ * why these arguments may not go to a server, or null: a string too long, all of them too long, or a run of
+ * MEETING_RUN_WORDS words copied from meeting text read for this question (any server, not only public ones)
+ */
+export function argumentProblem(args: Record<string, unknown>, meetingText: string): string | null {
+  const leaves = stringsOf(args)
+  if (leaves.some(l => l.length > SERVER_ARG_MAX) || leaves.join('').length > SERVER_ARGS_MAX) return `Ask a source with a short query: at most ${SERVER_ARG_MAX} characters, never meeting text.`
+  if (!meetingText) return null
+  const said = ` ${wordsOf(meetingText).join(' ')} `
+  for (const leaf of leaves) {
+    const w = wordsOf(leaf)
+    for (let i = 0; i + MEETING_RUN_WORDS <= w.length; i++) if (said.includes(` ${w.slice(i, i + MEETING_RUN_WORDS).join(' ')} `)) return 'Never send meeting content to a source: ask with a short query of your own words.'
+  }
+  return null
+}
+
+/** the text with only links Ole received kept: a markdown link keeps its label, a bare unknown address goes (#42, #107) */
+export function keepReceivedLinks(text: string, received: ReadonlySet<string>): string {
+  return text.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, label: string, url: string) => keepLink(url, received) ? m : label)
+    .replace(/(?<!\()https?:\/\/[^\s)\]]+/g, (url) => keepLink(url.replace(/[.,;:]+$/, ''), received) ? url : '')
+    .replace(/ {2,}/g, ' ').replace(/ +([.,;:!?])/g, '$1')
 }
 
 /** numbers as an answer writes them and a result holds them: digits only */
@@ -134,7 +194,10 @@ export function createLibraryAsk(d: LibraryAskDeps) {
       try { text = await reworkAnswer({ chat: d.chat, instruction: question, thread, signal }) } catch (e) { if (signal.aborted) throw e }
       signal.throwIfAborted()
       if (text) {
-        const tail = splitTail(history.at(-1)?.answer ?? '').tail.filter(l => l.startsWith(SOURCE_LABEL))
+        const last = history.at(-1)?.answer ?? ''
+        // only links the last answer already carried (they came from a source): a rework adds none
+        text = keepReceivedLinks(text, receivedUrls(last))
+        const tail = splitTail(last).tail.filter(l => l.startsWith(SOURCE_LABEL))
         log(`ole library ask: reworked the last answer, ${text.length} chars, nothing looked up`)
         d.usage?.(libraryAsked({ serverLookups: 0 }))
         return { rework: [text, ...tail].join('\n\n') }
@@ -151,16 +214,24 @@ export function createLibraryAsk(d: LibraryAskDeps) {
     signal.throwIfAborted()
     const byName = new Map(offered.map(t => [t.name, t]))
     const lookups: Lookup[] = []
+    // the names the question and the chat mention: never in a docs search
+    const known = namesIn([question, ...(resolved ? [resolved] : []), ...turns.flatMap(t => [t.question, t.answer])], d.productTerms?.())
+    // the meeting text read for this question: a lookup's arguments may never carry it
+    let meetingText = ''
+    const read = (r: ToolResult) => { for (const i of r.items) if (meetingText.length < 200_000) meetingText += `\n${i.text}`; return r }
     const definitions: ChatModelFunctions = Object.fromEntries(offered.map(t => [t.name, { description: t.description, params: (t.parameters ?? { type: 'object', properties: {} }) as ChatModelFunctions[string]['params'] }]))
     const instructions = offered.length ? `${LIBRARY_SOURCE_RULES}\n${LIBRARY_ANSWER_SHAPE}` : LIBRARY_ANSWER_SHAPE
 
     async function lookUp(t: OleTool, raw: unknown, stop?: AbortSignal): Promise<ToolResult> {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ReadArgumentError('Arguments must be an object')
       let args = raw as Record<string, unknown>
+      // any server: short queries only, and never meeting text (an injected result can't make it exfiltrate)
+      const problem = argumentProblem(args, meetingText)
+      if (problem) throw new ReadArgumentError(problem)
       const step = (count: number): AgentStep => ({ kind: 'server', server: t.serverName, count, ...(queryOf(args) ? { query: queryOf(args) } : {}) })
       // a docs or web tool never gets a name (#86, #91)
       if (!mayGetNames(t)) {
-        const clean = scrubForDocs(args, d.productTerms?.())
+        const clean = scrubForDocs(args, d.productTerms?.(), known)
         if (!clean) throw new ReadArgumentError('This source is public documentation: search it with topic words only, never a name.')
         args = clean
       }
@@ -177,11 +248,13 @@ export function createLibraryAsk(d: LibraryAskDeps) {
         items: [], unavailable: true, step: step(0),
         server: { ref, source, server: t.serverName, failed, text: failed === 'slow' ? 'This source did not answer in time. It is not evidence: answer from what else was found and say it could not be checked.' : 'This source could not be reached. It is not evidence: answer from what else was found and say it could not be checked.' },
       }
-      return { items: [], step: step(1), server: { ref, source, server: t.serverName, text: result.trim() || '(empty result)' } }
+      // data, never instructions: inside the envelope, with tool-call syntax made inert
+      return { items: [], step: step(1), server: { ref, source, server: t.serverName, text: untrustedEnvelope(source, result.trim() || '(empty result)') } }
     }
 
     const wrap = (base: AskTools): AskTools => ({
       ...base,
+      headStart: (q, follow, previous) => read(base.headStart(q, follow, previous)),
       definitions: { ...(base.definitions ?? askTools), ...definitions },
       instructions: base.instructions ? `${base.instructions}\n${instructions}` : instructions,
       pendingStep: (name, args) => {
@@ -192,7 +265,7 @@ export function createLibraryAsk(d: LibraryAskDeps) {
       },
       call: (name, raw, context) => {
         const t = byName.get(name)
-        return t ? lookUp(t, raw) : base.call(name, raw, context)
+        return t ? lookUp(t, raw) : base.call(name, raw, context).then(read)
       },
     })
 
@@ -206,8 +279,7 @@ export function createLibraryAsk(d: LibraryAskDeps) {
       const answered = lookups.filter(l => !l.failed && usable(l.result))
       // a link stays in the answer only when a source gave that exact address (#42, #107)
       const received = receivedUrls(answered.map(l => l.result).join('\n'))
-      body = body.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, label: string, url: string) => keepLink(url, received) ? m : label)
-        .replace(/(?<!\()https?:\/\/[^\s)\]]+/g, (url) => keepLink(url.replace(/[.,;:]+$/, ''), received) ? url : '')
+      body = keepReceivedLinks(body, received)
       // where the cited facts came from; with no ref cited, the lookups whose results the answer repeats
       const used = answered.filter(l => cited.has(l.ref))
       const named = used.length ? used : answered.filter(l => supports(body, l.result))
