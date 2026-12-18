@@ -1397,7 +1397,9 @@ app.whenReady().then(() => {
     betaEnabled: () => true,
     locale: () => localeTag(app.getSystemLocale()),
     // test mode's stand-in model makes no tool calls: it answers the one-shot way
-    agentEnabled: () => !isFake() && agentEnabled(true, bundledCatalog.models.find(m => m.builds.some(b => basename(setup.notesPath() ?? '') === b.url.split('/').pop()))?.id),
+    // Ole: the tool-calling agent runs only on the notes model on this computer; when Ask follows Live to OpenAI or a
+    // Custom server (askModel above), the remote model has no agent, so Ask answers the one-shot way (0.1.8-rc.2)
+    agentEnabled: () => !isFake() && !oleKeys().ready('live') && agentEnabled(true, bundledCatalog.models.find(m => m.builds.some(b => basename(setup.notesPath() ?? '') === b.url.split('/').pop()))?.id),
     store, library, indexer, embedder, queue, model: askModel, onProcessor: () => 'onProcessor' in engine && engine.onProcessor(),
     send: (v) => {
       win?.webContents.send('conversations:changed', v)
