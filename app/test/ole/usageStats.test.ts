@@ -281,11 +281,13 @@ describe('usage stats: the allowlist', () => {
       call_ended: ['duration_bucket', 'card_count', 'card_p50_ms', 'card_p95_ms', 'right_now_count', 'model_p50_ms', 'model_p95_ms', 'lookup_p50_ms', 'lookup_p95_ms',
         'first_card_ms', 'helpful_count', 'not_helpful_count', 'pin_count', 'go_deeper_count', 'ask_count', 'lookup_timeouts', 'mcp_servers', 'mcp_tools', 'briefing_status',
         'title_cards_dropped', 'logistics_cards_dropped', 'email_cards_dropped', 'assistant_mode', 'chat_model', 'prepare_model', 'transcription_mode', 'transcribe_model',
-        'notes_mode', 'notes_model'],
+        'notes_mode', 'notes_model', 'ask_followups_rewritten', 'ask_thread_turns', 'ask_reworks'],
       onboarding_step: ['step', 'outcome'],
       error: ['source', 'error_class', 'message'],
     })
     expect(USAGE_SCHEMA.call_ended.first_card_ms).toBe('int?')
+    // the first run's screens (0.1.8-rc.2: own_server, the OpenAI screen left on "Use my own server instead")
+    expect(USAGE_SCHEMA.onboarding_step.step).toEqual(['welcome', 'openai', 'own_server', 'servers', 'calendar', 'record', 'notifications', 'accessibility'])
     expect(USAGE_SCHEMA.call_ended.briefing_status).toEqual(['ready', 'none', 'auto_picked', 'chosen', 'held_internal'])
     // sections (0.1.6): Notes' own mode and model; Transcription may run on a Custom server
     expect(USAGE_SCHEMA.call_ended.notes_mode).toEqual(['local', 'openai', 'custom'])
@@ -323,7 +325,7 @@ describe('usage stats: the allowlist', () => {
         mcp: [{ server: 'Acme CRM', tool: 'search_accounts', calls: 4, p50Ms: 900, p95Ms: 3000, timeouts: 2, errors: 0, cacheHits: 0, storeHits: 0 },
           { server: 'Docs', tool: 'search_docs', calls: 1, p50Ms: 100, p95Ms: 100, timeouts: 1, errors: 0, cacheHits: 0, storeHits: 0 }] },
       servers: 2, tools: 11, providers: providers({ oleAssistant: 'openai', oleChatModel: 'gpt-5-mini', olePrepareModel: 'gpt-5', oleTranscription: 'openai', oleTranscribeModel: 'gpt-transcribe' }),
-      firstCardMs: 41_250.6, goDeeper: 2, asks: 3, briefing: 'auto_picked',
+      firstCardMs: 41_250.6, goDeeper: 2, asks: 3, briefing: 'auto_picked', followupsRewritten: 2, threadTurns: 4, reworks: 1,
     })
     expect(() => validateUsage(e as never)).not.toThrow()
     expect(e.properties).toEqual({
@@ -331,7 +333,7 @@ describe('usage stats: the allowlist', () => {
       model_p50_ms: 2200, model_p95_ms: 3900, lookup_p50_ms: 800, lookup_p95_ms: 2100, first_card_ms: 41_251,
       helpful_count: 2, not_helpful_count: 1, pin_count: 2, go_deeper_count: 2, ask_count: 3, briefing_status: 'auto_picked',
       lookup_timeouts: 3, mcp_servers: 2, mcp_tools: 11, title_cards_dropped: 0, logistics_cards_dropped: 0, email_cards_dropped: 0, assistant_mode: 'openai', chat_model: 'gpt-5-mini', prepare_model: 'gpt-5', transcription_mode: 'openai', transcribe_model: 'gpt-transcribe',
-      notes_mode: 'openai', notes_model: 'gpt-5-mini',
+      notes_mode: 'openai', notes_model: 'gpt-5-mini', ask_followups_rewritten: 2, ask_thread_turns: 4, ask_reworks: 1,
     })
     const json = JSON.stringify(e)
     for (const leak of ['secret card text', 'Acme', 'search_accounts', 'crm']) expect(json).not.toContain(leak)

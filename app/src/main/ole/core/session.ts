@@ -14,7 +14,8 @@ import { collectTools, collectWarmupPrompts, createToolRunner, isLiveTool, pickL
 import { prepareContext } from './prepare'
 import { createLocalChat, type LocalRun } from './localChat'
 import { createBulletsEngine, generalTools, hasMatchedRecord, pinnedNotes, stripMentioned, turnLine, type BulletsEngine, type ChatFn, STALE_LINE_MS } from './bullets'
-import { answerQuestion, askErrorKind } from './ask'
+import { answerQuestion, askErrorKind, NO_ANSWER } from './ask'
+import { buildThread, isRework, lookedOf, needsFollowUp, resolveFollowUp, reworkAnswer, threadOf, type AskThread, type LookupMade } from './askThread'
 import { createEnricher, mayGetNames, type Enricher } from './enrich'
 import { nextMeeting as pickNextMeeting, NOW_WINDOW_MS, pickAutoPrepare, sameEvent } from './calendarMatch'
 import { nextStatus } from './nextStatus'
@@ -240,8 +241,11 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   let callStartedAt: number | null = null
   let subject: { name: string; auto: boolean } | null = null
   let chosen = false, autoPicked = false
-  /** for the call's usage stats (usage.ts): when its first Right now card showed, its Go deeper and chat questions */
-  let firstCardAt: number | null = null, goDeeperCount = 0, askCount = 0
+  /**
+   * for the call's usage stats (usage.ts): when its first Right now card showed, its Go deeper and chat questions, and
+   * the follow-ups rewritten from the chat before their lookups and the answers reworked from it (0.1.8)
+   */
+  let firstCardAt: number | null = null, goDeeperCount = 0, askCount = 0, rewriteCount = 0, reworkCount = 0
   const countQuestion = (question: string, forMeeting: string) => {
     if (forMeeting !== meetingId) return
     if (deeperSubject(question)) goDeeperCount++
@@ -784,34 +788,79 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
   }
   async function answerFor(question: string, id: string, forMeeting: string, signal?: AbortSignal, again = false): Promise<Answered | null> {
     try {
-      // the call's memory: running summary (#75), the user's notes (#77), earlier questions oldest first (#76)
-      const earlier = answers.filter(a => !a.pending && a.id !== id && a.text).slice(0, 3).reverse().map(a => ({ question: a.question, text: a.text }))
+      // the call's memory: running summary (#75), the user's notes (#77), and the call's chat so far as conversation
+      // turns (0.1.8, askThread.ts): every question before this one with its answer, older ones folded into a digest
+      const list = forMeeting === meetingId ? answers : finishedAnswers.get(forMeeting) ?? []
+      const thread = buildThread(threadOf(list, id))
       // lookups through the live layer (#198): local first, a slow server answers "source was slow" and is waited for after
       const lates: Array<Promise<string>> = []
       const lookup: CallToolFn = async (n, a, opts) => { const r = await live.call(n, a, opts); const l = live.late(n, a); if (l) lates.push(l); return r }
-      // Go deeper (#177) asks the lookup entry point first: local records, the docs index and docs, then the servers
-      let found = ''
+      // a follow-up that leans on the chat ("does it support that?") is rewritten to stand alone before any lookup, so
+      // the tools picked and every search look for what it means (0.1.8); answered again (#198), the same rewrite is
+      // reused. Go deeper names its subject, and a question that stands alone is never rewritten. A request to rework
+      // the last answer ("shorten this", "talking points") is answered from the chat alone, with nothing looked up
       const about = deeperSubject(question)
-      if (about) {
+      let resolved: string | undefined = again ? list.find(a => a.id === id)?.resolved : undefined
+      let rework = !about && !again && isRework(question, thread.turns)
+      if (!about && !again && !rework && needsFollowUp(question, thread.turns)) {
+        const t0 = Date.now()
+        const r = await untilStopped(resolveFollowUp({ chat, question, thread, ...(signal ? { signal } : {}) }), signal)
+        // lengths and time only, never the words
+        const what = !r ? 'kept as asked' : 'rework' in r ? 'is a rework' : `rewritten, ${question.length} to ${r.question.length} chars`
+        console.info(`ole ask: follow-up ${what} in ${Date.now() - t0} ms, ${thread.turns.length} turns${thread.folded ? ` and ${thread.folded} in the digest` : ''}`)
+        if (r && 'rework' in r) rework = true
+        else if (r) { resolved = r.question; if (forMeeting === meetingId) rewriteCount++ }
+      }
+      if (rework) return await reworkLast(question, thread, forMeeting, signal)
+      const lookFor = resolved ?? question
+      // Go deeper (#177) asks the lookup entry point first: local records, the docs index and docs, then the servers.
+      // So does a rewritten follow-up (0.1.8), with the rewritten question: what it means is searched for at once
+      let found = ''
+      const made: LookupMade[] = []
+      const subjectOf = about ?? resolved ?? null
+      if (subjectOf) {
         try {
-          const f = await untilStopped(finder.find({ kind: lookupKindOf(about), query: about, ...(signal ? { signal } : {}) }), signal)
+          const f = await untilStopped(finder.find({ kind: lookupKindOf(subjectOf), query: subjectOf, ...(signal ? { signal } : {}) }), signal)
           found = foundText(f)
-          for (const h of f.hits) if (h.slow) { const l = live.late(h.name, h.argsJson); if (l) lates.push(l) }
+          for (const h of f.hits) {
+            if (h.slow) { const l = live.late(h.name, h.argsJson); if (l) lates.push(l) }
+            else made.push({ tool: h.tool, server: h.server, argsJson: h.argsJson, result: h.result })
+          }
         } catch (e) { if (signal?.aborted) throw e }
       }
       // the tools that fit the question and the talk, as a bullets turn picks them (pickLiveTools)
       const recent = engine?.recent() ?? []
-      const offered = pickLiveTools(callTools(), { lines: [question, ...recent.map(l => l.text)].join('\n'), briefing: prepared?.text })
+      const offered = pickLiveTools(callTools(), { lines: [lookFor, ...recent.map(l => l.text)].join('\n'), briefing: prepared?.text })
       const got = await untilStopped(answerQuestion({ chat, question, context: prepared, lines: recent, tools: offered,
-        call: lookup, summary: summarizer?.summary(), notes: notesNow(forMeeting), earlier, directions, corrections, mentioned: sections.length > 0,
-        ...(found ? { found } : {}), ...(signal ? { signal } : {}) }), signal)
-      return !again && lates.length ? { ...got, slow: true, late: Promise.allSettled(lates) } : got
+        call: lookup, summary: summarizer?.summary(), notes: notesNow(forMeeting), thread, directions, corrections, mentioned: sections.length > 0,
+        ...(resolved ? { resolved } : {}), ...(found ? { found } : {}), ...(signal ? { signal } : {}) }), signal)
+      // what this answer looked up, kept short with it so the next question can use it (0.1.8)
+      const byName = new Map(offered.map(t => [t.name, t]))
+      for (const l of got.looked ?? []) { const t = byName.get(l.name); if (t) made.push({ tool: t.tool, server: t.serverName, argsJson: l.argsJson, result: l.result }) }
+      const looked = lookedOf(made)
+      const { looked: _made, ...answer } = got
+      const kept: Answered = { ...answer, ...(resolved ? { resolved } : {}), ...(looked.length ? { looked } : {}) }
+      return !again && lates.length ? { ...kept, slow: true, late: Promise.allSettled(lates) } : kept
     } catch (e) {
       if (signal?.aborted) return null
       const kind = askErrorKind(e)
       host.log.warn(`the call Ask failed (${kind})`)
       return { text: `Couldn't answer (${kind}). Try again.`, ok: false }
     }
+  }
+
+  /**
+   * The last answer reworked as asked (0.1.8): from the chat alone, so no tools are picked and nothing is looked up.
+   * It keeps the sources and lookups of the answer it reworks.
+   */
+  async function reworkLast(instruction: string, thread: AskThread, forMeeting: string, signal?: AbortSignal): Promise<Answered> {
+    const last = thread.turns[thread.turns.length - 1]
+    const t0 = Date.now()
+    const text = await untilStopped(reworkAnswer({ chat, instruction, thread, ...(signal ? { signal } : {}) }), signal)
+    console.info(`ole ask: reworked the last answer, ${last?.answer.length ?? 0} to ${text.length} chars in ${Date.now() - t0} ms, nothing looked up`)
+    if (forMeeting === meetingId) reworkCount++
+    if (!text || !last) return { text: NO_ANSWER, ok: false }
+    return { text, ok: true, reworked: true, ...(last.source ? { source: last.source } : {}), ...(last.url ? { url: last.url } : {}), ...(last.looked?.length ? { looked: last.looked } : {}) }
   }
 
   /**
@@ -829,6 +878,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       delete n.slow; delete n.source; delete n.url
       if (got.source) n.source = got.source
       if (got.url) n.url = got.url
+      if (got.looked?.length) n.looked = got.looked
       return n
     })
     send()
@@ -840,6 +890,14 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     if (forMeeting === meetingId) answers = settle(answers)
     else { const kept = settle(finishedAnswers.get(forMeeting) ?? []); finishedAnswers.set(forMeeting, kept); try { host.files.saveAnswers?.(forMeeting, kept) } catch { /* kept in memory */ } }
     send()
+  }
+  /** a meeting's saved chat, settled answers only; the answer ids of this run go on after them */
+  function savedAnswers(id: string): OleAnswer[] {
+    let kept = finishedAnswers.get(id)
+    if (!kept) try { kept = host.files.loadAnswers?.(id) ?? [] } catch { kept = [] }
+    const settled = (Array.isArray(kept) ? kept : []).filter(a => a && typeof a.id === 'string' && !a.pending)
+    for (const a of settled) { const n = Number(/^a(\d+)$/.exec(a.id)?.[1] ?? 0); if (n > answerSeq) answerSeq = n }
+    return settled
   }
   const entryAt = (id: string, forMeeting: string) => (forMeeting === meetingId ? answers : finishedAnswers.get(forMeeting) ?? []).find(a => a.id === id)?.at ?? host.clock.now()
 
@@ -1134,7 +1192,9 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
     meetingStarted(m) {
       meetingId = m.id
       bullets = []
-      answers = []
+      // a resumed call (the same meeting recording again) picks its chat up where it stopped (0.1.8), so the
+      // conversation goes on; a new call starts with none
+      answers = savedAnswers(m.id)
       directions = []
       corrections = []
       speakers = new Set()
@@ -1153,7 +1213,7 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       autoPicked = false
       offered = null
       userBriefing = false
-      firstCardAt = null; goDeeperCount = 0; askCount = 0
+      firstCardAt = null; goDeeperCount = 0; askCount = 0; rewriteCount = 0; reworkCount = 0
       // a briefing from before the call is this call's only when it belongs to it (#128): auto-prepared for this same
       // calendar event with a call title that agrees, or prepared by hand in the last 15 minutes unless the calendar event
       // on now doesn't name its focus (then the event is prepared instead). Anything else is dropped, so the call starts
@@ -1407,7 +1467,8 @@ export function createOleSession(host: OleHost, o: OleSessionOptions = {}): OleS
       // the same numbers, and counts only, as anonymous usage stats when the person opted in (usage.ts)
       if (host.usage && callStartedAt !== null) {
         try { host.usage(callEnded({ durationMs: host.clock.now() - callStartedAt, bullets, timing, servers: serversOf(host.settings.get()).filter(s => s.enabled).length, tools: tools.length, providers: providersOf(host.settings.get()),
-          firstCardMs: firstCardAt === null ? null : firstCardAt - callStartedAt, goDeeper: goDeeperCount, asks: askCount, briefing: briefingAtEnd })) } catch { /* stats never get in a call's way */ }
+          firstCardMs: firstCardAt === null ? null : firstCardAt - callStartedAt, goDeeper: goDeeperCount, asks: askCount, briefing: briefingAtEnd,
+          followupsRewritten: rewriteCount, threadTurns: threadOf(answers).length, reworks: reworkCount })) } catch { /* stats never get in a call's way */ }
       }
       latency = null
       // each server's speed on this call, for its row in Settings (serverSpeed.ts)

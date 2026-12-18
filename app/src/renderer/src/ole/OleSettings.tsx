@@ -90,7 +90,7 @@ function KeyFields({ name, label, status, save }: { name: SecretName; label: str
 const keyStatusText = (status?: { set: boolean; masked: string }) => status?.set ? `Saved: ${status.masked}` : 'Not set'
 
 /** the green or red result line under a Test button */
-function TestBadge({ ok, text, testId }: { ok: boolean; text: string; testId: string }) {
+export function TestBadge({ ok, text, testId }: { ok: boolean; text: string; testId: string }) {
   return <p data-testid={testId} role={ok ? 'status' : 'alert'} className="settings-description"
     style={{ display: 'inline-block', marginTop: 6, padding: '1px 8px', borderRadius: 6, fontSize: 12, fontWeight: 500,
       color: ok ? '#3fb950' : '#ff6b6b', background: ok ? 'rgba(63, 185, 80, 0.12)' : 'rgba(255, 107, 107, 0.12)' }}>
@@ -253,7 +253,7 @@ function AddServer({ disabled, onAdd }: { disabled: boolean; onAdd: (name: strin
   )
 }
 
-function ChoiceRow<T extends string>({ id, label, description, value, disabled, onChange, choices, extra }: { id: string; label: string; description: ReactNode; value: T; disabled: boolean; onChange: (v: T) => void; choices: Array<[T, string]>; extra?: ReactNode }) {
+export function ChoiceRow<T extends string>({ id, label, description, value, disabled, onChange, choices, extra }: { id: string; label: string; description: ReactNode; value: T; disabled: boolean; onChange: (v: T) => void; choices: Array<[T, string]>; extra?: ReactNode }) {
   return (
     <div className="settings-row">
       <div className="settings-row-copy">
@@ -306,7 +306,7 @@ export function CallRows({ hideWhileSharing, autoPrepare, autoPrepareLead, trayM
 
 type OpenAIModelList = Awaited<ReturnType<OleSettingsApi['openaiModels']>>
 
-const KEY_SOURCES: Array<['key' | 'command', string]> = [['key', 'Key'], ['command', 'Get the key from a command']]
+export const KEY_SOURCES: Array<['key' | 'command', string]> = [['key', 'Key'], ['command', 'Get the key from a command']]
 
 type KeyTestResult = Awaited<ReturnType<NonNullable<OleSettingsApi['testKeyCommand']>>>
 type KeyStatusNow = Awaited<ReturnType<NonNullable<OleSettingsApi['keyCommandStatus']>>>
@@ -382,6 +382,25 @@ export function KeyCommandRows({ section, api, config, disabled, patch }: {
   </>
 }
 
+/**
+ * A Custom server's address: an https OpenAI-compatible endpoint ending at /v1, saved when the field is left. Settings'
+ * sections and the first run's "Use my own server instead" both use it
+ */
+export function ServerAddressRow({ prefix, saved, disabled, onSave, extra = '' }: { prefix: string; saved: string; disabled: boolean; onSave: (url: string) => void; extra?: string }) {
+  const [url, setUrl] = useState(saved)
+  useEffect(() => setUrl(saved), [saved])
+  return <div className="settings-row">
+    <div className="settings-row-copy" style={{ flex: 1, minWidth: 0 }}>
+      <label htmlFor={`${prefix}-url`} className="settings-label">Server address</label>
+      <p className="settings-description">An OpenAI-compatible endpoint, ending at /v1 (https).{extra}</p>
+      <input id={`${prefix}-url`} data-testid={`${prefix}-url`} value={url} disabled={disabled} spellCheck={false} maxLength={300} placeholder="https://models.example.com/v1"
+        onChange={(e) => setUrl(e.target.value)} onBlur={() => { if (url.trim() !== saved) onSave(url.trim()) }}
+        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} style={fieldStyle} />
+      {url.trim() && !/^https:\/\/[^\s]+$/.test(url.trim()) && <p role="alert" className="settings-description" style={{ color: '#ff6b6b' }}>Use an https address.</p>}
+    </div>
+  </div>
+}
+
 /** what each section is for, one line under its heading */
 export const SECTION_DESCRIPTIONS: Readonly<Record<SectionId, string>> = {
   prepare: 'The briefing before a call.',
@@ -432,8 +451,6 @@ export function SectionBlock({ id, api, providers, status, saveKey, patch, onPro
   const [models, setModels] = useState<OpenAIModelList | null>(null)
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<SectionTest | null>(null)
-  const [url, setUrl] = useState(cfg.baseUrl)
-  useEffect(() => setUrl(cfg.baseUrl), [cfg.baseUrl])
   const candidates = remote ? secretCandidates(providers.sections, r, providers.legacyCustomUrl) : []
   const keyNow = candidates.map(n => status?.[n as SecretName]?.masked ?? '').join('|')
   // the model list follows the connection: where it runs, its address, and its key or command
@@ -492,16 +509,8 @@ export function SectionBlock({ id, api, providers, status, saveKey, patch, onPro
         onChange={(v) => { const p = runsOnPatch(v); if (p) set(p) }} />
       {remote && editing && sharedNote && <div className="settings-row"><p data-testid={`${prefix}-dependents-note`} role="status" className="settings-description">{sharedNote}</p></div>}
       {remote && !shared && <>
-        {r.runsOn === 'custom' && <div className="settings-row">
-          <div className="settings-row-copy" style={{ flex: 1, minWidth: 0 }}>
-            <label htmlFor={`${prefix}-url`} className="settings-label">Server address</label>
-            <p className="settings-description">An OpenAI-compatible endpoint, ending at /v1 (https).{transcription ? ' Saved transcription goes to /audio/transcriptions there, live streaming to its /realtime socket.' : ''}</p>
-            <input id={`${prefix}-url`} data-testid={`${prefix}-url`} value={url} disabled={disabled} spellCheck={false} maxLength={300} placeholder="https://models.example.com/v1"
-              onChange={(e) => setUrl(e.target.value)} onBlur={() => { if (url.trim() !== cfg.baseUrl) set({ baseUrl: url.trim() }) }}
-              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} style={fieldStyle} />
-            {url.trim() && !/^https:\/\/[^\s]+$/.test(url.trim()) && <p role="alert" className="settings-description" style={{ color: '#ff6b6b' }}>Use an https address.</p>}
-          </div>
-        </div>}
+        {r.runsOn === 'custom' && <ServerAddressRow prefix={prefix} saved={cfg.baseUrl} disabled={disabled} onSave={(u) => set({ baseUrl: u })}
+          extra={transcription ? ' Saved transcription goes to /audio/transcriptions there, live streaming to its /realtime socket.' : ''} />}
         <ChoiceRow id={`${prefix}-key-source`} label="Key" choices={KEY_SOURCES} value={cfg.keySource} disabled={disabled}
           description="Paste a key, or have Ole run a command that prints a fresh one (for a server that only takes short-lived keys)."
           onChange={(v) => set({ keySource: v })} />
@@ -595,9 +604,11 @@ export function TranscribeSwitchNotice({ s, onDismiss }: { s: { from: string; to
     <button data-testid="ole-transcribe-switched-dismiss" className="text-action" onClick={onDismiss}>Dismiss</button></p>
 }
 
-/** a model dropdown filled from the key's model list; the saved value always stays selectable (#8) */
-export function ModelSelect({ id, label, hint, role, value, options, note, notice, disabled, onChange }: {
+/** a model dropdown filled from the key's model list; the saved value always stays selectable (#8); '' is a server's own default */
+export function ModelSelect({ id, label, hint, role, value, options, note, notice, disabled, onChange, advice = true }: {
   id: string; label: string; hint: string; role: ModelRole; value: string; options?: string[]; note?: string; notice?: ReactNode; disabled: boolean; onChange: (v: string) => void
+  /** the recommended class of model under the hint; the first run's compact form leaves it out */
+  advice?: boolean
 }) {
   const list = options ?? []
   // only a real list says a model is missing: a server whose list didn't load offers just its default ('')
@@ -608,7 +619,7 @@ export function ModelSelect({ id, label, hint, role, value, options, note, notic
       <div className="settings-row-copy">
         <label htmlFor={id} className="settings-label">{label}</label>
         <p className="settings-description">{hint}</p>
-        <p data-testid={`${id}-advice`} className="settings-description">{MODEL_ADVICE[role]}</p>
+        {advice && <p data-testid={`${id}-advice`} className="settings-description">{MODEL_ADVICE[role]}</p>}
         {missing && <p data-testid={`${id}-missing`} role="alert" className="settings-description" style={{ color: '#ff6b6b' }}>{value} isn't available to this key</p>}
         {!list.some(Boolean) && note && <p data-testid={`${id}-note`} className="settings-description">{note}</p>}
         {notice}
@@ -616,7 +627,7 @@ export function ModelSelect({ id, label, hint, role, value, options, note, notic
       <span className="settings-select-wrap">
         <select id={id} data-testid={id} value={value} disabled={disabled || all.length === 0} onChange={(e) => onChange(e.target.value)} className="settings-select">
           {/* a retiring model is shown so the list matches the account, but not offered: it would be moved off at once (#89) */}
-          {all.map(m => <option key={m} value={m} disabled={m !== value && !!retiringText(role, m)}>{modelLabel(role, m)}</option>)}
+          {all.map(m => <option key={m} value={m} disabled={m !== value && !!retiringText(role, m)}>{m === '' ? 'Server default' : modelLabel(role, m)}</option>)}
         </select>
         <ChevronDown size={14} aria-hidden="true" />
       </span>

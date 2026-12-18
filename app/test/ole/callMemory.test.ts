@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildBulletsPrompt, createBulletsEngine, type ChatFn, type ToolCall } from '../../src/main/ole/core/bullets'
+import { buildThread } from '../../src/main/ole/core/askThread'
 import { answerQuestion } from '../../src/main/ole/core/ask'
 import { createCallSummarizer, SUMMARY_SYSTEM, SUMMARY_EVERY_MS } from '../../src/main/ole/core/callSummary'
 import type { OleTool } from '../../src/main/ole/core/types'
@@ -77,14 +78,18 @@ describe('a running summary of the call (#75)', () => {
 })
 
 describe('Ask remembers the call (#75, #76)', () => {
-  it('sends the running summary and the last questions and answers', async () => {
+  it('sends the running summary, and the earlier questions and answers as chat turns (0.1.8)', async () => {
     const chat = vi.fn<ChatFn>().mockResolvedValue({ content: JSON.stringify({ answer: 'The second one is the waypoint.' }) })
+    const thread = buildThread([{ question: 'what proxies are there?', answer: 'ztunnel and waypoint.' }])
     await answerQuestion({ chat, question: 'and the second one?', context: ctx, lines: [], tools: [], call: vi.fn(),
-      summary: 'Two proxies came up: ztunnel and waypoint.', earlier: [{ question: 'what proxies are there?', text: 'ztunnel and waypoint.' }] })
-    const user = chat.mock.calls[0][0].messages[1].content ?? ''
+      summary: 'Two proxies came up: ztunnel and waypoint.', thread })
+    const msgs = chat.mock.calls[0][0].messages
+    expect(msgs.map(m => m.role)).toEqual(['system', 'user', 'assistant', 'user'])
+    expect(msgs[1].content).toBe('what proxies are there?')
+    expect(JSON.parse(msgs[2].content ?? '')).toEqual({ answer: 'ztunnel and waypoint.' })
+    const user = msgs[3].content ?? ''
     expect(user).toContain('The call so far (summary):\nTwo proxies came up: ztunnel and waypoint.')
-    expect(user).toContain('Earlier questions in this call:\nQ: what proxies are there?\nA: ztunnel and waypoint.')
-    expect(user.indexOf('Earlier questions')).toBeLessThan(user.indexOf('Question: and the second one?'))
+    expect(user).toContain('Question: and the second one?')
   })
 })
 

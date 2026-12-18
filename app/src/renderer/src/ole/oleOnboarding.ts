@@ -1,6 +1,6 @@
 // Ole: the first run's order and its progress bar. Ole's three setup screens sit together after the welcome: OpenAI,
 // the MCP servers, then the calendar (moved ahead of Yogurt's other permission screens). The bar counts every screen
-// this run shows.
+// this run shows. The OpenAI screen's "Use my own server instead" (OleOpenAIStep) is the same screen: one segment either way.
 
 export type OnboardingStage = 'intro' | 'openai' | 'servers' | 'steps' | 'granola' | 'progress'
 

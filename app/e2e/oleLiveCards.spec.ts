@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { CARD_TEXT, fakeServerSettings, launchOle, NUTSHELL, record, startFakeServer, SUMMARY_TEXT } from './oleFakes'
+import { CARD_TEXT, CHAT, docsServerSettings, fakeServerSettings, launchOle, NUTSHELL, record, startFakeServer, SUMMARY_TEXT } from './oleFakes'
 
 // Ole (#180, #198): during a call the chat panel's Right now shows the cards the model returns for the fake call's
 // lines (src/main/asr/fake.ts); after the call the notes come from the same fake model.
@@ -130,5 +130,47 @@ test('@everywhere new cards and new Live tab items are marked, kept while Ole is
     await page.waitForTimeout(1_500)
     await expect(newest).toHaveCount(1)
     await expect(newest).toHaveCount(0, { timeout: MIN_UNSEEN_TEST_MS + 10_000 })
+  } finally { await app.close(); await server.close() }
+})
+
+type Sent = { method?: string; params?: { name?: string; arguments?: { query?: string } }; messages?: Array<{ role: string; content?: unknown }> }
+
+// Ole 0.1.8: the call's chat is one conversation. A follow-up that leans on the first answer ("does the gateway support
+// that?") is rewritten from the chat before any lookup, so the docs search asks for what it means, and the model gets
+// the first question and its answer as chat turns before the new question.
+test('@everywhere a follow-up in the chat carries the conversation: its docs search uses what the first answer said', async () => {
+  const server = await startFakeServer({ chat: true })
+  const { app, page } = await launchOle({ settings: docsServerSettings(server), server })
+  try {
+    await record(page)
+    const mcp = () => server.requests.filter((r) => r.path === '/docs-mcp').map((r) => r.body as Sent)
+    // the docs server's tools are loaded, so the chat can look things up
+    await expect.poll(() => mcp().some((b) => b?.method === 'tools/list'), { timeout: 30_000 }).toBe(true)
+    const input = page.getByTestId('ole-ask-input').first()
+    await expect(input).toBeEnabled({ timeout: 20_000 })
+    await input.fill(CHAT.first)
+    await input.press('Enter')
+    await expect(page.getByTestId('ole-answer').filter({ hasText: CHAT.firstAnswer }).first()).toBeVisible({ timeout: 30_000 })
+    const searches = () => mcp().filter((b) => b?.method === 'tools/call' && b.params?.name === 'search_docs').map((b) => b.params?.arguments?.query ?? '')
+    expect(searches()).toEqual([])
+
+    await input.fill(CHAT.second)
+    await input.press('Enter')
+    await expect(page.getByTestId('ole-answer').filter({ hasText: CHAT.secondAnswer }).first()).toBeVisible({ timeout: 30_000 })
+    // the docs were searched for budgets and managed API access, not for "that"
+    expect(searches()).toHaveLength(1)
+    expect(searches()[0]).toContain('budget')
+    expect(searches()[0]).toContain('API access')
+    // the second answer's request: the first question and its answer as turns, then the question as asked
+    const chats = server.requests.filter((r) => r.path === '/v1/chat/completions').map((r) => r.body as Sent)
+    const system = (b: Sent) => String(b.messages?.[0]?.content ?? '')
+    expect(chats.filter((b) => system(b).startsWith('You rewrite the latest question'))).toHaveLength(1)
+    const asks = chats.filter((b) => system(b).startsWith('You answer a question the user typed'))
+    const second = asks.at(-1)!
+    expect(second.messages?.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'user'])
+    expect(second.messages?.[1]?.content).toBe(CHAT.first)
+    expect(String(second.messages?.[2]?.content)).toContain(CHAT.firstAnswer)
+    expect(String(second.messages?.[3]?.content)).toContain(`Question: ${CHAT.second}`)
+    expect(String(second.messages?.[3]?.content)).toContain(CHAT.docs)
   } finally { await app.close(); await server.close() }
 })

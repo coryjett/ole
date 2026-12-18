@@ -52,7 +52,8 @@ function AnswerItem({ a, onUndo }: { a: OleAnswer; onUndo?: (a: OleAnswer, x: Ol
   return <li data-testid="ole-answer" className="widget-preview-bubble text-[13px] leading-[18px]" dir="auto">
     <span className="block text-[11px] leading-[16px] text-[#B8B8C0]">{a.actions ? 'You' : 'Q'}: {a.question}</span>
     {a.actions?.map(x => <ActionLine key={x.id} a={x} onUndo={onUndo ? () => onUndo(a, x) : undefined} />)}
-    {a.pending ? <span className="opacity-70">Looking…</span> : a.text && <span>{a.text}</span>}
+    {/* an answer's lines (talking points, a "Don't promise:" line, 0.1.8) keep their breaks */}
+    {a.pending ? <span className="opacity-70">Looking…</span> : a.text && <span className="whitespace-pre-line">{a.text}</span>}
     {/* answered from local data while a source was slow (#198); answered again when it returns */}
     {a.slow && !a.pending && <span data-testid="ole-answer-slow" className="block text-[11px] leading-[16px] text-[#B8B8C0]">Source was slow: updating when it answers</span>}
     {a.source && <span className="block text-[11px] leading-[16px] text-[#B8B8C0]">

@@ -74,7 +74,16 @@ export type OleItemTime = { text: string; at: number };
 /** ok: true only for a real answer, false for "couldn't find it" or a failure; absent on answers saved before it existed */
 /** actions: what a chat message did besides answering (#185), each with Undo; absent on answers saved before it */
 /** slow: a lookup it needed timed out (#198), so it was answered from local data; it is answered again once the lookup returns */
-export type OleAnswer = { id: string; question: string; text: string; source?: string; url?: string; at: number; pending?: boolean; ok?: boolean; actions?: OleChatAction[]; slow?: true };
+/**
+ * An answer in the call's chat. resolved (0.1.8): the question as Ole read it from the conversation, when it leaned on
+ * earlier turns ("does it support that?"); looked: what answering it looked up, kept short so a follow-up can use it
+ * without searching again; reworked: the last answer reworded as asked ("shorten this"), from the chat alone, with that
+ * answer's sources. All saved with the call's answers and absent on answers saved before 0.1.8.
+ */
+export type OleAnswer = { id: string; question: string; text: string; source?: string; url?: string; at: number; pending?: boolean; ok?: boolean; actions?: OleChatAction[]; slow?: true; resolved?: string; looked?: OleLooked[]; reworked?: true };
+
+/** one lookup an answer made (0.1.8): where (tool and server, readable), what it asked for, and the start of its result */
+export type OleLooked = { source: string; query?: string; excerpt: string };
 
 /**
  * One thing a chat message did (#185): a note for My notes, a fix to Ole's record of the call, or a direction.

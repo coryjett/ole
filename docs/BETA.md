@@ -33,7 +33,8 @@
 3. **First launch is blocked** because the app is not notarized. Open Ole once, then go to **System Settings › Privacy & Security** and click **Open Anyway**.
    - **Older macOS:** Control-click Ole in Applications, choose **Open**, then **Open** again.
 4. **Keychain prompt:** if macOS asks about **"Ole Safe Storage"**, choose **Always Allow**. That keychain entry holds the key to your encrypted data.
-5. **Updates install themselves** after that. Each release is signed with the same certificate, so new versions download in the background and install when you quit.
+5. **Updates install themselves** after that. Each release is signed so your copy accepts it, so new versions download in the background and install when you quit.
+   - **Keychain prompt after an update:** macOS may ask about **"Ole Safe Storage"** again. Enter your login password and choose **Always Allow**. Once releases are signed with an Apple Developer ID, it asks one last time, then stops.
    - **Restart sooner:** Settings › Updates › **Restart ¡ole!**, or **Check for updates** in the menu bar menu.
    - **Preview builds:** Settings › Updates › **Get preview builds** installs release candidates too. They may have bugs and going back needs a reinstall, so export a backup first. Turning it off keeps the preview until the next release replaces it.
 
@@ -72,6 +73,22 @@
 - **Notes** are written by a local notes model, downloaded once.
 - **Trade-off:** with Assistant on Local, Prepare and live context are off and your MCP servers are not used.
 - **Middle ground:** **Prepare runs on › This Mac** writes briefings with the local model and keeps live context on the Assistant.
+
+</details>
+
+<details>
+<summary><b>Your own server or gateway (key from a command)</b></summary>
+
+If your models sit behind a gateway or server that only accepts short-lived keys:
+
+1. **At first run,** choose **Use my own server instead** on the OpenAI step: an OpenAI-compatible server or gateway, with a key or a command that prints one. It shows the same fields as steps 2 to 5 below, and **Continue** (after a passing **Test**) sets Live and Notes to **Same connection as Prepare**, and Transcription too when your server lists a transcription model (otherwise Transcription stays on this Mac). Or choose **Not now** and set it up in Settings:
+2. **Settings › ¡ole! › Prepare › Runs on:** Custom server, and enter its address (ending in `/v1`).
+3. **Key:** choose **Get the key from a command**, and enter the program that prints a fresh key, for example `~/.local/bin/key-helper token`. It must print only the key.
+4. Click **Test command**. Ole shows whether it got a key, its length and, for a JWT, when it expires. The key itself is never shown or saved.
+5. Pick your **Model** and click **Test**.
+6. For **Live, Notes and Transcription**, choose **Same connection as Prepare** to use the same server and key.
+
+Ole runs the command again before the key expires (a JWT a minute early; other keys every 60 seconds, which you can change), and once more if the server refuses a key. The command runs without a shell, so pipes and `;` don't work; put anything complex in a script.
 
 </details>
 
